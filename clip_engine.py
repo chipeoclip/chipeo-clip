@@ -8,6 +8,7 @@ con marca de agua de texto, usando FFmpeg.
 Todo gratis y de codigo abierto: yt-dlp + FFmpeg.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -38,6 +39,71 @@ FFPROBE = _ruta_bin("ffprobe")
 def hay_ffmpeg():
     import shutil
     return os.path.isfile(FFMPEG) or shutil.which(FFMPEG) is not None
+
+
+def ubicacion_ffmpeg_ytdlp():
+    """La CARPETA del ffmpeg INCLUIDO en el programa, para
+    pasársela a yt-dlp como ffmpeg_location.
+
+    Falla real de la 1.16 en la PC del dueño: yt-dlp busca
+    ffmpeg en el PATH del sistema y NO lo encuentra aunque
+    el .exe lo trae dentro (_MEIPASS); al unir el video y
+    el audio por separado, la descarga moría con "ffmpeg is
+    not installed. Aborting due to --abort-on-error".
+    Búsqueda: primero el FFMPEG ya resuelto por _ruta_bin;
+    si no aparece como archivo, se busca ffmpeg junto al
+    ejecutable, en _MEIPASS y en la carpeta del programa.
+    Devuelve la carpeta, o None si no hay ninguno."""
+    candidatos = []
+    if FFMPEG:
+        candidatos.append(FFMPEG)
+    nombre = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    bases = []
+    if getattr(sys, "_MEIPASS", None):
+        bases.append(sys._MEIPASS)
+    bases.append(os.path.dirname(os.path.abspath(
+        sys.executable)))
+    bases.append(os.path.dirname(os.path.abspath(__file__)))
+    for base in bases:
+        candidatos.append(os.path.join(base, nombre))
+    for cand in candidatos:
+        if cand and os.path.isfile(cand):
+            return os.path.dirname(os.path.abspath(cand))
+    return None
+
+
+def _opciones_ytdlp(opciones):
+    """Agrega ffmpeg_location a las opciones de yt-dlp:
+    TODA llamada que pueda unir formatos usa el ffmpeg
+    INCLUIDO en el programa, nunca el del PATH (1.17)."""
+    loc = ubicacion_ffmpeg_ytdlp()
+    if loc:
+        opciones["ffmpeg_location"] = loc
+    return opciones
+
+
+def _error_descarga_amable(e):
+    """El error de una descarga, en español simple y con la
+    causa real (1.17): nada del texto crudo en inglés de
+    yt-dlp que el dueño vio en su PC."""
+    detalle = str(e)
+    bajo = detalle.lower()
+    if "ffmpeg" in bajo and ("not installed" in bajo
+                             or "not found" in bajo
+                             or "aborting" in bajo):
+        return ("No se pudo descargar el video: el programa "
+                "no encontró su ffmpeg interno (la pieza que "
+                "une el video y el audio al bajarlo). Cierra "
+                "el programa y vuelve a abrirlo; si sigue "
+                "fallando, baja el programa otra vez completo "
+                "y revisa que el antivirus no le haya borrado "
+                "archivos.")
+    if "unsupported url" in bajo:
+        return ("No se pudo descargar el video: ese link no "
+                "se pudo leer. Revisa que el link esté "
+                "completo y sea de un video o una transmisión.")
+    return ("No se pudo descargar el video. Revisa el link "
+            "y tu conexión a internet.\n" + detalle)
 
 
 
@@ -76,7 +142,7 @@ def download_subtitles(url, out_dir):
         import yt_dlp
     except ImportError:
         return None
-    opciones = {
+    opciones = _opciones_ytdlp({
         "skip_download": True,
         "writesubtitles": True,
         "writeautomaticsub": True,
@@ -85,7 +151,7 @@ def download_subtitles(url, out_dir):
         "outtmpl": os.path.join(out_dir, "subs.%(ext)s"),
         "quiet": True,
         "no_warnings": True,
-    }
+    })
     try:
         with yt_dlp.YoutubeDL(opciones) as ydl:
             ydl.download([url])
@@ -98,6 +164,46 @@ def download_subtitles(url, out_dir):
             if origen != destino:
                 os.replace(origen, destino)
             return destino
+    return None
+
+
+def extraer_subtitulos_incrustados(video_path, out_dir):
+    """Si el ARCHIVO de video trae una pista de subtítulos
+    incrustada, la extrae como subs.srt en out_dir y devuelve
+    su ruta; si no trae ninguna o no se puede, devuelve None.
+
+    (1.17) Antes solo se buscaban subtítulos en los LINKS
+    (download_subtitles); con un archivo local ni se intentaba
+    y el clip salía sin texto EN SILENCIO — la falla que el
+    dueño vio en su clip Gamer de la 1.16."""
+    try:
+        r = subprocess.run(
+            [FFPROBE, "-v", "error", "-select_streams", "s",
+             "-show_entries", "stream=index", "-of", "csv=p=0",
+             video_path],
+            capture_output=True, text=True,
+            creationflags=_sin_ventana(), timeout=30)
+        if not r.stdout.strip():
+            return None
+    except Exception:
+        return None
+    os.makedirs(out_dir, exist_ok=True)
+    destino = os.path.join(out_dir, "subs.srt")
+    try:
+        r = subprocess.run(
+            [FFMPEG, "-y", "-v", "error", "-i", video_path,
+             "-map", "0:s:0", "-c:s", "srt", destino],
+            capture_output=True, timeout=180,
+            creationflags=_sin_ventana())
+    except Exception:
+        return None
+    if r.returncode == 0 and os.path.isfile(destino) \
+            and os.path.getsize(destino) > 0:
+        return destino
+    try:
+        os.remove(destino)
+    except OSError:
+        pass
     return None
 
 
@@ -190,18 +296,45 @@ def _ass_tiempo(segundos):
     return f"{h}:{m:02d}:{ss:05.2f}"
 
 
-def generar_ass_animado(srt_path, out_ass, animacion):
+# Estilos de texto en pantalla (1.17): dónde y qué tan grande se
+# quema el texto de lo que se habla.
+#   "normal":  abajo, tamaño de siempre (todos los modos).
+#   "centro":  GRANDE en el MEDIO de la pantalla (Podcast de dos
+#              personas, estilo la foto "TO GET STARTED").
+#   "titular": GRANDE en el MEDIO, estilo titular (Gamer, estilo
+#              "INSANE CLUTCH" de la foto del dueño).
+# (PlayResX, PlayResY, Fontsize, Alignment ASS, MarginV)
+_ESTILOS_TEXTO_ASS = {
+    "normal": (640, 360, 30, 2, 36),
+    "centro": (1080, 1920, 64, 5, 0),
+    "titular": (1080, 1920, 84, 5, 0),
+}
+
+
+def generar_ass_animado(srt_path, out_ass, animacion,
+                        estilo="normal"):
     """Genera el .ass con la animación pedida ("color" o
     "apareciendo") desde el .srt. Devuelve out_ass, o None si el
-    .srt no traía frases utilizables."""
+    .srt no traía frases utilizables.
+
+    `estilo` (1.17): "normal" quema el texto abajo como siempre;
+    "centro"/"titular" lo queman GRANDE en el medio de la
+    pantalla. Con estilo distinto de "normal" también se acepta
+    la animación "completo" (la frase entera de una vez, sin
+    resaltar palabras), que en el estilo normal no pasa por
+    aquí (se copia el .srt tal cual)."""
+    if estilo not in _ESTILOS_TEXTO_ASS:
+        estilo = "normal"
+    res_x, res_y, tamano, alineacion, margen_v = \
+        _ESTILOS_TEXTO_ASS[estilo]
     cues = _parse_srt(srt_path)
     if not cues:
         return None
     lineas = [
         "[Script Info]",
         "ScriptType: v4.00+",
-        "PlayResX: 640",
-        "PlayResY: 360",
+        f"PlayResX: {res_x}",
+        f"PlayResY: {res_y}",
         "ScaledBorderAndShadow: yes",
         "",
         "[V4+ Styles]",
@@ -210,9 +343,9 @@ def generar_ass_animado(srt_path, out_ass, animacion):
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
         "BorderStyle, Outline, Shadow, Alignment, MarginL, "
         "MarginR, MarginV, Encoding",
-        "Style: Chipeo,DejaVu Sans,30,&HFFFFFF,&HFFFFFF,"
-        "&H000000,&H64000000,-1,0,0,0,100,100,0,0,1,2,0,2,20,20,"
-        "36,1",
+        f"Style: Chipeo,DejaVu Sans,{tamano},&HFFFFFF,&HFFFFFF,"
+        "&H000000,&H64000000,-1,0,0,0,100,100,0,0,1,2,0,"
+        f"{alineacion},20,20,{margen_v},1",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, "
@@ -223,6 +356,14 @@ def generar_ass_animado(srt_path, out_ass, animacion):
                     for p in texto.split()]
         palabras = [p for p in palabras if p]
         if not palabras:
+            continue
+        if animacion == "completo":
+            # Frase entera de una vez (solo llega aquí con un
+            # estilo grande: centro/titular).
+            lineas.append(
+                f"Dialogue: 0,{_ass_tiempo(ini)},"
+                f"{_ass_tiempo(fin)},Chipeo,,0,0,0,,"
+                + " ".join(palabras))
             continue
         n = len(palabras)
         for k in range(n):
@@ -252,24 +393,39 @@ def generar_ass_animado(srt_path, out_ass, animacion):
 
 
 def _preparar_subs_animados(subtitle_file, out_dir, animacion,
-                            nombre):
+                            nombre, estilo="normal",
+                            resaltar_si_completo=False):
     """Deja los subtítulos listos para quemar en out_dir según
     la animación del modo. Devuelve (nombre_archivo, es_ass):
     - "completo": copia el .srt tal cual (es_ass=False; el
       quemado usa el force_style de siempre).
     - "color"/"apareciendo": genera <nombre>.ass (es_ass=True;
       el estilo va dentro del .ass, sin force_style).
-    (None, False) si no hay subtítulos utilizables."""
+    (None, False) si no hay subtítulos utilizables.
+
+    `estilo` (1.17): con "centro"/"titular" el texto sale
+    GRANDE en el medio y SIEMPRE se genera el .ass (también
+    con la animación "completo": la frase entera, grande, en
+    el medio). `resaltar_si_completo`: con la animación
+    "completo" se resalta la palabra que se está diciendo,
+    como en la foto de referencia del Podcast de dos personas.
+    Con estilo "normal" el comportamiento es el de siempre."""
     if not subtitle_file or not os.path.isfile(subtitle_file):
         return None, False
     if animacion not in ANIMACIONES_TEXTO:
         animacion = "completo"
-    if animacion == "completo":
+    if estilo not in _ESTILOS_TEXTO_ASS:
+        estilo = "normal"
+    if animacion == "completo" and estilo == "normal":
         destino = os.path.join(out_dir, nombre + ".srt")
         shutil.copy(subtitle_file, destino)
         return nombre + ".srt", False
+    anim = animacion
+    if anim == "completo" and resaltar_si_completo:
+        anim = "color"
     destino = os.path.join(out_dir, nombre + ".ass")
-    if generar_ass_animado(subtitle_file, destino, animacion):
+    if generar_ass_animado(subtitle_file, destino, anim,
+                           estilo=estilo):
         return nombre + ".ass", True
     # Sin frases utilizables en el .srt: se cae al modo completo.
     destino_srt = os.path.join(out_dir, nombre + ".srt")
@@ -387,7 +543,7 @@ def download_video(url, out_dir, progress=None, live_from_start=False):
         elif progress and d.get("status") == "finished":
             progress(90)
 
-    opciones = {
+    opciones = _opciones_ytdlp({
         "format": "bv*+ba/b",
         "merge_output_format": "mp4",
         "outtmpl": out_template,
@@ -395,16 +551,17 @@ def download_video(url, out_dir, progress=None, live_from_start=False):
         "no_warnings": True,
         "live_from_start": live_from_start,
         "progress_hooks": [_hook],
-        # Rendimiento (1.16): los fragmentos del video se bajan
-        # EN PARALELO (4 a la vez) para aprovechar todo el
-        # internet de la PC, no un solo hilo de descarga.
-        "concurrent_fragment_downloads": 4,
-    }
+        # Rendimiento (1.16, reforzado en 1.17): los
+        # fragmentos del video se bajan EN PARALELO (8 a la
+        # vez) para aprovechar todo el internet de la PC, no
+        # un solo hilo de descarga.
+        "concurrent_fragment_downloads": 8,
+    })
     try:
         with yt_dlp.YoutubeDL(opciones) as ydl:
             ydl.download([url])
     except Exception as e:
-        raise RuntimeError("No se pudo descargar el video. Revisa el link.\n" + str(e))
+        raise RuntimeError(_error_descarga_amable(e))
     for name in sorted(os.listdir(out_dir)):
         if name.startswith("video_completo.") and not name.endswith(".part"):
             return os.path.join(out_dir, name)
@@ -445,14 +602,14 @@ def _resolver_stream_en_vivo(url):
         import yt_dlp
     except ImportError:
         raise RuntimeError("Falta yt-dlp. Instálalo con: pip install yt-dlp")
-    opciones = {
+    opciones = _opciones_ytdlp({
         "format": "bv*+ba/best",
         "quiet": True,
         "no_warnings": True,
         # Clave del arreglo: SIN live_from_start. Se entra al borde
         # en vivo (lo que está pasando AHORA), no al principio.
         "live_from_start": False,
-    }
+    })
     with yt_dlp.YoutubeDL(opciones) as ydl:
         info = ydl.extract_info(url, download=False)
     if info and "entries" in info and info["entries"]:
@@ -813,8 +970,28 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
 # el encoder exista en la lista de ffmpeg no garantiza que
 # haya GPU presente) y queda en caché. Si la GPU falla a mitad
 # de un trabajo, _run_video reintenta ese comando en CPU.
+# Refuerzo 1.17 (el dueño vio su gráfica a 9% con la 1.15 y
+# pidió que el programa jale TODO el potencial): la GPU
+# también DECODIFICA y, cuando la cadena de filtros lo
+# permite, también escala/recorta (ver _run_video); los clips
+# de un mismo trabajo se procesan EN PARALELO según los
+# núcleos (ver _ejecutar_clips_en_paralelo); y las descargas
+# bajan 8 fragmentos a la vez.
 
-_ENCODER_CACHE = None
+# Caché de la detección de GPU: (proveedor, codec, etiqueta)
+# con proveedor en {"nvidia", "intel", "amd", None}. Las
+# pruebas pueden ASIGNARLO para simular un proveedor.
+_GPU_CACHE = None
+
+_PROVEEDORES_GPU = (
+    ("nvidia", "h264_nvenc", "tu tarjeta gráfica NVIDIA"),
+    ("intel", "h264_qsv", "tu tarjeta gráfica Intel (QuickSync)"),
+    ("amd", "h264_amf", "tu tarjeta gráfica AMD"),
+)
+
+# hwaccel de DECODIFICACIÓN por proveedor (1.17).
+_HWACCEL_POR_PROVEEDOR = {"nvidia": "cuda", "intel": "qsv",
+                          "amd": "d3d11va"}
 
 
 def _encoder_funciona(codec):
@@ -829,24 +1006,39 @@ def _encoder_funciona(codec):
         return False
 
 
+def _gpu_info():
+    """(proveedor, codec, etiqueta) del hardware de video de
+    la PC: la GPU más capaz que de verdad codifica (se prueba
+    codificando un frame, no solo mirando la lista de ffmpeg),
+    o el procesador si no hay GPU usable. Se detecta una vez
+    y queda en caché (_GPU_CACHE)."""
+    global _GPU_CACHE
+    if _GPU_CACHE is not None:
+        return _GPU_CACHE
+    for prov, codec, etiqueta in _PROVEEDORES_GPU:
+        if _encoder_funciona(codec):
+            _GPU_CACHE = (prov, codec, etiqueta)
+            return _GPU_CACHE
+    _GPU_CACHE = (None, "libx264", "el procesador")
+    return _GPU_CACHE
+
+
 def encoder_video():
     """(codec, etiqueta_para_el_usuario) del codificador que
     se va a usar: la GPU si la PC tiene una usable; si no, el
     procesador. La etiqueta se muestra en el estado del
     programa ("Usando tu tarjeta gráfica NVIDIA…" / "Usando
     el procesador…") para que el dueño VEA qué se está usando."""
-    global _ENCODER_CACHE
-    if _ENCODER_CACHE is not None:
-        return _ENCODER_CACHE
-    for codec, etiqueta in (
-            ("h264_nvenc", "tu tarjeta gráfica NVIDIA"),
-            ("h264_qsv", "tu tarjeta gráfica Intel (QuickSync)"),
-            ("h264_amf", "tu tarjeta gráfica AMD")):
-        if _encoder_funciona(codec):
-            _ENCODER_CACHE = (codec, etiqueta)
-            return _ENCODER_CACHE
-    _ENCODER_CACHE = ("libx264", "el procesador")
-    return _ENCODER_CACHE
+    _, codec, etiqueta = _gpu_info()
+    return (codec, etiqueta)
+
+
+def args_decodificador_gpu():
+    """Argumentos de DECODIFICACIÓN por GPU (hwaccel de
+    entrada) según el proveedor detectado (1.17): la GPU no
+    solo codifica, también abre el video. [] si no hay GPU."""
+    hw = _HWACCEL_POR_PROVEEDOR.get(_gpu_info()[0] or "")
+    return ["-hwaccel", hw] if hw else []
 
 
 def args_encoder(crf, forzar_cpu=False):
@@ -868,25 +1060,224 @@ def args_encoder(crf, forzar_cpu=False):
             "-threads", "0"]
 
 
+# Registro de renders (1.17): cómo salió el último trabajo de
+# video — por la GPU completa, solo decodificando en GPU o por
+# CPU — para que la app lo muestre y lo deje en el historial.
+REGISTRO_RENDER = []
+
+
+def ultimo_render():
+    """{"camino": "gpu_total"|"gpu_decode"|"cpu", "codec": ...}
+    del último render que salió bien, o None si aún no hubo."""
+    return REGISTRO_RENDER[-1] if REGISTRO_RENDER else None
+
+
+def _registrar_render(camino, codec):
+    REGISTRO_RENDER.append({"camino": camino, "codec": codec})
+    if len(REGISTRO_RENDER) > 50:
+        del REGISTRO_RENDER[:-50]
+
+
+def _cmd_cpu(cmd):
+    """El mismo comando pero codificando en CPU (libx264):
+    se empalma el bloque del encoder, que en todos los
+    comandos del motor va de "-c:v" hasta justo antes de
+    "-c:a"."""
+    cmd_cpu = list(cmd)
+    j = cmd_cpu.index("-c:v")
+    fin = j
+    while fin < len(cmd_cpu) and cmd_cpu[fin] != "-c:a":
+        fin += 1
+    # OJO: forzar_cpu=True — sin eso, args_encoder devuelve
+    # los args de la GPU y el "respaldo" repetiría el mismo
+    # encoder que acaba de fallar (bug heredado de la 1.16,
+    # cazado en las pruebas de la 1.17).
+    cmd_cpu[j:fin] = args_encoder(23, forzar_cpu=True)
+    return cmd_cpu
+
+
+def _insertar_antes_de_input(cmd, args):
+    """Inserta argumentos de ENTRADA (hwaccel) justo antes del
+    primer "-i": es donde ffmpeg los acepta."""
+    cmd2 = list(cmd)
+    i = cmd2.index("-i")
+    return cmd2[:i] + list(args) + cmd2[i:]
+
+
+def _cadena_filtros(cmd):
+    """El valor de -filter_complex o de -vf del comando
+    ("" si no trae)."""
+    for flag in ("-filter_complex", "-vf"):
+        if flag in cmd:
+            i = cmd.index(flag)
+            if i + 1 < len(cmd):
+                return cmd[i + 1]
+    return ""
+
+
+# Filtros que la GPU puede hacer SOLA (escalar/recortar y
+# pases neutros). Si la cadena trae cualquier otro
+# (subtitles, overlay, drawtext, hstack, vstack, format…),
+# los filtros se quedan en CPU: la vía "GPU total" no aplica,
+# pero la decodificación y la codificación sí van por GPU.
+_FILTROS_GPU_OK = {"scale", "crop", "setsar", "null", "fps"}
+
+
+def _filtros_solo_gpu(cadena):
+    """True si TODOS los filtros de la cadena están en la
+    lista blanca de la GPU. Ante la duda (no se puede
+    analizar), False: manda la vía de decodificación."""
+    if not cadena:
+        return False
+    for trozo in cadena.split(";"):
+        trozo = re.sub(r"^\[[^\]]*\]", "", trozo.strip())
+        for parte in trozo.split(","):
+            parte = re.sub(r"^\[[^\]]*\]", "", parte.strip())
+            m = re.match(r"([a-z_][a-z0-9_]*)", parte)
+            if not m or m.group(1) not in _FILTROS_GPU_OK:
+                return False
+            parte = re.sub(r"\[[^\]]*\]$", "", parte)
+    return True
+
+
+def _cmd_gpu_total(cmd, hw):
+    """El comando con TODO en la GPU: decodificación hwaccel
+    con salida en la GPU y el escalado cambiado por su
+    versión de GPU (scale_cuda / scale_qsv)."""
+    cmd2 = _insertar_antes_de_input(
+        cmd, ["-hwaccel", hw, "-hwaccel_output_format", hw])
+    nombre = "scale_cuda" if hw == "cuda" else "scale_qsv"
+    for flag in ("-filter_complex", "-vf"):
+        if flag in cmd2:
+            i = cmd2.index(flag)
+            cmd2[i + 1] = re.sub(r"(?<![a-z0-9_])scale=",
+                                 nombre + "=", cmd2[i + 1])
+            break
+    return cmd2
+
+
 def _run_video(cmd, **kwargs):
-    """Como _run, pero si el comando codifica con la GPU y
-    falla, lo reintenta UNA vez en CPU (libx264): la GPU
-    nunca puede tumbar un trabajo."""
+    """Corre un comando de render empujando la GPU de verdad
+    (1.17), con respaldo silencioso escalonado — la GPU
+    nunca tumba un trabajo:
+      a) GPU TOTAL: decodifica, escala/recorta y codifica en
+         la GPU (solo si la cadena de filtros es de las que
+         la GPU puede hacer sola; AMD se salta esta vía
+         porque su hwaccel no expone filtros equivalentes).
+      b) GPU DECODE: decodifica por GPU (hwaccel), filtros
+         en CPU, codifica por GPU.
+      c) CPU: como siempre (libx264 con todos los hilos).
+    Si una vía falla se prueba la siguiente. El camino que
+    funcionó queda en REGISTRO_RENDER (ver ultimo_render()).
+    Sin GPU (libx264) se corre el comando tal cual, como
+    antes."""
+    codec = encoder_video()[0]
+    if codec == "libx264" or codec not in cmd:
+        r = _run(cmd, **kwargs)
+        _registrar_render("cpu", "libx264")
+        return r
+    prov = _gpu_info()[0]
+    hw = _HWACCEL_POR_PROVEEDOR.get(prov or "")
+    variantes = []
+    if hw in ("cuda", "qsv") and _filtros_solo_gpu(
+            _cadena_filtros(cmd)):
+        variantes.append(("gpu_total", _cmd_gpu_total(cmd, hw)))
+    if hw:
+        variantes.append(
+            ("gpu_decode",
+             _insertar_antes_de_input(cmd, ["-hwaccel", hw])))
+    variantes.append(("cpu", None))
+    ultimo_error = None
+    for camino, variante in variantes:
+        try:
+            if variante is None:
+                r = _run(_cmd_cpu(cmd), **kwargs)
+                _registrar_render("cpu", "libx264")
+                return r
+            r = _run(variante, **kwargs)
+            _registrar_render(camino, codec)
+            return r
+        except Exception as e:
+            ultimo_error = e
+    raise ultimo_error
+
+
+# ---------- Clips en PARALELO dentro de un trabajo (1.17) ----
+# Antes los clips de un trabajo salían UNO en uno: la PC
+# quedaba "superficial" (la gráfica del dueño no pasaba de
+# 9%). Ahora los clips del mismo video se procesan a la vez,
+# tantos como núcleos tenga la PC (tope 3: con GPU + CPU
+# rinden más 2-3 renders simultáneos; más solo se pelean los
+# recursos). El patrocinio se sigue aplicando después, en
+# serie, como siempre.
+
+_ULTIMOS_TIEMPOS_CLIPS = []
+
+
+def paralelismo_clips():
+    """Cuántos clips se procesan A LA VEZ: según los núcleos
+    del procesador (>=8 → 3, >=4 → 2, menos → 1), tope 3."""
     try:
-        return _run(cmd, **kwargs)
+        nucleos = os.cpu_count() or 1
     except Exception:
-        codec = encoder_video()[0]
-        if codec == "libx264" or codec not in cmd:
-            raise
-        # El bloque del encoder va de "-c:v" hasta justo antes
-        # de "-c:a" en todos los comandos del motor.
-        cmd_cpu = list(cmd)
-        j = cmd_cpu.index("-c:v")
-        fin = j
-        while fin < len(cmd_cpu) and cmd_cpu[fin] != "-c:a":
-            fin += 1
-        cmd_cpu[j:fin] = args_encoder(23)
-        return _run(cmd_cpu, **kwargs)
+        nucleos = 1
+    if nucleos >= 8:
+        return 3
+    if nucleos >= 4:
+        return 2
+    return 1
+
+
+def ultimos_tiempos_clips():
+    """Lista de (inicio, fin) en tiempo monotónico de los
+    clips del último trabajo ejecutado en paralelo: sirve
+    para comprobar el solape real entre clips."""
+    return list(_ULTIMOS_TIEMPOS_CLIPS)
+
+
+def _ejecutar_clips_en_paralelo(trabajos, al_completar=None):
+    """Ejecuta `trabajos` (una función sin argumentos por
+    clip) en paralelo y devuelve los resultados EN EL ORDEN
+    de la lista. `al_completar(completados, total)` se llama
+    tras cada clip terminado (con candado: el conteo es
+    monótono aunque los clips terminen desordenados). Si un
+    clip falla, se espera a los demás y se levanta el primer
+    error: el trabajo falla como fallaba en serie."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    global _ULTIMOS_TIEMPOS_CLIPS
+    n = len(trabajos)
+    resultados = [None] * n
+    tiempos = [None] * n
+    errores = {}
+    candado = threading.Lock()
+    completados = [0]
+
+    def correr(i, fn):
+        t0 = time.monotonic()
+        try:
+            resultados[i] = fn()
+        except Exception as e:
+            errores[i] = e
+        finally:
+            tiempos[i] = (t0, time.monotonic())
+            if al_completar:
+                with candado:
+                    completados[0] += 1
+                    al_completar(completados[0], n)
+
+    maxp = max(1, min(paralelismo_clips(), n)) if n else 1
+    if maxp <= 1 or n <= 1:
+        for i, fn in enumerate(trabajos):
+            correr(i, fn)
+    else:
+        with ThreadPoolExecutor(max_workers=maxp) as ex:
+            list(ex.map(lambda par: correr(*par),
+                        enumerate(trabajos)))
+    _ULTIMOS_TIEMPOS_CLIPS = [t for t in tiempos if t]
+    if errores:
+        raise errores[min(errores)]
+    return resultados
 
 
 # ---------- Visor interno (1.15): VER el video / en vivo ----------
@@ -1272,6 +1663,12 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
     la esquina elegida (cam_esquina) con su tamaño
     (cam_frac). cam_position: "arriba" o "abajo" (de qué
     lado va la cámara en el clip).
+
+    Acabado de la foto de referencia del dueño (1.17): la
+    franja de la cámara ocupa ~25-30% del alto del clip y el
+    juego todo lo demás, y el texto de lo que se habla (si el
+    modo lo trae) sale GRANDE en el medio, estilo titular
+    ("INSANE CLUTCH"), no chiquito abajo.
     """
     os.makedirs(out_dir, exist_ok=True)
     total = video_duration_seconds(input_path)
@@ -1288,8 +1685,11 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
 
     # Texto en pantalla con la animación del modo Gamer (1.16);
     # hasta la 1.15 los clips Gamer no quemaban subtítulos.
+    # Estilo TITULAR (1.17): el texto sale GRANDE en el medio,
+    # como el "INSANE CLUTCH" de la foto de referencia.
     sub_name, sub_es_ass = _preparar_subs_animados(
-        subtitle_file, out_dir, animacion_sub, "subs_gamer")
+        subtitle_file, out_dir, animacion_sub, "subs_gamer",
+        estilo="titular")
     gw, gh, gcrf = _dims(True, calidad)
     # El RECUADRO de la facecam (1.16): manda el rectángulo
     # EXACTO detectado en el video (el recuadro con borde del
@@ -1326,13 +1726,35 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
     # ocupa el resto de la pantalla. Antes la cámara era un
     # cuadrito chiquito pegado sobre el juego a pantalla
     # completa — y con un recorte equivocado ni se veía.
+    # Proporciones de la foto de referencia (1.17): la franja
+    # de la cámara queda entre el 25% y el 30% del alto; el
+    # juego se queda con todo el resto (70-75%).
     cam_h = int(gw * aspecto_cam)
-    cam_h = max(int(gh * 0.22), min(int(gh * 0.50), cam_h))
+    cam_h = max(int(gh * 0.25), min(int(gh * 0.30), cam_h))
     cam_h -= cam_h % 2
     game_h = gh - cam_h
+    if rect:
+        # Encuadre CENTRADO EN LA CARA (1.17): con el recorte
+        # del recuadro tal cual, la persona salía DESCENTRADA
+        # (la foto del dueño: el recorte cogía un pedazo del
+        # recuadro, no a la persona). Ahora se busca la cara
+        # DENTRO del recuadro (por tono de piel, sin cv2) y la
+        # ventana que llena la franja se centra en ella, sin
+        # estirar. Si no se ve cara, se centra el recuadro:
+        # el comportamiento de siempre.
+        src_w, src_h = _video_dims(input_path)
+        if src_w > 0 and src_h > 0:
+            cara = _detectar_cara_en_rect(input_path, rect,
+                                          out_dir)
+            centro = cara if cara else (rx + rw / 2,
+                                        ry + rh / 2)
+            vx, vy, vw, vh = _ventana_centrada(
+                src_w, src_h, rect, centro,
+                gw / max(1, cam_h))
+            crop_cam = f"crop={vw}:{vh}:{vx}:{vy}"
     marca_w = _ancho_marca(gw, watermark_frac)
-    clips = []
-    for i, start in enumerate(starts):
+
+    def _hacer_uno(i, start):
         out_path = os.path.join(out_dir, f"clip_gamer_{i + 1}.mp4")
         if cam_position == "abajo":
             orden = "[game][cam]vstack=inputs=2[concam]"
@@ -1376,9 +1798,16 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
             out_path,
         ]
         _run_video(cmd, cwd=out_dir if sub_name else None)
-        clips.append(out_path)
+        return out_path
+
+    def _prog(completados, total):
         if progress:
-            progress(int((i + 1) / max(1, len(starts)) * 100))
+            progress(int(completados / max(1, total) * 100))
+
+    # Los clips del trabajo salen EN PARALELO (1.17).
+    clips = _ejecutar_clips_en_paralelo(
+        [lambda i=i, s=s: _hacer_uno(i, s)
+         for i, s in enumerate(starts)], _prog)
     return _aplicar_patrocinio_a_clips(clips, patrocinio)
 
 
@@ -1587,8 +2016,7 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
     sub_name, sub_es_ass = _preparar_subs_animados(
         subtitle_file, out_dir, animacion_sub, "subs_clips")
 
-    clips = []
-    for i, start in enumerate(starts):
+    def _hacer_uno(i, start):
         out_path = os.path.join(out_dir, f"clip_{i + 1}.mp4")
         vf_final = vf
         if sub_name:
@@ -1627,9 +2055,16 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                 out_path,
             ]
         _run_video(cmd, cwd=out_dir if sub_name else None)
-        clips.append(out_path)
+        return out_path
+
+    def _prog(completados, total):
         if progress:
-            progress(30 + int(70 * (i + 1) / len(starts)))
+            progress(30 + int(70 * completados / total))
+
+    # Los clips del trabajo salen EN PARALELO (1.17).
+    clips = _ejecutar_clips_en_paralelo(
+        [lambda i=i, s=s: _hacer_uno(i, s)
+         for i, s in enumerate(starts)], _prog)
     return _aplicar_patrocinio_a_clips(clips, patrocinio)
 
 
@@ -1641,6 +2076,7 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
 
 ANGULOS_PODCAST = {
     "mitad": "Dos personas · mitad y mitad",
+    "duo": "Dos personas · una arriba y otra abajo",
     "grupo": "Grupo · todos con el que habla en un cuadrito",
     "hablante": "El que habla grande · grupo en un cuadrito",
 }
@@ -1846,8 +2282,14 @@ def make_podcast_preview_drawn(out_png, angulo="mitad", size=None,
     y la calidad/orientación reflejadas arriba. angulo: "mitad", "grupo"
     o "hablante". vertical=True dibuja en 1080x1920 (redes sociales);
     si no, en 1920x1080 (YouTube). Devuelve la ruta del PNG.
+
+    El ángulo "duo" (1.17) se dibuja como el apilado vertical
+    (una persona arriba y otra abajo) con la muestra del texto
+    GRANDE en el medio, como en la foto de referencia.
     """
     from PIL import Image, ImageDraw
+    if angulo == "duo":
+        vertical = True
     if size is None:
         size = (1080, 1920) if vertical else (1920, 1080)
     W, H = size
@@ -1867,11 +2309,11 @@ def make_podcast_preview_drawn(out_png, angulo="mitad", size=None,
     mesa_y = int(H * 0.80) if not vertical else int(H * 0.86)
     d.rectangle([0, mesa_y, W, H], fill=(52, 40, 32))
     orient_txt = ("Vertical · Redes sociales (teléfono)" if vertical
-                  else "Horizontal · YouTube")
+                  else "Para YouTube (horizontal)")
     _etiqueta(d, R(36), R(36),
               f"Podcast · Calidad {calidad_txt} · {orient_txt}",
               size=R(44))
-    hablando = 0 if angulo == "mitad" else 2
+    hablando = 0 if angulo in ("mitad", "duo") else 2
 
     if angulo == "mitad" and not vertical:
         d.rectangle([0, 0, W // 2, H], fill=(80, 64, 54))
@@ -1885,7 +2327,7 @@ def make_podcast_preview_drawn(out_png, angulo="mitad", size=None,
                         size=R(42))
         _nombre_persona(d, W * 0.75, mesa_y - R(96), NOMBRES_PREVIEW[1],
                         size=R(42))
-    elif angulo == "mitad":  # vertical: una arriba y otra abajo
+    elif angulo in ("mitad", "duo"):  # vertical: una arriba y otra abajo
         d.rectangle([0, 0, W, H // 2], fill=(80, 64, 54))
         d.rectangle([0, H // 2, W, H], fill=(64, 58, 66))
         d.line([0, H // 2, W, H // 2], fill=(230, 225, 215), width=R(12))
@@ -1951,8 +2393,14 @@ def make_podcast_preview_drawn(out_png, angulo="mitad", size=None,
         _nombre_persona(d, bx + bw / 2, by + bh + R(22), "El grupo",
                         size=R(34))
 
-    _muestra_subtitulo(d, W, H - (R(190) if not vertical else R(300)),
-                       resaltada=2)
+    if angulo == "duo":
+        # El texto va GRANDE en el MEDIO, entre las dos
+        # personas, como en la foto "TO GET STARTED" (1.17).
+        _muestra_subtitulo(d, W, H // 2 - R(24), resaltada=2)
+    else:
+        _muestra_subtitulo(d, W,
+                           H - (R(190) if not vertical else R(300)),
+                           resaltada=2)
     _muestra_marca(d, W / 2, H - (R(95) if not vertical else R(150)))
     img.save(out_png)
     return out_png
@@ -2206,6 +2654,138 @@ def detectar_camara(input_path):
         return resultado
 
 
+def _centro_cara_piel(img):
+    """Busca la cara en una imagen PIL (el recuadro de la
+    facecam ya recortado) por el TONO DE PIEL en YCbCr, sin
+    necesitar cv2 (que ni siquiera va dentro del .exe).
+    Devuelve (cx, cy) en píxiles de la imagen recibida, o
+    None si no se ve piel suficiente para fiarse.
+
+    Método: rejilla de celdas; una celda es "de piel" si la
+    mayoría de sus píxeles caen en el rango de piel; se toma
+    la componente conexa más grande (la cara, no una mano
+    suelta) y su centroide ponderado."""
+    from collections import deque
+    w, h = img.size
+    if w < 16 or h < 16:
+        return None
+    esc = min(1.0, 256 / max(w, h))
+    if esc < 1.0:
+        img = img.resize((max(16, int(w * esc)),
+                          max(16, int(h * esc))))
+    W, H = img.size
+    datos = img.convert("YCbCr").load()
+    cw = ch = 8
+    nx, ny = (W + cw - 1) // cw, (H + ch - 1) // ch
+    piel = [[False] * nx for _ in range(ny)]
+    conteo = [[0] * nx for _ in range(ny)]
+    total_piel = 0
+    for gy in range(ny):
+        for gx in range(nx):
+            n = 0
+            tot = 0
+            for y in range(gy * ch, min(H, (gy + 1) * ch)):
+                for x in range(gx * cw, min(W, (gx + 1) * cw)):
+                    tot += 1
+                    _, cb, cr = datos[x, y]
+                    if 77 <= cb <= 127 and 133 <= cr <= 173:
+                        n += 1
+            conteo[gy][gx] = n
+            if tot and n * 2 >= tot:
+                piel[gy][gx] = True
+                total_piel += n
+    if total_piel < 0.01 * W * H:
+        return None
+    visitado = [[False] * nx for _ in range(ny)]
+    mejor = None
+    for gy in range(ny):
+        for gx in range(nx):
+            if not piel[gy][gx] or visitado[gy][gx]:
+                continue
+            q = deque([(gx, gy)])
+            visitado[gy][gx] = True
+            celdas = []
+            while q:
+                x0, y0 = q.popleft()
+                celdas.append((x0, y0))
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    x1, y1 = x0 + dx, y0 + dy
+                    if 0 <= x1 < nx and 0 <= y1 < ny \
+                            and piel[y1][x1] \
+                            and not visitado[y1][x1]:
+                        visitado[y1][x1] = True
+                        q.append((x1, y1))
+            peso = sum(conteo[y][x] for x, y in celdas)
+            if mejor is None or peso > mejor[0]:
+                mejor = (peso, celdas)
+    if not mejor:
+        return None
+    sx = sy = sw = 0.0
+    for gx, gy in mejor[1]:
+        n = conteo[gy][gx]
+        sx += n * (gx * cw + cw / 2)
+        sy += n * (gy * ch + ch / 2)
+        sw += n
+    if sw == 0:
+        return None
+    return (sx / sw / esc, sy / sw / esc)
+
+
+def _detectar_cara_en_rect(input_path, rect, carpeta_tmp):
+    """(cx, cy) de la cara DENTRO del recuadro de la facecam,
+    en coordenadas del video completo; None si no se ve una
+    cara. Prueba un par de momentos del video."""
+    rx, ry, rw, rh = [int(v) for v in rect]
+    if rw < 16 or rh < 16:
+        return None
+    from PIL import Image
+    try:
+        total = video_duration_seconds(input_path)
+    except Exception:
+        total = 0
+    momentos = [1.0]
+    if total > 4:
+        momentos.append(total * 0.4)
+    tmp = os.path.join(carpeta_tmp, "_cara_rect.png")
+    for seg in momentos:
+        try:
+            extraer_frame(input_path, tmp, segundo=seg)
+            with Image.open(tmp) as im:
+                zona = im.convert("RGB").crop(
+                    (rx, ry, rx + rw, ry + rh))
+            centro = _centro_cara_piel(zona)
+        except Exception:
+            centro = None
+        if centro:
+            return (rx + centro[0], ry + centro[1])
+    return None
+
+
+def _ventana_centrada(src_w, src_h, rect, centro, aspecto):
+    """Ventana de recorte (x, y, w, h) con el ASPECTO destino
+    (el de la franja de la cámara), CENTRADA en `centro` (la
+    cara), partiendo del tamaño del recuadro y sin salirse
+    del video fuente. Si el centro es el del recuadro, la
+    ventana es el recuadro ajustado al aspecto: el
+    comportamiento de siempre."""
+    rx, ry, rw, rh = [int(v) for v in rect]
+    w = rw
+    h = int(round(w / aspecto)) if aspecto > 0 else rh
+    if h > rh:
+        h = rh
+        w = int(round(h * aspecto))
+    w = max(16, min(w, src_w))
+    h = max(16, min(h, src_h))
+    cx, cy = centro
+    x = int(round(cx - w / 2))
+    y = int(round(cy - h / 2))
+    x = max(0, min(src_w - w, x))
+    y = max(0, min(src_h - h, y))
+    w -= w % 2
+    h -= h % 2
+    return (x, y, w, h)
+
+
 def _crop_camara_seguimiento(input_path, segundo=0.0,
                              esquina="auto", frac=0.33):
     """Expresión de crop para el cuadrito de la cámara.
@@ -2296,7 +2876,8 @@ def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                        watermark_frac=0.20, progress=None,
                        calidad="maxima", subtitle_file=None,
                        vertical=False, patrocinio=None,
-                       animacion_sub="completo"):
+                       animacion_sub="completo",
+                       duo_arriba="izquierda"):
     """Modo Podcast con ÁNGULO elegible y orientación elegible.
 
     La orientación manda: vertical=True sale en vertical (redes
@@ -2307,6 +2888,16 @@ def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
     - "mitad": en horizontal, mitad izquierda y mitad derecha lado a
       lado; en vertical, mitad de arriba y mitad de abajo, una sobre
       otra (como dos personas frente a frente).
+    - "duo" (1.17): DOS PERSONAS, una ARRIBA y otra ABAJO, como la
+      foto de referencia del dueño ("TO GET STARTED"). El clip sale
+      SIEMPRE en vertical, partido en dos mitades horizontales: se
+      recorta la ZONA de cada persona del frame (la mitad izquierda
+      y la mitad derecha, donde suele estar cada quien) y cada zona
+      llena su mitad sin estirarse (escala llenando + recorte). El
+      usuario elige qué zona va arriba con `duo_arriba`
+      ("izquierda" o "derecha"). El texto de lo que se habla sale
+      GRANDE EN EL MEDIO, entre las dos personas, con la palabra
+      que se está diciendo resaltada.
     - "grupo": el video completo de fondo y un recuadro con un
       acercamiento (recorte de la cámara, con seguimiento de rostro si
       cv2 está disponible).
@@ -2340,19 +2931,47 @@ def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                 starts.append(s)
         starts = starts[:clip_count]
 
-    w, h, crf = dims_podcast(calidad, vertical)
+    # El ángulo "duo" sale SIEMPRE en vertical (así lo dictó el
+    # dueño: una persona arriba y otra abajo); los demás ángulos
+    # respetan la orientación elegida.
+    w, h, crf = dims_podcast(calidad,
+                             True if angulo == "duo" else vertical)
     crop_cam = _crop_camara_seguimiento(input_path, starts[0])
     inset_w = w // 3 if vertical else w // 4
     inset_h = inset_w * 9 // 16 if not vertical else inset_w * 16 // 9
     inset_h = min(inset_h, h // 3)
 
-    sub_name, sub_es_ass = _preparar_subs_animados(
-        subtitle_file, out_dir, animacion_sub, "subs_podcast")
+    if angulo == "duo":
+        # Texto GRANDE en el MEDIO con la palabra resaltada,
+        # estilo la foto "TO GET STARTED" (1.17).
+        sub_name, sub_es_ass = _preparar_subs_animados(
+            subtitle_file, out_dir, animacion_sub, "subs_podcast",
+            estilo="centro", resaltar_si_completo=True)
+    else:
+        sub_name, sub_es_ass = _preparar_subs_animados(
+            subtitle_file, out_dir, animacion_sub, "subs_podcast")
 
-    clips = []
-    for i, start in enumerate(starts):
+    def _hacer_uno(i, start):
         out_path = os.path.join(out_dir, f"clip_podcast_{i + 1}.mp4")
-        if angulo == "mitad" and not vertical:
+        if angulo == "duo":
+            # Cada persona en su ZONA del frame (izquierda /
+            # derecha), recortada y llenando su mitad del clip
+            # vertical sin estirarse; el orden (quién va arriba)
+            # lo elige el usuario con duo_arriba.
+            mitad_h = (h // 2) - ((h // 2) % 2)
+            fc = (
+                f"[0:v]crop=iw/2:ih:0:0,scale={w}:{mitad_h}:"
+                f"force_original_aspect_ratio=increase,"
+                f"crop={w}:{mitad_h},setsar=1[izq];"
+                f"[0:v]crop=iw/2:ih:iw/2:0,scale={w}:{mitad_h}:"
+                f"force_original_aspect_ratio=increase,"
+                f"crop={w}:{mitad_h},setsar=1[der];"
+            )
+            if duo_arriba == "derecha":
+                fc += "[der][izq]vstack=inputs=2[comp]"
+            else:
+                fc += "[izq][der]vstack=inputs=2[comp]"
+        elif angulo == "mitad" and not vertical:
             fc = (
                 f"[0:v]crop=iw/2:ih:0:0,scale={w // 2}:{h}:"
                 f"force_original_aspect_ratio=increase,crop={w // 2}:{h},"
@@ -2414,9 +3033,16 @@ def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
             out_path,
         ]
         _run_video(cmd, cwd=out_dir if sub_name else None)
-        clips.append(out_path)
+        return out_path
+
+    def _prog(completados, total):
         if progress:
-            progress(30 + int(70 * (i + 1) / len(starts)))
+            progress(30 + int(70 * completados / total))
+
+    # Los clips del trabajo salen EN PARALELO (1.17).
+    clips = _ejecutar_clips_en_paralelo(
+        [lambda i=i, s=s: _hacer_uno(i, s)
+         for i, s in enumerate(starts)], _prog)
     return _aplicar_patrocinio_a_clips(clips, patrocinio)
 
 

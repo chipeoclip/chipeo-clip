@@ -31,9 +31,38 @@ try:
 except Exception:  # si faltara el motor, el resto del programa abre igual
     fruti_engine = None
 
-VERSION = "1.16"
+VERSION = "1.17"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
+
+# Aviso legal para los USUARIOS del programa (1.17, texto exacto
+# dictado por el dueño): va en letras pequeñas al pie del área
+# principal y en la ventana de Publicar.
+AVISO_LEGAL = ("Eres responsable de tener los derechos de los "
+               "videos que cortes.")
+
+
+class _DescargaIncompleta(Exception):
+    """La actualización bajó cortada o dañada (1.17).
+
+    Se levanta ANTES de instalar: el programa NO se toca y al
+    usuario se le avisa en español que la descarga salió
+    incompleta y que revise el antivirus (la causa típica del
+    error "Failed to load Python DLL": el exe de la release
+    está completo; el daño pasa al bajarlo o al extraerlo en
+    la PC, muchas veces porque el antivirus borra el DLL del
+    Temp)."""
+
+
+# Ayuda corta para ese error exacto, en Configuración (1.17).
+AYUDA_ERROR_DLL = (
+    "¿Te salió el error «Failed to load Python DLL»? Es un "
+    "falso positivo clásico de Windows Defender con programas "
+    "como este: el antivirus a veces borra un archivo interno "
+    "al abrir el programa. Solución: baja el programa otra vez "
+    "desde el enlace oficial y ábrelo de nuevo. Si sigue "
+    "saliendo, agrega la carpeta donde está el programa a las "
+    "exclusiones de tu antivirus y vuelve a intentarlo.")
 
 
 def _version_mayor(remota, local):
@@ -407,7 +436,8 @@ def cargar_config_datos(ruta_json=None, ruta_vieja=None):
             datos["tema"] = ("claro" if str(datos["tema"]).lower() == "claro"
                              else "oscuro")
             datos["correo_programa"] = str(datos["correo_programa"] or "")
-            if datos.get("angulo_podcast") not in ("mitad", "grupo",
+            if datos.get("angulo_podcast") not in ("mitad", "duo",
+                                                   "grupo",
                                                    "hablante"):
                 datos["angulo_podcast"] = "mitad"
             datos["limite_videos_dia_free"] = _limite_dia_valido(
@@ -443,7 +473,8 @@ def guardar_config_datos(datos, ruta_json=None):
     salida["tema"] = ("claro" if str(salida["tema"]).lower() == "claro"
                       else "oscuro")
     salida["correo_programa"] = str(salida["correo_programa"] or "")
-    if salida.get("angulo_podcast") not in ("mitad", "grupo", "hablante"):
+    if salida.get("angulo_podcast") not in ("mitad", "duo", "grupo",
+                                            "hablante"):
         salida["angulo_podcast"] = "mitad"
     if salida.get("marca_tamano") not in _MARCA_TAMANOS:
         salida["marca_tamano"] = "Normal"
@@ -924,6 +955,9 @@ def _estado_modo_nuevo(texto=""):
             "formato": "vertical", "calidad": "maxima",
             "cam_pos": "arriba", "angulo": "mitad", "marca": None,
             "marca_frac": 0.20,
+            # Podcast de dos personas (1.17): qué zona del video
+            # va ARRIBA en el ángulo "duo" ("izquierda"/"derecha").
+            "duo_arriba": "izquierda",
             # Texto en pantalla por modo (1.16): interruptor y
             # animación propios de CADA modo.
             "texto_si": True, "texto_anim": "color",
@@ -2152,22 +2186,46 @@ class App(tk.Tk):
             tk.Label(menu, image=self._logo_img, bg=PANEL).pack(anchor="w", padx=14, pady=(12, 8))
         self.modo = "normal"
         self.botones_modo = {}
-        for item, modo in [("Cortar", "normal"), ("En vivo", "envivo"),
-                           ("🎮 Gamer", "gamer"), ("🎙 Podcast", "podcast"),
-                           ("🎨 Caricatura", "caricatura"), ("📖 Fotonovela", "fotonovela"),
-                           ("Descargar", "descargar"), ("Mis clips", "misclips"),
-                           ("Carátula", "caratula"), ("Subtítulos", "subtitulos"),
-                           ("Marca de agua", "marca"), ("Publicar", "publicar"),
-                           ("🍓 Fruti Novela", "frutinovela"),
-                           ("📜 Historial", "historial"),
-                           ("🤝 Patrocinios", "patrocinios"),
-                           ("🔄 Update", "update"), ("⚙ Configuración", "config")]:
-            b = tk.Button(menu, text=item, bg=PANEL, fg=SUAVE, anchor="w",
-                          font=("Segoe UI", 11), padx=16, pady=4, relief="flat",
-                          activebackground=AZUL, activeforeground="white",
-                          command=lambda m=modo: self._cambiar_modo(m))
-            b.pack(anchor="w", fill="x")
-            self.botones_modo[modo] = b
+        # Menú agrupado por SECCIONES con título (FLOW 1.17,
+        # como el panel de referencia del dueño: CORTAR /
+        # HERRAMIENTAS / PUBLICAR / MÁS). Los títulos son solo
+        # etiquetas; los botones y sus modos no cambian.
+        _MENU_SECCIONES = [
+            ("CORTAR", [("Cortar", "normal"), ("En vivo", "envivo"),
+                        ("🎮 Gamer", "gamer"),
+                        ("🎙 Podcast", "podcast"),
+                        ("🎨 Caricatura", "caricatura"),
+                        ("📖 Fotonovela", "fotonovela")]),
+            ("HERRAMIENTAS", [("Descargar", "descargar"),
+                              ("Mis clips", "misclips"),
+                              ("Carátula", "caratula"),
+                              ("Subtítulos", "subtitulos"),
+                              ("Marca de agua", "marca")]),
+            ("PUBLICAR", [("Publicar", "publicar"),
+                          ("🤝 Patrocinios", "patrocinios")]),
+            ("MÁS", [("🍓 Fruti Novela", "frutinovela"),
+                     ("📜 Historial", "historial"),
+                     ("🔄 Update", "update"),
+                     ("⚙ Configuración", "config")]),
+        ]
+        self._menu_titulos = []
+        for seccion, items in _MENU_SECCIONES:
+            lbl_sec = tk.Label(menu, text=seccion, bg=PANEL,
+                               fg="#38bdf8",
+                               font=("Segoe UI", 9, "bold"))
+            lbl_sec.pack(anchor="w", padx=16, pady=(10, 2))
+            self._menu_titulos.append(lbl_sec)
+            for item, modo in items:
+                b = tk.Button(menu, text=item, bg=PANEL, fg=SUAVE,
+                              anchor="w",
+                              font=("Segoe UI", 11), padx=16, pady=4,
+                              relief="flat",
+                              activebackground=AZUL,
+                              activeforeground="white",
+                              command=lambda m=modo:
+                              self._cambiar_modo(m))
+                b.pack(anchor="w", fill="x")
+                self.botones_modo[modo] = b
         # El botón de Clientes va al FINAL del menú (dentro del
         # scroll, justo encima del panel de Licencia) y SOLO
         # existe para el dueño.
@@ -2185,6 +2243,7 @@ class App(tk.Tk):
         cont_scroll = tk.Frame(self, bg=BG)
         cont_scroll.pack(side="left", fill="both", expand=True,
                          padx=16, pady=14)
+        self._cont_scroll = cont_scroll
         canvas_main = tk.Canvas(cont_scroll, bg=BG,
                                 highlightthickness=0)
         barra_scroll = tk.Scrollbar(cont_scroll, orient="vertical",
@@ -2284,13 +2343,15 @@ class App(tk.Tk):
             v.pack(anchor="w", padx=10, pady=(0, 8))
             return v
 
-        self._card_videos_hoy = _tarjeta("VIDEOS HOY")
-        self._card_envivo = _tarjeta("EN VIVO · VIENDO")
-        self._card_licencia = _tarjeta("LICENCIA")
+        self._card_videos_hoy = _tarjeta("🎬 VIDEOS HOY")
+        self._card_envivo = _tarjeta("🔴 EN VIVO · VIENDO")
+        self._card_licencia = _tarjeta("🔑 LICENCIA")
         # Tarjeta de la dona, a la derecha como en la foto.
         tarjeta_dona = tk.Frame(fila_dash, bg="#12204a")
         tarjeta_dona.pack(side="right")
-        tk.Label(tarjeta_dona, text="Carga del día", bg="#12204a",
+        self._tarjeta_dona = tarjeta_dona
+        self._tarjetas = tarjetas
+        tk.Label(tarjeta_dona, text="📊 Carga del día", bg="#12204a",
                  fg="#38bdf8", font=("Segoe UI", 9, "bold")).pack(
                      anchor="w", padx=10, pady=(8, 0))
         cuerpo_dona = tk.Frame(tarjeta_dona, bg="#12204a")
@@ -2307,9 +2368,12 @@ class App(tk.Tk):
         self._dona_arco = None
         self._refrescar_panel_dia()
 
-        tk.Label(main, text="Paso 1 · Pega el link del video o de la transmisión en vivo "
-                            "(Kick, TikTok, YouTube) o sube un archivo",
-                 bg=BG, fg=TEXTO, font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        self._lbl_paso1 = tk.Label(
+            main, text="Paso 1 · Pega el link del video o de la transmisión en vivo "
+                       "(Kick, TikTok, YouTube) o sube un archivo",
+            bg=BG, fg=TEXTO, font=("Segoe UI", 11, "bold"),
+            justify="left")
+        self._lbl_paso1.pack(anchor="w")
         fila = tk.Frame(main, bg=BG)
         fila.pack(fill="x", pady=8)
         self.link = tk.Entry(fila, bg=PANEL, fg=TEXTO, insertbackground=TEXTO,
@@ -2322,34 +2386,45 @@ class App(tk.Tk):
 
         fila2 = tk.Frame(main, bg=BG)
         fila2.pack(fill="x", pady=6)
-        tk.Label(fila2, text="Duración del clip:", bg=BG, fg=SUAVE,
+        # Grupos reapilables (responsivo 1.17): en ventana
+        # ancha van en una fila; en ventana pequeña se apilan
+        # uno bajo otro para que TODO se vea sin cortes (ver
+        # _aplicar_responsive).
+        g1 = tk.Frame(fila2, bg=BG)
+        g1.pack(side="left")
+        tk.Label(g1, text="Duración del clip:", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left")
         self.duracion = tk.IntVar(value=30)
         for seg in (20, 30, 40, 60):
-            tk.Radiobutton(fila2, text=f"{seg}s", variable=self.duracion, value=seg,
+            tk.Radiobutton(g1, text=f"{seg}s", variable=self.duracion, value=seg,
                            bg=BG, fg=TEXTO, selectcolor=PANEL,
                            activebackground=BG).pack(side="left", padx=3)
-        tk.Label(fila2, text="   Cantidad:", bg=BG, fg=SUAVE,
-                 font=("Segoe UI", 11)).pack(side="left")
+        tk.Label(g1, text="Cantidad:", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 11)).pack(side="left", padx=(10, 0))
         self.cantidad = tk.IntVar(value=3)
-        tk.Spinbox(fila2, from_=1, to=20, textvariable=self.cantidad, width=4,
+        tk.Spinbox(g1, from_=1, to=20, textvariable=self.cantidad, width=4,
                    bg=PANEL, fg=TEXTO, relief="flat").pack(side="left")
+        g2 = tk.Frame(fila2, bg=BG)
+        g2.pack(side="left", padx=(14, 0))
         self.formato = tk.StringVar(value="vertical")
-        tk.Radiobutton(fila2, text="Vertical · Redes sociales (teléfono)",
+        tk.Radiobutton(g2, text="Vertical · Redes sociales (teléfono)",
                        variable=self.formato, value="vertical",
                        bg=BG, fg=TEXTO, selectcolor=PANEL,
-                       activebackground=BG).pack(side="left", padx=(14, 3))
-        tk.Radiobutton(fila2, text="Horizontal · YouTube",
+                       activebackground=BG).pack(side="left", padx=(0, 3))
+        tk.Radiobutton(g2, text="Para YouTube (horizontal)",
                        variable=self.formato, value="horizontal",
                        bg=BG, fg=TEXTO, selectcolor=PANEL,
                        activebackground=BG).pack(side="left")
-        tk.Label(fila2, text="   Calidad:", bg=BG, fg=SUAVE,
+        g3 = tk.Frame(fila2, bg=BG)
+        g3.pack(side="left", padx=(14, 0))
+        tk.Label(g3, text="Calidad:", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left")
         self.calidad = tk.StringVar(value="maxima")
         for texto, valor in [("Máxima", "maxima"), ("Alta", "alta"), ("Media", "media")]:
-            tk.Radiobutton(fila2, text=texto, variable=self.calidad, value=valor,
+            tk.Radiobutton(g3, text=texto, variable=self.calidad, value=valor,
                            bg=BG, fg=TEXTO, selectcolor=PANEL,
                            activebackground=BG).pack(side="left", padx=2)
+        self._grupos_fila2 = [g1, g2, g3]
 
         self.fila_gamer = tk.Frame(main, bg=BG)
         tk.Label(self.fila_gamer, text="Modo Gamer · ¿Dónde va la cámara?:", bg=BG, fg=SUAVE,
@@ -2404,42 +2479,76 @@ class App(tk.Tk):
                  fg=SUAVE, font=("Segoe UI", 11)).pack(side="left")
         self.angulo_podcast = tk.StringVar(
             value=self.config_datos.get("angulo_podcast", "mitad"))
+        # Los radios van en su propio grupo: en ventana
+        # pequeña se apilan en vertical (responsivo 1.17).
+        self._g_podcast = tk.Frame(self.fila_podcast, bg=BG)
+        self._g_podcast.pack(side="left")
+        self._radios_podcast = []
         for texto, valor in [("Dos personas · mitad y mitad", "mitad"),
+                             ("Dos personas · una arriba, otra abajo",
+                              "duo"),
                              ("Grupo · el que habla en un cuadrito", "grupo"),
                              ("El que habla grande · grupo en un cuadrito",
                               "hablante")]:
-            tk.Radiobutton(self.fila_podcast, text=texto,
-                           variable=self.angulo_podcast, value=valor,
-                           bg=BG, fg=TEXTO, selectcolor=PANEL,
-                           activebackground=BG,
-                           command=self._angulo_cambio).pack(side="left",
-                                                             padx=3)
-        tk.Button(self.fila_podcast, text="Ver cómo queda", bg=AZUL_OSCURO,
-                  fg="white", relief="flat",
-                  command=self._ver_preview_podcast).pack(side="left", padx=10)
+            r = tk.Radiobutton(self._g_podcast, text=texto,
+                               variable=self.angulo_podcast, value=valor,
+                               bg=BG, fg=TEXTO, selectcolor=PANEL,
+                               activebackground=BG,
+                               command=self._angulo_cambio)
+            r.pack(side="left", padx=3)
+            self._radios_podcast.append(r)
+        self._btn_preview_podcast = tk.Button(
+            self.fila_podcast, text="Ver cómo queda", bg=AZUL_OSCURO,
+            fg="white", relief="flat",
+            command=self._ver_preview_podcast)
+        self._btn_preview_podcast.pack(side="left", padx=10)
+
+        # Dos personas apiladas (1.17): con el ángulo "duo" el
+        # usuario elige qué ZONA del video (la persona de la
+        # izquierda o la de la derecha) va ARRIBA en el clip.
+        self.fila_podcast2 = tk.Frame(main, bg=BG)
+        tk.Label(self.fila_podcast2,
+                 text="Una arriba, otra abajo · ¿Quién va arriba?:",
+                 bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 11)).pack(side="left")
+        self.duo_arriba = tk.StringVar(value="izquierda")
+        tk.Radiobutton(self.fila_podcast2, text="La de la izquierda",
+                       variable=self.duo_arriba, value="izquierda",
+                       bg=BG, fg=TEXTO, selectcolor=PANEL,
+                       activebackground=BG).pack(side="left", padx=3)
+        tk.Radiobutton(self.fila_podcast2, text="La de la derecha",
+                       variable=self.duo_arriba, value="derecha",
+                       bg=BG, fg=TEXTO, selectcolor=PANEL,
+                       activebackground=BG).pack(side="left")
 
         fila3 = tk.Frame(main, bg=BG)
         fila3.pack(fill="x", pady=6)
-        tk.Label(fila3, text="Tu marca de agua (una imagen sin fondo):", bg=BG, fg=SUAVE,
+        # Dos grupos reapilables (responsivo 1.17).
+        g_marca1 = tk.Frame(fila3, bg=BG)
+        g_marca1.pack(side="left")
+        tk.Label(g_marca1, text="Tu marca de agua (una imagen sin fondo):", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left")
         self.marca_path = None
-        tk.Button(fila3, text="Subir mi imagen", bg=PANEL, fg=TEXTO, relief="flat",
+        tk.Button(g_marca1, text="Subir mi imagen", bg=PANEL, fg=TEXTO, relief="flat",
                   command=self._elegir_marca).pack(side="left", padx=6, ipady=4)
-        self.marca_label = tk.Label(fila3, text="Sin imagen todavía", bg=BG, fg=SUAVE,
+        self.marca_label = tk.Label(g_marca1, text="Sin imagen todavía", bg=BG, fg=SUAVE,
                                     font=("Segoe UI", 10))
         self.marca_label.pack(side="left")
+        g_marca2 = tk.Frame(fila3, bg=BG)
+        g_marca2.pack(side="left", padx=(10, 0))
         # Tamaño de la marca (1.15): hasta BIEN pequeña, como
         # pidió el dueño. Se guarda en la configuración.
-        tk.Label(fila3, text="   Tamaño:", bg=BG, fg=SUAVE,
+        tk.Label(g_marca2, text="Tamaño:", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left")
         self.marca_tamano = tk.StringVar(
             value=self.config_datos.get("marca_tamano", "Normal"))
         if self.marca_tamano.get() not in _MARCA_TAMANOS:
             self.marca_tamano.set("Normal")
         combo_marca = ttk.Combobox(
-            fila3, textvariable=self.marca_tamano, state="readonly",
+            g_marca2, textvariable=self.marca_tamano, state="readonly",
             width=12, values=list(_MARCA_TAMANOS.keys()))
         combo_marca.pack(side="left", padx=4)
+        self._grupos_marca = [g_marca1, g_marca2]
         combo_marca.bind("<<ComboboxSelected>>",
                          lambda e: self._marca_tamano_cambio())
 
@@ -2460,27 +2569,33 @@ class App(tk.Tk):
         self.texto_si = tk.BooleanVar(value=True)
         self.texto_anim = tk.StringVar(value="color")
         self.fila_texto = tk.Frame(main, bg=BG)
-        tk.Label(self.fila_texto, text="Texto en pantalla:",
+        # Dos grupos reapilables (responsivo 1.17).
+        g_texto1 = tk.Frame(self.fila_texto, bg=BG)
+        g_texto1.pack(side="left")
+        tk.Label(g_texto1, text="Texto en pantalla:",
                  bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left")
         tk.Checkbutton(
-            self.fila_texto, text="Poner lo que se habla",
+            g_texto1, text="Poner lo que se habla",
             variable=self.texto_si, bg=BG, fg=TEXTO,
             selectcolor=PANEL, activebackground=BG,
             activeforeground=TEXTO,
             font=("Segoe UI", 11)).pack(side="left", padx=(2, 10))
-        tk.Label(self.fila_texto, text="Animación:", bg=BG,
+        g_texto2 = tk.Frame(self.fila_texto, bg=BG)
+        g_texto2.pack(side="left")
+        tk.Label(g_texto2, text="Animación:", bg=BG,
                  fg=SUAVE, font=("Segoe UI", 11)).pack(side="left")
         for _valor, _etiqueta in (
                 ("completo", "Completo"),
                 ("color", "Cambiando de color"),
                 ("apareciendo", "Apareciendo")):
             tk.Radiobutton(
-                self.fila_texto, text=_etiqueta,
+                g_texto2, text=_etiqueta,
                 variable=self.texto_anim, value=_valor,
                 bg=BG, fg=TEXTO, selectcolor=PANEL,
                 activebackground=BG, activeforeground=TEXTO,
                 font=("Segoe UI", 10)).pack(side="left", padx=2)
+        self._grupos_texto = [g_texto1, g_texto2]
         self.fila_texto.pack_forget()
 
         self.estado = tk.Label(main, text="Analizando en vivo · Buscando momentos buenos",
@@ -2538,6 +2653,318 @@ class App(tk.Tk):
             bg=PANEL, fg=TEXTO, font=("Segoe UI", 10),
             relief="flat", command=self._crear)
 
+        # Aviso legal en letras pequeñas al pie del área
+        # principal (1.17): discreto, pero siempre presente
+        # para quien use el programa.
+        tk.Label(main, text=AVISO_LEGAL, bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 8)).pack(anchor="w", pady=(2, 0))
+
+        # ---- Vista previa INCRUSTADA en el modo (1.17) ----
+        # El dueño tuvo que abrir su video en el navegador
+        # APARTE para verlo: el visor en ventana no le basta.
+        # Este panel es FIJO en el área del modo activo y
+        # muestra el video FUENTE moviéndose (frames con el
+        # mismo motor del visor: extraer_frame_visor para
+        # archivos y frame_en_buffer para el en vivo),
+        # MIENTRAS el trabajo corre, sin abrir nada. El botón
+        # Agrandar abre el visor completo de siempre. Tarjeta
+        # oscura con título y botón celeste (lenguaje FLOW
+        # del panel de referencia del dueño).
+        self.panel_vista = tk.Frame(main, bg="#12204a")
+        fila_vista = tk.Frame(self.panel_vista, bg="#12204a")
+        fila_vista.pack(fill="x", padx=10, pady=(8, 4))
+        tk.Label(fila_vista, text="👁 Vista previa · tu video aquí",
+                 bg="#12204a", fg=TEXTO,
+                 font=("Segoe UI", 11, "bold")).pack(side="left")
+        tk.Button(fila_vista, text="⛶ Agrandar", bg=AZUL,
+                  fg=SOBRE_AZUL, relief="flat",
+                  font=("Segoe UI", 10, "bold"),
+                  command=self._abrir_visor).pack(
+                      side="right", ipadx=8, ipady=2)
+        self._vista_lbl = tk.Label(
+            self.panel_vista, bg="#0a1230", fg=SUAVE,
+            text="Aquí se verá tu video cuando elijas un "
+                 "archivo o pegues un link.\n"
+                 "Se ve aquí mismo, mientras el programa trabaja.",
+            font=("Segoe UI", 10), justify="center")
+        self._vista_lbl.pack(fill="x", padx=10, pady=(0, 10))
+        self.panel_vista.pack(fill="x", pady=6,
+                              before=self.estado)
+        self._vista = {
+            "clave": None, "fuente": None, "es_vivo": False,
+            "buffer_dir": None, "reloj": 0.0, "duracion": 0.0,
+            "ultimo": None, "extrayendo": False, "foto": None,
+            "png": os.path.join(self.carpeta_base, "_vista.png"),
+        }
+        self._vista_ancho = 480
+        self.after(300, self._vista_tick)
+
+        # Responsivo (1.17): al achicar la ventana, TODO se
+        # reapila y se ajusta para verse completo sin
+        # pantalla entera (ver _aplicar_responsive).
+        self.minsize(660, 400)
+        self._tier_resp = None
+        self._resp_job = None
+        self.bind("<Configure>", self._al_redimensionar)
+
+    # ---------- Vista previa incrustada: el reproductor ----------
+    def _vista_tick(self):
+        """Reloj del panel incrustado: avanza el video del
+        modo activo y pide el frame que toca. Todo con try:
+        este reloj jamás puede tumbar la app."""
+        try:
+            if self.panel_vista.winfo_ismapped():
+                self._vista_avanzar()
+        except Exception:
+            pass
+        try:
+            self.after(200, self._vista_tick)
+        except Exception:
+            pass
+
+    def _vista_avanzar(self):
+        v = self._vista
+        ahora = time.monotonic()
+        dt = 0.0 if v["ultimo"] is None else min(
+            1.0, ahora - v["ultimo"])
+        v["ultimo"] = ahora
+        es_vivo = False
+        buffer_dir = None
+        fuente = None
+        if self.modo == "envivo":
+            est = self._estado_modo("envivo")
+            hilo = est.get("hilo")
+            if hilo is not None and hilo.is_alive():
+                es_vivo = True
+                buffer_dir = os.path.join(
+                    self._carpeta_clips(), "envivo",
+                    "_buffer_en_vivo")
+        if not es_vivo:
+            tipo, fte = self._fuente_para_visor(self.modo)
+            if tipo == "archivo":
+                fuente = fte
+        clave = ("vivo", buffer_dir) if es_vivo else \
+            ("archivo", fuente)
+        if v["clave"] != clave:
+            v["clave"] = clave
+            v["fuente"] = fuente
+            v["es_vivo"] = es_vivo
+            v["buffer_dir"] = buffer_dir
+            v["reloj"] = 0.0
+            v["duracion"] = 0.0
+            if fuente:
+                try:
+                    v["duracion"] = \
+                        clip_engine.video_duration_seconds(fuente)
+                except Exception:
+                    v["duracion"] = 0.0
+            if not es_vivo and not fuente:
+                self._vista_placeholder(
+                    "Aquí se verá tu en vivo cuando empiece."
+                    if self.modo == "envivo" else
+                    "Aquí se verá tu video cuando elijas un "
+                    "archivo o pegues un link.\n"
+                    "Se ve aquí mismo, mientras el programa "
+                    "trabaja.")
+        if es_vivo:
+            self._vista_pedir_frame()
+        elif fuente:
+            v["reloj"] += dt
+            if v["duracion"] > 0 and v["reloj"] >= v["duracion"]:
+                v["reloj"] = 0.0
+            self._vista_pedir_frame()
+
+    def _vista_placeholder(self, texto):
+        try:
+            if self._vista_lbl.cget("text") != texto:
+                self._vista_lbl.config(image="", text=texto)
+                self._vista["foto"] = None
+        except Exception:
+            pass
+
+    def _vista_pedir_frame(self):
+        v = self._vista
+        if v["extrayendo"]:
+            return
+        v["extrayendo"] = True
+        ancho = self._vista_ancho
+
+        def trabajo():
+            error = None
+            try:
+                if v["es_vivo"]:
+                    clip_engine.frame_en_buffer(
+                        v["buffer_dir"], 0, v["png"], ancho=ancho)
+                else:
+                    clip_engine.extraer_frame_visor(
+                        v["fuente"], v["reloj"], v["png"],
+                        ancho=ancho)
+            except Exception as e:
+                error = str(e)
+            v["extrayendo"] = False
+            try:
+                self.after(0, lambda: self._vista_mostrar(error))
+            except Exception:
+                pass
+
+        threading.Thread(target=trabajo, daemon=True).start()
+
+    def _vista_mostrar(self, error=None):
+        v = self._vista
+        if error:
+            if v["foto"] is None:
+                self._vista_placeholder(
+                    "Conectando con el en vivo…"
+                    if v["es_vivo"] else
+                    "Cargando la vista previa…")
+            return
+        try:
+            from PIL import Image, ImageTk
+            with Image.open(v["png"]) as im:
+                img = im.convert("RGB")
+            img.thumbnail((self._vista_ancho, 300))
+            foto = ImageTk.PhotoImage(img)
+            v["foto"] = foto
+            self._vista_lbl.config(image=foto, text="")
+        except Exception:
+            pass
+
+    # ---------- Responsivo: todo se ajusta al tamaño ----------
+    def _al_redimensionar(self, event):
+        """Al cambiar el tamaño de la VENTANA (solo el evento
+        de la raíz), se agenda el reflujo del layout."""
+        if event.widget is not self:
+            return
+        if self._resp_job is not None:
+            try:
+                self.after_cancel(self._resp_job)
+            except Exception:
+                pass
+        ancho, alto = event.width, event.height
+        try:
+            self._resp_job = self.after(
+                120, lambda: self._aplicar_responsive(ancho))
+        except Exception:
+            self._resp_job = None
+
+    def _aplicar_responsive(self, ancho):
+        """Reflujo REAL del layout en 3 niveles según el
+        ancho de la ventana (1.17):
+        - normal (>=940): todo en filas, como siempre (el
+          tamaño por defecto de la ventana, 980, cae aquí).
+        - compacto (780-939): los grupos de opciones se
+          apilan en vertical; el menú se angosta un poco.
+        - mini (<780): además las tarjetas se apilan sobre
+          la dona, el menú se angosta más, las fuentes
+          grandes bajan un punto y los textos largos se
+          envuelven. El scroll vertical del área principal
+          (que ya existía) deja todo alcanzable.
+        Solo actúa cuando cambia el nivel."""
+        self._resp_job = None
+        tier = "normal" if ancho >= 940 else (
+            "compacto" if ancho >= 780 else "mini")
+        if tier == self._tier_resp:
+            return
+        self._tier_resp = tier
+        apilado = tier != "normal"
+        mini = tier == "mini"
+
+        def reapilar(w, normal_opts, apilado_opts):
+            try:
+                w.pack_forget()
+                w.pack(**(apilado_opts if apilado else normal_opts))
+            except Exception:
+                pass
+
+        APIL = {"side": "top", "anchor": "w", "fill": "x"}
+        for i, g in enumerate(self._grupos_fila2):
+            reapilar(g,
+                     {"side": "left"} if i == 0 else
+                     {"side": "left", "padx": (14, 0)}, APIL)
+        for i, g in enumerate(self._grupos_marca):
+            reapilar(g,
+                     {"side": "left"} if i == 0 else
+                     {"side": "left", "padx": (10, 0)}, APIL)
+        for g in self._grupos_texto:
+            reapilar(g, {"side": "left"}, APIL)
+        # Podcast: la fila se apila y los radios van en
+        # vertical (sus textos son largos).
+        hijos_pod = self.fila_podcast.winfo_children()
+        for w in hijos_pod:
+            reapilar(w, {"side": "left", "padx": 10}
+                     if w is self._btn_preview_podcast else
+                     {"side": "left"}, APIL)
+        for r in self._radios_podcast:
+            reapilar(r, {"side": "left", "padx": 3},
+                     {"side": "top", "anchor": "w"})
+        # Gamer: en mini, sus controles se apilan también.
+        for w in self.fila_gamer.winfo_children():
+            reapilar(w, {"side": "left"},
+                     APIL if mini else {"side": "left"})
+        # Dashboard: en mini, la dona baja debajo de las
+        # tarjetas; si no, va a la derecha como en la foto.
+        reapilar(self._tarjetas,
+                 {"side": "left", "fill": "both", "expand": True},
+                 {"side": "top", "fill": "x"})
+        reapilar(self._tarjeta_dona,
+                 {"side": "right"},
+                 {"side": "top", "anchor": "w", "pady": (8, 0)})
+        if not mini:
+            # Al salir de mini hay que reponer tarjetas/dona
+            # en su arreglo horizontal aunque no hubiera
+            # apilado general (compacto también apila grupos
+            # pero NO el dashboard).
+            try:
+                self._tarjetas.pack_forget()
+                self._tarjetas.pack(side="left", fill="both",
+                                    expand=True)
+                self._tarjeta_dona.pack_forget()
+                self._tarjeta_dona.pack(side="right")
+            except Exception:
+                pass
+        # Menú más angosto y vista previa más chica.
+        try:
+            self._canvas_menu.config(
+                width=182 if tier == "normal" else
+                (160 if tier == "compacto" else 140))
+        except Exception:
+            pass
+        self._vista_ancho = 480 if tier == "normal" else (
+            400 if tier == "compacto" else 320)
+        try:
+            self._cont_scroll.pack_configure(
+                padx=16 if tier == "normal" else
+                (12 if tier == "compacto" else 8))
+        except Exception:
+            pass
+        # Fuentes de las tarjetas y envoltura de textos
+        # largos según el ancho útil del área principal.
+        f_card = ("Segoe UI", 13 if mini else 16, "bold")
+        for lbl in (self._card_videos_hoy, self._card_envivo,
+                    self._card_licencia):
+            try:
+                lbl.config(font=f_card)
+            except Exception:
+                pass
+        wrap = 0 if tier == "normal" else max(240, ancho - 300)
+        for w in (self.estado, self.resultado, self._lbl_paso1,
+                  self.cam_info_lbl):
+            try:
+                w.config(wraplength=wrap)
+            except Exception:
+                pass
+        try:
+            self.carpeta_label.config(
+                wraplength=280 if mini else 0)
+        except Exception:
+            pass
+        try:
+            self.correo_label.config(
+                wraplength=170 if tier == "normal" else
+                (140 if tier == "compacto" else 116))
+        except Exception:
+            pass
+
     # ---------- Acciones ----------
     def _refrescar_panel_dia(self):
         """Repinta la fila dashboard (1.16): tarjetas de arriba y
@@ -2551,7 +2978,13 @@ class App(tk.Tk):
         conteo de hoy. Colores como en la página y en la foto:
         celeste #38bdf8 si va <60%, amarillo #facc15 60–85%,
         rojo #f87171 >85%. Se llama al abrir y cada vez que un
-        trabajo termina (progreso 100 / resultado nuevo)."""
+        trabajo termina (progreso 100 / resultado nuevo).
+
+        Corrección 1.17: para dueño/paga (SIN tope) la dona ya
+        NO se pinta como un límite: nada de anillo lleno al
+        100% en rojo que se lee como alarma. Se pinta un arco
+        celeste parcial fijo, en el centro va el NÚMERO de
+        videos de hoy (sin %) y debajo "sin tope"."""
         if not hasattr(self, "_canvas_dona"):
             return
         try:
@@ -2571,13 +3004,21 @@ class App(tk.Tk):
         if tipo == "free":
             referencia = max(1, limite)
             detalle = f"{usados} de {limite}\nvideos hoy"
+            pct = usados / referencia if referencia else 0.0
+            pct = min(1.0, max(0.0, pct))
+            color = "#f87171" if pct > 0.85 else (
+                "#facc15" if pct >= 0.60 else "#38bdf8")
+            centro = f"{int(round(pct * 100))}%"
+            sub = "de hoy"
         else:
-            referencia = max(limite, usados, 1)
+            # SIN TOPE (dueño/paga): arco celeste parcial FIJO
+            # (25%), centro = conteo de hoy SIN porcentaje y
+            # "sin tope" claro. Nunca se lee como límite (1.17).
             detalle = f"{usados} videos hoy\n· sin tope"
-        pct = usados / referencia if referencia else 0.0
-        pct = min(1.0, max(0.0, pct))
-        color = "#f87171" if pct > 0.85 else (
-            "#facc15" if pct >= 0.60 else "#38bdf8")
+            pct = 0.25
+            color = "#38bdf8"
+            centro = str(usados)
+            sub = "sin tope"
         self._dona_color = color
         c = self._canvas_dona
         c.delete("all")
@@ -2589,9 +3030,9 @@ class App(tk.Tk):
             self._dona_arco = c.create_arc(
                 caja, start=90, extent=-pct * 360, style="arc",
                 outline=color, width=13)
-        c.create_text(52, 45, text=f"{int(round(pct * 100))}%",
+        c.create_text(52, 45, text=centro,
                       fill=TEXTO, font=("Segoe UI", 15, "bold"))
-        c.create_text(52, 63, text="de hoy", fill=SUAVE,
+        c.create_text(52, 63, text=sub, fill=SUAVE,
                       font=("Segoe UI", 8))
         try:
             self._dona_detalle.config(text=detalle)
@@ -2713,14 +3154,25 @@ class App(tk.Tk):
             self.cam_info_lbl.pack_forget()
         if modo == "podcast":
             self.fila_podcast.pack(fill="x", pady=6, before=self.estado)
+            self.fila_podcast2.pack(fill="x", pady=(0, 2),
+                                    before=self.estado)
         else:
             self.fila_podcast.pack_forget()
+            self.fila_podcast2.pack_forget()
         # La sección Texto en pantalla va en TODOS los modos de
         # trabajo (cada uno con su interruptor y su animación).
         if modo in MODOS_TRABAJO:
             self.fila_texto.pack(fill="x", pady=6, before=self.estado)
         else:
             self.fila_texto.pack_forget()
+        # La vista previa incrustada va en todos los modos de
+        # trabajo (1.17): el video fuente se ve en el área del
+        # modo, no en otra ventana.
+        if modo in MODOS_TRABAJO:
+            self.panel_vista.pack(fill="x", pady=6,
+                                  before=self.estado)
+        else:
+            self.panel_vista.pack_forget()
         if modo not in ("gamer", "podcast"):
             self.preview_label.pack_forget()
         if modo == "envivo":
@@ -2731,8 +3183,11 @@ class App(tk.Tk):
                      "creas (o detienes) los clips automáticos sin abrir el visor.")
         elif modo == "podcast":
             # La orientación NO se fuerza: manda la que el usuario
-            # eligió (Vertical · Redes sociales / Horizontal · YouTube)
-            # y la calidad elegida vale igual para las dos.
+            # eligió (Vertical · Redes sociales / Para YouTube
+            # (horizontal)) y la calidad elegida vale igual para
+            # las dos. Única excepción (1.17): el ángulo "duo"
+            # (una arriba, otra abajo) sale siempre en vertical,
+            # como lo dictó el dueño.
             if not self.con_subtitulos:
                 # Se prenden los subtítulos directamente, sin volver a
                 # entrar a _cambiar_modo (eso pisaba el modo y el menú).
@@ -2745,9 +3200,11 @@ class App(tk.Tk):
                 pass
             self.estado.config(
                 text="Modo Podcast: elige el ángulo y la orientación "
-                     "(Vertical · Redes sociales o Horizontal · YouTube); "
-                     "busca los subtítulos del video para quemarlos en "
-                     "los clips.")
+                     "(Vertical · Redes sociales o Para YouTube "
+                     "(horizontal)); con «una arriba, otra abajo» las "
+                     "dos personas salen apiladas en vertical con el "
+                     "texto grande en el medio. Busca los subtítulos "
+                     "del video para quemarlos en los clips.")
         elif modo == "normal":
             self.estado.config(text="Analizando en vivo · Buscando momentos buenos")
         elif modo in ("caricatura", "fotonovela"):
@@ -2827,7 +3284,7 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         win.title("Publicar")
         win.configure(bg=BG)
-        win.geometry("440x340")
+        win.geometry("440x370")
         tk.Label(win, text="Publicar tu clip", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16, pady=12)
         tk.Label(win, text="Elige la red: se abre su página oficial de subir "
@@ -2845,6 +3302,11 @@ class App(tk.Tk):
                       font=("Segoe UI", 11),
                       command=lambda u=url: webbrowser.open(u)).pack(
                           fill="x", padx=16, pady=4, ipady=4)
+        # El mismo aviso legal, en letras pequeñas, al
+        # publicar (1.17).
+        tk.Label(win, text=AVISO_LEGAL, bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 8), wraplength=400,
+                 justify="left").pack(anchor="w", padx=16, pady=(8, 0))
         tk.Button(win, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL, relief="flat",
                   font=("Segoe UI", 10, "bold"),
                   command=win.destroy).pack(pady=12, ipadx=20)
@@ -3417,7 +3879,7 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         win.title("Configuración")
         win.configure(bg=BG)
-        win.geometry("470x600")
+        win.geometry("470x700")
         tk.Label(win, text="⚙ Configuración", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16, pady=12)
         tk.Label(win, text="Carpeta donde se guardan las descargas y los clips:",
@@ -3550,6 +4012,12 @@ class App(tk.Tk):
                            "nueva, te avisa arriba con un botón para actualizar.",
                  bg=BG, fg=SUAVE, font=("Segoe UI", 10), wraplength=420,
                  justify="left").pack(anchor="w", padx=16)
+        # Ayuda para el error del DLL (1.17): texto corto y
+        # honesto, sin prometer que desaparece (es un falso
+        # positivo clásico de Defender con PyInstaller).
+        tk.Label(win, text=AYUDA_ERROR_DLL,
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 9), wraplength=420,
+                 justify="left").pack(anchor="w", padx=16, pady=(10, 0))
         tk.Button(win, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL, relief="flat",
                   font=("Segoe UI", 10, "bold"),
                   command=win.destroy).pack(pady=16, ipadx=20)
@@ -4040,6 +4508,22 @@ class App(tk.Tk):
                 # COMPLETO antes de reemplazar el programa. Si la descarga
                 # se corta, no se toca el exe bueno (eso causaba el error
                 # "Failed to load Python DLL" de la 1.7).
+                # 1.17: el tamaño esperado se pregunta PRIMERO al asset
+                # de la release (HEAD: su Content-Length real), no solo
+                # al chorro de la descarga; si el tamaño final no cuadra
+                # EXACTO con ese, NO se instala nada y se avisa que la
+                # descarga salió incompleta (y que revise el antivirus).
+                esperado_release = 0
+                try:
+                    req_head = urllib.request.Request(
+                        URL_EXE_NUEVO, method="HEAD",
+                        headers={"User-Agent": "ChipeoClip"})
+                    with urllib.request.urlopen(req_head,
+                                                timeout=30) as rh:
+                        cl = rh.headers.get("Content-Length")
+                        esperado_release = int(cl) if cl else 0
+                except Exception:
+                    esperado_release = 0
                 # 1.16: la descarga reporta su avance EN VIVO (antes
                 # el banner se quedaba en un texto fijo y el dueño lo
                 # veía "en cero", sin saber si iba por 10% o 90%).
@@ -4048,6 +4532,8 @@ class App(tk.Tk):
                 with urllib.request.urlopen(req, timeout=120) as r:
                     esperado = r.headers.get("Content-Length")
                     esperado = int(esperado) if esperado else 0
+                    if esperado_release:
+                        esperado = esperado_release
                     bajados = 0
                     ultimo_pct = -1
                     ultimo_mb = -1
@@ -4080,13 +4566,17 @@ class App(tk.Tk):
                                         f"cierres el programa.")
                 real = os.path.getsize(destino_tmp)
                 if esperado and real != esperado:
-                    raise IOError(
-                        f"la descarga se cortó ({real} de {esperado} bytes)")
+                    raise _DescargaIncompleta(
+                        f"bajaron {real} bytes y el archivo completo "
+                        f"es de {esperado} bytes")
                 if real < 10_000_000:
-                    raise IOError("la descarga llegó incompleta")
+                    raise _DescargaIncompleta(
+                        "el archivo llegó demasiado pequeño")
                 with open(destino_tmp, "rb") as f:
                     if f.read(2) != b"MZ":
-                        raise IOError("el archivo descargado no es válido")
+                        raise _DescargaIncompleta(
+                            "el archivo descargado no es un programa "
+                            "válido (no empieza por MZ)")
                 actual = sys.executable
                 # Actualizador ROBUSTO (1.15): el .bat viejo esperaba
                 # solo 3 s y hacía UN solo move; si el proceso viejo
@@ -4157,6 +4647,22 @@ class App(tk.Tk):
                 # Un respiro para que el texto "Instalando…" se
                 # alcance a ver antes de que el programa se cierre.
                 self.after(600, self.destroy)
+            except _DescargaIncompleta as e:
+                # 1.17: NO se instaló nada (el reemplazo nunca se
+                # intentó): el programa sigue como estaba y el
+                # aviso dice qué pasó y qué revisar, en español.
+                mensaje = (
+                    f"La actualización bajó INCOMPLETA ({e}).\n\n"
+                    "No se instaló nada: tu programa sigue como "
+                    "estaba.\n\n"
+                    "Esto pasa cuando la descarga se corta o "
+                    "cuando el ANTIVIRUS bloquea o borra el "
+                    "archivo al bajarlo. Revisa tu conexión y tu "
+                    "antivirus (permite el programa o agrega su "
+                    "carpeta a las exclusiones) y vuelve a "
+                    "intentarlo.")
+                self.after(0, lambda: messagebox.showerror(
+                    "Actualización incompleta", mensaje))
             except Exception as e:
                 mensaje = f"No se pudo descargar la actualización: {e}"
                 self.after(0, lambda: messagebox.showerror(
@@ -4460,6 +4966,7 @@ class App(tk.Tk):
             est["calidad"] = self.calidad.get()
             est["cam_pos"] = self.cam_pos.get()
             est["angulo"] = self.angulo_podcast.get()
+            est["duo_arriba"] = self.duo_arriba.get()
             est["texto_si"] = bool(self.texto_si.get())
             est["texto_anim"] = self.texto_anim.get()
             est["cam_esquina"] = _ESQUINA_TXT_A_CLAVE.get(
@@ -4490,6 +4997,7 @@ class App(tk.Tk):
         self.calidad.set(est["calidad"])
         self.cam_pos.set(est["cam_pos"])
         self.angulo_podcast.set(est["angulo"])
+        self.duo_arriba.set(est.get("duo_arriba", "izquierda"))
         self.texto_si.set(est.get("texto_si", True))
         self.texto_anim.set(est.get("texto_anim", "color"))
         self.cam_esquina_txt.set(_ESQUINA_CLAVE_A_TXT.get(
@@ -4598,25 +5106,27 @@ class App(tk.Tk):
         if not rutas:
             return
         tk.Label(self.panel_resultados,
-                 text="Tus clips — dale a «Ver» para verlos "
+                 text="🎬 Tus clips — dale a «Ver» para verlos "
                       "moviéndose aquí mismo:",
                  bg=BG, fg=SUAVE,
                  font=("Segoe UI", 10, "bold")).pack(
                      anchor="w", pady=(2, 4))
         for ruta in rutas:
+            # Tarjeta por clip (FLOW 1.17): fondo de tarjeta,
+            # icono, nombre y botón celeste «Ver», con aire.
             fila = tk.Frame(self.panel_resultados, bg="#12204a")
-            fila.pack(fill="x", pady=2)
+            fila.pack(fill="x", pady=3)
             lbl = tk.Label(fila, text="…", bg="#12204a",
                            fg=SUAVE, width=20)
-            lbl.pack(side="left", padx=4, pady=3)
-            tk.Label(fila, text=os.path.basename(ruta),
+            lbl.pack(side="left", padx=6, pady=4)
+            tk.Label(fila, text="🎬 " + os.path.basename(ruta),
                      bg="#12204a", fg=TEXTO,
                      font=("Segoe UI", 10)).pack(side="left")
             tk.Button(fila, text="👁 Ver", bg=AZUL,
                       fg=SOBRE_AZUL, relief="flat",
                       font=("Segoe UI", 10, "bold"),
                       command=lambda r=ruta: self._ver_clip(r)
-                      ).pack(side="right", padx=4, pady=3)
+                      ).pack(side="right", padx=6, pady=4, ipadx=6)
             self._cargar_thumb(ruta, lbl)
 
     def _cargar_thumb(self, ruta, lbl):
@@ -4865,6 +5375,7 @@ class App(tk.Tk):
             "calidad": self.calidad.get(),
             "cam_pos": self.cam_pos.get(),
             "angulo": self.angulo_podcast.get(),
+            "duo_arriba": self.duo_arriba.get(),
             "patrocinio": patrocinio_activo_para_clips(),
             "marca": self.marca_path,
             "marca_frac": _MARCA_TAMANOS.get(
@@ -4879,6 +5390,9 @@ class App(tk.Tk):
             "cam_frac": _CAM_TAMANOS.get(
                 self.cam_tam_txt.get(), 0.33),
             "encoder_txt": clip_engine.encoder_video()[1],
+            # Paralelismo del trabajo (1.17): cuántos clips se
+            # procesan a la vez según los núcleos de la PC.
+            "paralelo": clip_engine.paralelismo_clips(),
             # Carpeta PROPIA por modo (1.14): dos modos a la vez no
             # se pisan descargas, subtítulos ni clips entre sí.
             "salida": os.path.join(self._carpeta_clips(), self.modo),
@@ -4899,11 +5413,21 @@ class App(tk.Tk):
             registrar_evento(
                 "trabajo_inicio",
                 f"modo {datos['modo']} · {tipo}: {fuente}")
-            # Rendimiento (1.16): se VE qué está trabajando,
-            # la tarjeta gráfica o el procesador.
+            # Rendimiento (1.16, reforzado en 1.17): se VE qué
+            # está trabajando — la tarjeta gráfica o el
+            # procesador, A FONDO — y cuántos clips van a la
+            # vez, para que el dueño lo compruebe en el
+            # Administrador de tareas.
+            sufijo_rendimiento = (
+                f" Usando {datos['encoder_txt']} a fondo · "
+                f"{datos.get('paralelo', 1)} clips a la vez.")
             set_estado(f"Usando {datos['encoder_txt']} "
-                       f"para trabajar…")
-            registrar_evento("encoder", datos["encoder_txt"])
+                       f"a fondo para trabajar · "
+                       f"{datos.get('paralelo', 1)} clips a la vez…")
+            registrar_evento(
+                "encoder",
+                f"{datos['encoder_txt']} · "
+                f"{datos.get('paralelo', 1)} clips a la vez")
             try:
                 salida = datos["salida"]
                 if tipo == "link":
@@ -4918,13 +5442,35 @@ class App(tk.Tk):
                     entrada = fuente
                     prog(30)
                 subs = None
-                if tipo == "link" and datos["con_subs"]:
-                    set_estado("Buscando los subtítulos del video…")
-                    subs = clip_engine.download_subtitles(
-                        fuente, datos["descargas"])
+                if datos["con_subs"]:
+                    if tipo == "link":
+                        set_estado(
+                            "Buscando los subtítulos del video…")
+                        subs = clip_engine.download_subtitles(
+                            fuente, datos["descargas"])
+                    if not subs:
+                        # 1.17: también se buscan DENTRO del
+                        # archivo (pista incrustada). Antes, con
+                        # un archivo local ni se intentaba: el
+                        # clip salía sin texto EN SILENCIO (la
+                        # falla del Gamer del dueño en la 1.16).
+                        subs = clip_engine.\
+                            extraer_subtitulos_incrustados(
+                                entrada, datos["descargas"])
                     if not subs:
                         set_estado(
-                            "Ese video no traía subtítulos; sigo sin ellos.")
+                            "Ese video no traía subtítulos; "
+                            "sigo sin ellos.")
+                # Regla 1.17: si el texto está en Sí y NO hay
+                # subtítulos de ninguna parte, el resultado lo
+                # AVISA (nunca silencio) y queda en el historial.
+                sin_texto = bool(datos["con_subs"] and not subs)
+                if sin_texto:
+                    registrar_evento(
+                        "sin_subtitulos",
+                        f"modo {datos['modo']}: el video no trae "
+                        f"subtítulos; el trabajo sale SIN texto "
+                        f"aunque la opción está en Sí")
                 if datos["modo"] in ("caricatura", "fotonovela"):
                     set_estado(
                         f"Convirtiendo el video a {datos['modo']}…")
@@ -4940,7 +5486,13 @@ class App(tk.Tk):
                         animacion_sub=datos["anim_texto"])
                     prog(100)
                     set_estado("¡Listo! Tu video convertido está hecho.")
-                    set_resultado("Video creado en:\n" + salida_video)
+                    texto_resultado = ("Video creado en:\n"
+                                       + salida_video)
+                    if sin_texto:
+                        texto_resultado += (
+                            "\n⚠ Este video no trae subtítulos; "
+                            "salió sin texto")
+                    set_resultado(texto_resultado)
                     self._registrar_resultados_modo(
                         modo_trabajo, [salida_video])
                     if datos["patrocinio"]:
@@ -4959,12 +5511,14 @@ class App(tk.Tk):
                 if datos["modo"] == "podcast":
                     set_estado(
                         "Cortando tus clips de Podcast con el ángulo "
-                        "elegido…")
+                        "elegido…" + sufijo_rendimiento)
                     clips = clip_engine.make_podcast_clips(
                         entrada, salida,
                         clip_seconds=datos["duracion"],
                         clip_count=datos["cantidad"],
                         angulo=datos["angulo"],
+                        duo_arriba=datos.get("duo_arriba",
+                                             "izquierda"),
                         watermark_image=datos["marca"],
                         watermark_frac=datos.get("marca_frac", 0.20),
                         progress=prog,
@@ -4988,7 +5542,8 @@ class App(tk.Tk):
                             "cam_det") or {}
                         if det_g.get("encontrada"):
                             rect_cam = det_g.get("rect")
-                    set_estado("Cortando tus clips en modo Gamer…")
+                    set_estado("Cortando tus clips en modo Gamer…"
+                               + sufijo_rendimiento)
                     clips = clip_engine.make_gamer_clips(
                         entrada, salida,
                         clip_seconds=datos["duracion"],
@@ -5005,7 +5560,8 @@ class App(tk.Tk):
                         cam_frac=datos["cam_frac"],
                         cam_rect=rect_cam)
                 else:
-                    set_estado("Cortando tus clips…")
+                    set_estado("Cortando tus clips…"
+                               + sufijo_rendimiento)
                     clips = clip_engine.make_clips(
                         entrada, salida,
                         clip_seconds=datos["duracion"],
@@ -5020,9 +5576,16 @@ class App(tk.Tk):
                         animacion_sub=datos["anim_texto"])
                 prog(100)
                 set_estado("¡Listo! Tus clips están hechos.")
-                set_resultado(
+                texto_resultado = (
                     "Clips creados en " + salida + ":\n" +
                     "\n".join(os.path.basename(c) for c in clips))
+                if sin_texto:
+                    # El aviso va EN EL RESULTADO, visible
+                    # (regla 1.17): nunca sin texto en silencio.
+                    texto_resultado += (
+                        "\n⚠ Este video no trae subtítulos; "
+                        "el clip salió sin texto")
+                set_resultado(texto_resultado)
                 # Resultados CON miniatura y botón Ver (1.16):
                 # nada de terminar en una lista de letras.
                 self._registrar_resultados_modo(modo_trabajo, clips)
@@ -5033,6 +5596,17 @@ class App(tk.Tk):
                     registrar_evento(
                         "trabajo_con_clip",
                         f"{len(clips)} clip(s) creados en {salida}")
+                    # Rendimiento REAL del trabajo (1.17): el
+                    # camino que usó el render (GPU total, GPU
+                    # decodificando o CPU), el encoder y el
+                    # paralelo quedan en el historial.
+                    _rend = clip_engine.ultimo_render() or {}
+                    registrar_evento(
+                        "rendimiento",
+                        f"Encoder: {_rend.get('codec', '?')} · "
+                        f"camino: {_rend.get('camino', '?')} · "
+                        f"clips en paralelo: "
+                        f"{datos.get('paralelo', 1)}")
                 else:
                     registrar_evento(
                         "trabajo_sin_clip",
