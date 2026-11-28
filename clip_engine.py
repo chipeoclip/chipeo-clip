@@ -39,9 +39,15 @@ def hay_ffmpeg():
 
 
 
+def _sin_ventana():
+    """En Windows, evita que FFmpeg abra ventanas negras de consola."""
+    return subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+
 def _run(cmd, progress=None, progress_value=None, cwd=None):
     """Ejecuta un comando y lanza error si falla."""
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
+    result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd,
+                            creationflags=_sin_ventana())
     if result.returncode != 0:
         raise RuntimeError(result.stderr[-1500:] if result.stderr else "Error desconocido")
     if progress and progress_value is not None:
@@ -56,6 +62,14 @@ def download_subtitles(url, out_dir):
     Devuelve la ruta del .srt o None si el video no tiene subtítulos.
     """
     os.makedirs(out_dir, exist_ok=True)
+    # Borrar subtítulos de videos anteriores: si no, se podría devolver
+    # por error el subtítulo de otro video cuando este no trae ninguno.
+    for nombre in os.listdir(out_dir):
+        if nombre.startswith("subs") and nombre.endswith(".srt"):
+            try:
+                os.remove(os.path.join(out_dir, nombre))
+            except OSError:
+                pass
     try:
         import yt_dlp
     except ImportError:
@@ -113,6 +127,9 @@ def make_gamer_preview(input_path, out_png, cam_position="arriba"):
     Hace una foto de ejemplo de cómo queda el modo Gamer: el juego grande
     y el cuadrito de la cámara arriba o abajo, igual que en el clip final.
     """
+    carpeta = os.path.dirname(out_png)
+    if carpeta:
+        os.makedirs(carpeta, exist_ok=True)
     start = find_best_start(input_path, 10)
     y_cam = "12" if cam_position == "arriba" else "H-h-12"
     filter_complex = (
@@ -140,10 +157,14 @@ def video_duration_seconds(path):
         FFPROBE, "-v", "error", "-show_entries", "format=duration",
         "-of", "default=noprint_wrappers=1:nokey=1", path,
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, capture_output=True, text=True,
+                            creationflags=_sin_ventana())
     if result.returncode != 0:
         raise RuntimeError("No se pudo leer el video. Revisa que FFmpeg este instalado.")
-    return float(result.stdout.strip())
+    try:
+        return float(result.stdout.strip())
+    except (TypeError, ValueError):
+        raise RuntimeError("No se pudo leer la duración del video.")
 
 
 def download_video(url, out_dir, progress=None, live_from_start=False):
@@ -154,6 +175,14 @@ def download_video(url, out_dir, progress=None, live_from_start=False):
     el principio, como se usa para los en vivo de YouTube.
     """
     os.makedirs(out_dir, exist_ok=True)
+    # Borrar restos de descargas anteriores (incluidos archivos .part):
+    # si no, al final se podría devolver un video viejo en vez del nuevo.
+    for nombre in os.listdir(out_dir):
+        if nombre.startswith("video_completo."):
+            try:
+                os.remove(os.path.join(out_dir, nombre))
+            except OSError:
+                pass
     out_template = os.path.join(out_dir, "video_completo.%(ext)s")
     if progress:
         progress(5)
@@ -184,10 +213,8 @@ def download_video(url, out_dir, progress=None, live_from_start=False):
             ydl.download([url])
     except Exception as e:
         raise RuntimeError("No se pudo descargar el video. Revisa el link.\n" + str(e))
-    for name in os.listdir(out_dir):
-        if name.startswith("video_completo."):
-            if progress:
-                progress(30)
+    for name in sorted(os.listdir(out_dir)):
+        if name.startswith("video_completo.") and not name.endswith(".part"):
             return os.path.join(out_dir, name)
     raise RuntimeError("La descarga termino pero no se encontro el archivo.")
 
@@ -277,6 +304,40 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
     return clips
 
 
+def _energia_por_segundo(frames, rate):
+    """
+    Energía (volumen) promedio por segundo del audio PCM de 16 bits.
+    Usa numpy si está; si no, lo calcula con la librería estándar, para
+    que la mejor parte funcione también en el .exe, donde numpy no
+    siempre viene empaquetado. Devuelve None si no hay audio suficiente.
+    """
+    if rate <= 0 or len(frames) < 2 * rate:
+        return None
+    try:
+        import numpy as np
+        audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+        secs = len(audio) // rate
+        return [
+            float((audio[i * rate:(i + 1) * rate] ** 2).mean())
+            for i in range(secs)
+        ]
+    except ImportError:
+        pass
+    from array import array
+    muestras = array("h")
+    muestras.frombytes(frames)
+    if sys.byteorder == "big":
+        muestras.byteswap()
+    secs = len(muestras) // rate
+    if secs <= 0:
+        return None
+    energia = []
+    for i in range(secs):
+        tramo = muestras[i * rate:(i + 1) * rate]
+        energia.append(sum(x * x for x in tramo) / (rate * 32768.0 ** 2))
+    return energia
+
+
 def find_best_start(input_path, clip_seconds):
     """
     Busca la mejor parte del video: el tramo de clip_seconds donde el
@@ -291,24 +352,23 @@ def find_best_start(input_path, clip_seconds):
         _run([FFMPEG, "-y", "-v", "error", "-i", input_path,
               "-vn", "-ac", "1", "-ar", "8000", tmp_wav])
         import wave
-        import numpy as np
         with wave.open(tmp_wav, "rb") as w:
             frames = w.readframes(w.getnframes())
             rate = w.getframerate()
-        audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
-        if len(audio) < rate:
+        energy = _energia_por_segundo(frames, rate)
+        if energy is None:
             return (total - clip_seconds) / 2
-        # Energía por segundo
-        secs = len(audio) // rate
-        energy = np.array([
-            float((audio[i * rate:(i + 1) * rate] ** 2).mean())
-            for i in range(secs)
-        ])
         win = int(clip_seconds)
-        if secs <= win:
+        if len(energy) <= win:
             return 0.0
-        sums = np.convolve(energy, np.ones(win), mode="valid")
-        return float(int(np.argmax(sums)))
+        # Ventana de clip_seconds segundos con más energía acumulada
+        acumulado = sum(energy[:win])
+        mejor_suma, mejor_inicio = acumulado, 0
+        for i in range(1, len(energy) - win + 1):
+            acumulado += energy[i + win - 1] - energy[i - 1]
+            if acumulado > mejor_suma:
+                mejor_suma, mejor_inicio = acumulado, i
+        return float(mejor_inicio)
     except Exception:
         return (total - clip_seconds) / 2
     finally:
@@ -391,24 +451,34 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
     """
     os.makedirs(out_dir, exist_ok=True)
     total = video_duration_seconds(input_path)
+    if total <= 0:
+        raise RuntimeError("No se pudo leer el video.")
     if total <= clip_seconds:
         starts = [0]
         clip_count = 1
     else:
         # El primer clip sale de la mejor parte (más energía en el audio);
-        # los demás se reparten por el resto del video.
+        # los demás se reparten por el resto del video, sin repetirse.
         last_start = total - clip_seconds
         best = find_best_start(input_path, clip_seconds)
         starts = [best]
         if clip_count > 1:
-            otros = [last_start * i / (clip_count - 1) for i in range(clip_count)]
-            for s in otros:
-                if all(abs(s - x) > clip_seconds / 2 for x in starts):
-                    starts.append(s)
+            candidatos = [last_start * i / (clip_count - 1)
+                          for i in range(clip_count)]
+            candidatos += [last_start * k / (clip_count * 4)
+                           for k in range(clip_count * 4 + 1)]
+            for s in candidatos:
                 if len(starts) >= clip_count:
                     break
-            while len(starts) < clip_count:
-                starts.append(last_start / 2)
+                if all(abs(s - x) > clip_seconds / 2 for x in starts):
+                    starts.append(s)
+            # Si aún faltan, se rellenan con posiciones distintas aunque
+            # queden cerca (antes se repetía siempre el mismo centro).
+            for s in candidatos:
+                if len(starts) >= clip_count:
+                    break
+                if all(abs(s - x) > 0.01 for x in starts):
+                    starts.append(s)
             starts = starts[:clip_count]
 
     w, h, crf = _dims(vertical, calidad)

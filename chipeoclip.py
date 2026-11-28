@@ -20,7 +20,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import clip_engine
 
-VERSION = "1.5"
+VERSION = "1.6"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -300,8 +300,14 @@ class App(tk.Tk):
             return
         self.modo = modo
         for m, b in self.botones_modo.items():
-            b.config(bg=AZUL if m == modo else PANEL,
-                     fg="white" if m == modo else SUAVE)
+            if m == "subtitulos":
+                # Ese botón refleja si los subtítulos están prendidos;
+                # no se apaga visualmente al cambiar de modo.
+                b.config(bg=AZUL if self.con_subtitulos else PANEL,
+                         fg="white" if self.con_subtitulos else SUAVE)
+            else:
+                b.config(bg=AZUL if m == modo else PANEL,
+                         fg="white" if m == modo else SUAVE)
         if modo == "gamer":
             self.fila_gamer.pack(fill="x", pady=6, before=self.estado)
             self.estado.config(
@@ -316,7 +322,10 @@ class App(tk.Tk):
         elif modo == "podcast":
             self.formato.set("horizontal")
             if not self.con_subtitulos:
-                self._cambiar_modo("subtitulos")
+                # Se prenden los subtítulos directamente, sin volver a
+                # entrar a _cambiar_modo (eso pisaba el modo y el menú).
+                self.con_subtitulos = True
+                self.botones_modo["subtitulos"].config(bg=AZUL, fg="white")
             self.estado.config(
                 text="Modo Podcast: corta en horizontal y busca los subtítulos "
                      "del video para quemarlos en los clips.")
@@ -385,20 +394,24 @@ class App(tk.Tk):
                                             "CLIPS o elige un archivo, y después "
                                             "pide la carátula.")
             return
+        # Los valores de la pantalla se leen aquí, en el hilo principal.
+        vertical = self.formato.get() == "vertical"
+        calidad = self.calidad.get()
+        carpeta_clips = self._carpeta_clips()
 
         def trabajo():
             try:
                 ruta = clip_engine.make_cover(
-                    entrada, self._carpeta_clips(),
-                    vertical=(self.formato.get() == "vertical"),
-                    calidad=self.calidad.get())
+                    entrada, carpeta_clips,
+                    vertical=vertical,
+                    calidad=calidad)
                 self.after(0, lambda: [
                     self.estado.config(
                         text="Carátula lista: se agarró de la mejor parte del video."),
                     self.resultado.config(text="Carátula guardada en:\n" + ruta),
                 ])
             except Exception as e:
-                self.after(0, lambda: messagebox.showerror("ChipeoClip", str(e)))
+                self._mostrar_error(str(e))
 
         threading.Thread(target=trabajo, daemon=True).start()
 
@@ -422,27 +435,35 @@ class App(tk.Tk):
         if not entrada:
             messagebox.showinfo("Modo Gamer", "Pega un link o elige un archivo primero.")
             return
+        cam_pos = self.cam_pos.get()
+        carpeta_clips = self._carpeta_clips()
 
         def trabajo():
             try:
-                destino = os.path.join(self._carpeta_clips(), "preview_gamer.png")
-                os.makedirs(self._carpeta_clips(), exist_ok=True)
+                destino = os.path.join(carpeta_clips, "preview_gamer.png")
+                os.makedirs(carpeta_clips, exist_ok=True)
                 clip_engine.make_gamer_preview(entrada, destino,
-                                               cam_position=self.cam_pos.get())
-                img = tk.PhotoImage(file=destino)
-                img = img.subsample(2)
-                self._preview_img = img
-                self.after(0, lambda: [
-                    self.preview_label.config(image=img),
-                    self.preview_label.pack(anchor="w", pady=4),
-                    self.estado.config(
-                        text="Así queda tu cámara en el modo Gamer: el cuadrito "
-                             "chiquito es la cámara, sin estirarse."),
-                ])
+                                               cam_position=cam_pos)
+                # La imagen se crea en el hilo principal (abajo), no aquí.
+                self.after(0, lambda: self._mostrar_preview_gamer(destino))
             except Exception as e:
-                self.after(0, lambda: messagebox.showerror("ChipeoClip", str(e)))
+                self._mostrar_error(str(e))
 
         threading.Thread(target=trabajo, daemon=True).start()
+
+    def _mostrar_preview_gamer(self, destino):
+        try:
+            img = tk.PhotoImage(file=destino)
+            img = img.subsample(2)
+        except Exception as e:
+            messagebox.showerror("ChipeoClip", str(e))
+            return
+        self._preview_img = img
+        self.preview_label.config(image=img)
+        self.preview_label.pack(anchor="w", pady=4)
+        self.estado.config(
+            text="Así queda tu cámara en el modo Gamer: el cuadrito "
+                 "chiquito es la cámara, sin estirarse.")
 
     def _abrir_config(self):
         win = tk.Toplevel(self)
@@ -457,7 +478,9 @@ class App(tk.Tk):
         fila.pack(fill="x", padx=16, pady=4)
         tk.Button(fila, text="Elegir carpeta", bg=PANEL, fg=TEXTO, relief="flat",
                   command=lambda: [self._elegir_carpeta(),
-                                   win.after(300, lambda: lbl.config(text=self.carpeta_base))]
+                                   win.after(300, lambda: lbl.config(
+                                       text=self.carpeta_base)
+                                       if win.winfo_exists() else None)]
                   ).pack(side="left")
         lbl = tk.Label(fila, text=self.carpeta_base, bg=BG, fg=SUAVE,
                        font=("Segoe UI", 9))
@@ -494,10 +517,16 @@ class App(tk.Tk):
         ruta = filedialog.askdirectory(title="Elige dónde se guardan las descargas y los clips")
         if ruta:
             self.carpeta_base = ruta
-            os.makedirs(os.path.expanduser("~/ChipeoClip"), exist_ok=True)
-            with open(ARCHIVO_CONFIG, "w", encoding="utf-8") as f:
-                f.write(ruta)
             self.carpeta_label.config(text=ruta)
+            try:
+                os.makedirs(os.path.expanduser("~/ChipeoClip"), exist_ok=True)
+                with open(ARCHIVO_CONFIG, "w", encoding="utf-8") as f:
+                    f.write(ruta)
+            except OSError:
+                messagebox.showerror(
+                    "ChipeoClip",
+                    "Se eligió la carpeta, pero no se pudo guardar la "
+                    "elección para la próxima vez.")
 
     def _carpeta_descargas(self):
         return os.path.join(self.carpeta_base, "descargas")
@@ -522,9 +551,16 @@ class App(tk.Tk):
             return
         import datetime
         hoy = datetime.date.today()
-        os.makedirs(os.path.expanduser("~/ChipeoClip"), exist_ok=True)
-        with open(ARCHIVO_LICENCIA, "w", encoding="utf-8") as f:
-            f.write(f"{clave}|{hoy.isoformat()}")
+        try:
+            os.makedirs(os.path.expanduser("~/ChipeoClip"), exist_ok=True)
+            with open(ARCHIVO_LICENCIA, "w", encoding="utf-8") as f:
+                f.write(f"{clave}|{hoy.isoformat()}")
+        except OSError:
+            messagebox.showerror(
+                "Licencia",
+                "La clave es válida, pero no se pudo guardar en esta "
+                "computadora. Inténtalo de nuevo.")
+            return
         self.clave.delete(0, "end")
         self.lic_estado.config(text="Licencia activada ✓")
         self.lic_vence.config(text=texto_vigencia(clave, hoy))
@@ -575,8 +611,9 @@ class App(tk.Tk):
                 subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000)
                 self.after(0, self.destroy)
             except Exception as e:
+                mensaje = f"No se pudo descargar la actualización: {e}"
                 self.after(0, lambda: messagebox.showerror(
-                    "Actualizar", f"No se pudo descargar la actualización: {e}"))
+                    "Actualizar", mensaje))
 
         threading.Thread(target=trabajo, daemon=True).start()
 
@@ -597,9 +634,24 @@ class App(tk.Tk):
             pass
 
     def _progreso(self, valor):
+        # El motor llama esto desde un hilo de trabajo: la pantalla solo
+        # se toca en el hilo principal, así que se agenda con after(0).
+        self.after(0, self._progreso_ui, int(valor))
+
+    def _progreso_ui(self, valor):
         self.barra["value"] = valor
         self.porcentaje.config(text=f"{valor}%")
-        self.update_idletasks()
+
+    # Ayudantes para usar desde los hilos de trabajo sin tocar la
+    # pantalla directamente (eso cuelga o revienta la ventana).
+    def _set_estado(self, texto):
+        self.after(0, lambda: self.estado.config(text=texto))
+
+    def _set_resultado(self, texto):
+        self.after(0, lambda: self.resultado.config(text=texto))
+
+    def _mostrar_error(self, mensaje):
+        self.after(0, lambda: messagebox.showerror("ChipeoClip", mensaje))
 
     def _fuente(self):
         texto = self.link.get().strip()
@@ -622,9 +674,10 @@ class App(tk.Tk):
                 ruta = clip_engine.download_video(
                     fuente, self._carpeta_descargas(),
                     progress=self._progreso)
-                self.resultado.config(text=f"Video completo guardado en:\n{ruta}")
+                self._progreso(100)
+                self._set_resultado(f"Video completo guardado en:\n{ruta}")
             except Exception as e:
-                messagebox.showerror("ChipeoClip", str(e))
+                self._mostrar_error(str(e))
 
         threading.Thread(target=trabajo, daemon=True).start()
 
@@ -633,69 +686,85 @@ class App(tk.Tk):
         if not tipo:
             messagebox.showinfo("ChipeoClip", "Pega un link o elige un archivo primero.")
             return
+        # Todos los valores de la pantalla se leen aquí, en el hilo
+        # principal; el hilo de trabajo no debe tocar la ventana.
+        datos = {
+            "modo": self.modo,
+            "duracion": self.duracion.get(),
+            "cantidad": self.cantidad.get(),
+            "vertical": self.formato.get() == "vertical",
+            "calidad": self.calidad.get(),
+            "cam_pos": self.cam_pos.get(),
+            "marca": self.marca_path,
+            "con_subs": self.con_subtitulos,
+            "salida": self._carpeta_clips(),
+            "descargas": self._carpeta_descargas(),
+        }
 
         def trabajo():
             try:
-                salida = self._carpeta_clips()
+                salida = datos["salida"]
                 if tipo == "link":
-                    self.estado.config(text="Descargando el video…")
+                    self._set_estado("Descargando el video…")
+                    # La descarga cuenta como el primer 30% de la barra,
+                    # para que el progreso nunca salte hacia atrás.
                     entrada = clip_engine.download_video(
-                        fuente, self._carpeta_descargas(),
-                        progress=self._progreso,
-                        live_from_start=(self.modo == "envivo"))
+                        fuente, datos["descargas"],
+                        progress=lambda v: self._progreso(max(5, int(v * 0.3))),
+                        live_from_start=(datos["modo"] == "envivo"))
                 else:
                     entrada = fuente
                     self._progreso(30)
                 subs = None
-                if tipo == "link" and self.con_subtitulos:
-                    self.estado.config(text="Buscando los subtítulos del video…")
+                if tipo == "link" and datos["con_subs"]:
+                    self._set_estado("Buscando los subtítulos del video…")
                     subs = clip_engine.download_subtitles(
-                        fuente, self._carpeta_descargas())
+                        fuente, datos["descargas"])
                     if not subs:
-                        self.estado.config(
-                            text="Ese video no traía subtítulos; sigo sin ellos.")
-                if self.modo in ("caricatura", "fotonovela"):
-                    self.estado.config(text=f"Convirtiendo el video a {self.modo}…")
+                        self._set_estado(
+                            "Ese video no traía subtítulos; sigo sin ellos.")
+                if datos["modo"] in ("caricatura", "fotonovela"):
+                    self._set_estado(
+                        f"Convirtiendo el video a {datos['modo']}…")
                     salida_video = clip_engine.make_styled_video(
                         entrada, salida,
-                        estilo=self.modo,
-                        vertical=(self.formato.get() == "vertical"),
-                        calidad=self.calidad.get(),
-                        watermark_image=self.marca_path,
+                        estilo=datos["modo"],
+                        vertical=datos["vertical"],
+                        calidad=datos["calidad"],
+                        watermark_image=datos["marca"],
                         progress=self._progreso)
                     self._progreso(100)
-                    self.estado.config(text="¡Listo! Tu video convertido está hecho.")
-                    self.resultado.config(
-                        text="Video creado en:\n" + salida_video)
+                    self._set_estado("¡Listo! Tu video convertido está hecho.")
+                    self._set_resultado("Video creado en:\n" + salida_video)
                     return
-                if self.modo == "gamer":
-                    self.estado.config(text="Cortando tus clips en modo Gamer…")
+                if datos["modo"] == "gamer":
+                    self._set_estado("Cortando tus clips en modo Gamer…")
                     clips = clip_engine.make_gamer_clips(
                         entrada, salida,
-                        clip_seconds=self.duracion.get(),
-                        clip_count=self.cantidad.get(),
-                        cam_position=self.cam_pos.get(),
-                        watermark_image=self.marca_path,
+                        clip_seconds=datos["duracion"],
+                        clip_count=datos["cantidad"],
+                        cam_position=datos["cam_pos"],
+                        watermark_image=datos["marca"],
                         progress=self._progreso,
-                        calidad=self.calidad.get())
+                        calidad=datos["calidad"])
                 else:
-                    self.estado.config(text="Cortando tus clips…")
+                    self._set_estado("Cortando tus clips…")
                     clips = clip_engine.make_clips(
                         entrada, salida,
-                        clip_seconds=self.duracion.get(),
-                        clip_count=self.cantidad.get(),
-                        vertical=(self.formato.get() == "vertical"),
-                        watermark_image=self.marca_path,
+                        clip_seconds=datos["duracion"],
+                        clip_count=datos["cantidad"],
+                        vertical=datos["vertical"],
+                        watermark_image=datos["marca"],
                         progress=self._progreso,
-                        calidad=self.calidad.get(),
+                        calidad=datos["calidad"],
                         subtitle_file=subs)
                 self._progreso(100)
-                self.estado.config(text="¡Listo! Tus clips están hechos.")
-                self.resultado.config(
-                    text="Clips creados en " + salida + ":\n" +
-                         "\n".join(os.path.basename(c) for c in clips))
+                self._set_estado("¡Listo! Tus clips están hechos.")
+                self._set_resultado(
+                    "Clips creados en " + salida + ":\n" +
+                    "\n".join(os.path.basename(c) for c in clips))
             except Exception as e:
-                messagebox.showerror("ChipeoClip", str(e))
+                self._mostrar_error(str(e))
 
         threading.Thread(target=trabajo, daemon=True).start()
 
