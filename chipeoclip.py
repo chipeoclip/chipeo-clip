@@ -30,7 +30,7 @@ try:
 except Exception:  # si faltara el motor, el resto del programa abre igual
     fruti_engine = None
 
-VERSION = "1.11"
+VERSION = "1.12"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -353,6 +353,8 @@ _CONFIG_DEFECTO = {
     "tema": "oscuro",
     "correo_programa": "",
     "angulo_podcast": "mitad",
+    "limite_videos_dia_free": 3,
+    "uso_videos_dia": {"fecha": "", "cantidad": 0},
 }
 
 
@@ -368,6 +370,7 @@ def cargar_config_datos(ruta_json=None, ruta_vieja=None):
     ruta_json = ruta_json or ARCHIVO_CONFIG_JSON
     ruta_vieja = ruta_vieja or ARCHIVO_CONFIG
     datos = dict(_CONFIG_DEFECTO)
+    datos["uso_videos_dia"] = dict(datos["uso_videos_dia"])
     try:
         with open(ruta_json, encoding="utf-8") as f:
             guardado = json.load(f)
@@ -383,6 +386,10 @@ def cargar_config_datos(ruta_json=None, ruta_vieja=None):
             if datos.get("angulo_podcast") not in ("mitad", "grupo",
                                                    "hablante"):
                 datos["angulo_podcast"] = "mitad"
+            datos["limite_videos_dia_free"] = _limite_dia_valido(
+                datos.get("limite_videos_dia_free"))
+            datos["uso_videos_dia"] = _uso_dia_valido(
+                datos.get("uso_videos_dia"))
             carpeta = datos["carpeta"]
             if not carpeta or not os.path.isdir(str(carpeta)):
                 datos["carpeta"] = None
@@ -414,6 +421,9 @@ def guardar_config_datos(datos, ruta_json=None):
     salida["correo_programa"] = str(salida["correo_programa"] or "")
     if salida.get("angulo_podcast") not in ("mitad", "grupo", "hablante"):
         salida["angulo_podcast"] = "mitad"
+    salida["limite_videos_dia_free"] = _limite_dia_valido(
+        salida.get("limite_videos_dia_free"))
+    salida["uso_videos_dia"] = _uso_dia_valido(salida.get("uso_videos_dia"))
     carpeta_dir = os.path.dirname(ruta_json)
     if carpeta_dir:
         os.makedirs(carpeta_dir, exist_ok=True)
@@ -602,13 +612,122 @@ def licencia_guardada_es_dueno(ruta_licencia=None):
     return bool(clave) and clave_valida(clave) \
         and es_licencia_dueno(clave)
 
-# Paletas de tema. El diseño aprobado es el oscuro (azul); el claro es
-# su equivalente con los mismos azules, para leer bien con luz.
+# ---------- Límite de videos por día (versión gratis) ----------
+# Anti-abuso aprobado por el dueño: la versión gratis/prueba tiene
+# un tope de videos por día (configurable, 3 por defecto), además
+# del total de prueba. El conteo se guarda con su fecha en el
+# config.json y se reinicia solo al cambiar el día. La licencia
+# del dueño y la licencia paga de cliente NO tienen tope diario.
+
+def _limite_dia_valido(valor):
+    """Normaliza el tope diario guardado: entero entre 0 y 999;
+    si no se puede leer, 3 (el valor por defecto)."""
+    try:
+        return max(0, min(999, int(valor)))
+    except (TypeError, ValueError):
+        return 3
+
+
+def _uso_dia_valido(uso):
+    """Normaliza el conteo de uso diario guardado."""
+    if not isinstance(uso, dict):
+        return {"fecha": "", "cantidad": 0}
+    try:
+        cantidad = max(0, int(uso.get("cantidad", 0)))
+    except (TypeError, ValueError):
+        cantidad = 0
+    return {"fecha": str(uso.get("fecha") or ""), "cantidad": cantidad}
+
+
+def leer_clave_guardada(ruta_licencia=None):
+    """La clave de licencia guardada en esta computadora (o '')."""
+    ruta = ruta_licencia or ARCHIVO_LICENCIA
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            contenido = f.read().strip()
+    except OSError:
+        return ""
+    return contenido.split("|", 1)[0].strip()
+
+
+def tipo_licencia_actual(ruta_licencia=None):
+    """'dueno', 'paga' o 'free' según la clave guardada.
+
+    - dueno: clave válida con serie DUENO (de por vida, sin topes).
+    - paga: clave válida de cliente (cualquier serie que no sea
+      FREE...): es la licencia que se vende, sin tope diario.
+    - free: sin clave, clave inválida o clave con serie FREE...:
+      la versión gratis/prueba, con tope de videos por día.
+    """
+    clave = leer_clave_guardada(ruta_licencia)
+    if clave and clave_valida(clave):
+        if es_licencia_dueno(clave):
+            return "dueno"
+        serial = clave.strip().upper().split("-")[1]
+        if not serial.startswith("FREE"):
+            return "paga"
+    return "free"
+
+
+def uso_videos_hoy(datos=None, hoy=None):
+    """Cuántos videos van hoy según el conteo guardado. Si la
+    fecha guardada no es hoy, el conteo de hoy es 0."""
+    import datetime
+    if datos is None:
+        datos = cargar_config_datos()
+    hoy = hoy or datetime.date.today()
+    uso = _uso_dia_valido(datos.get("uso_videos_dia"))
+    if uso["fecha"] != hoy.isoformat():
+        return 0
+    return uso["cantidad"]
+
+
+def puede_crear_video_hoy(datos=None, ruta_licencia=None, hoy=None):
+    """(se_puede, info) para producir un video más hoy.
+
+    info trae: tipo de licencia, tope del día, videos usados hoy
+    y cuántos quedan (None cuando no hay tope). El dueño y la
+    licencia paga siempre pueden; la versión gratis, solo hasta
+    llegar a su tope del día.
+    """
+    if datos is None:
+        datos = cargar_config_datos()
+    tipo = tipo_licencia_actual(ruta_licencia)
+    limite = _limite_dia_valido(datos.get("limite_videos_dia_free"))
+    usados = uso_videos_hoy(datos, hoy)
+    info = {"tipo": tipo, "limite": limite, "usados": usados,
+            "restantes": None}
+    if tipo != "free":
+        return True, info
+    info["restantes"] = max(0, limite - usados)
+    return usados < limite, info
+
+
+def registrar_video_creado_hoy(ruta_json=None, hoy=None):
+    """Suma 1 al conteo de videos de hoy en el config.json y
+    devuelve el nuevo conteo. Lee y guarda el archivo en el
+    momento, para que el conteo quede bien aunque el programa
+    se cierre justo después. Si cambió el día, empieza de 0."""
+    import datetime
+    hoy = hoy or datetime.date.today()
+    datos = cargar_config_datos(ruta_json)
+    nuevos = uso_videos_hoy(datos, hoy) + 1
+    datos["uso_videos_dia"] = {"fecha": hoy.isoformat(),
+                               "cantidad": nuevos}
+    guardar_config_datos(datos, ruta_json)
+    return nuevos
+
+
+# Paletas de tema. El oscuro es el estilo "dashboard" azul marino
+# pedido por el dueño (2026-11-27): fondo azul marino profundo,
+# tarjetas/paneles en azul más claro y acento celeste brillante.
+# El claro es su equivalente con los mismos azules, para leer bien
+# con luz.
 _TEMAS = {
     "oscuro": {
-        "BG": "#14181d", "PANEL": "#1c232c", "AZUL": "#5b94e6",
-        "AZUL_OSCURO": "#2b4a73", "TEXTO": "#e8eef5", "SUAVE": "#9fb2c8",
-        "LIC_BG": "#18222e", "SOBRE_AZUL": "#0e1420",
+        "BG": "#0a1230", "PANEL": "#12204a", "AZUL": "#38bdf8",
+        "AZUL_OSCURO": "#16265c", "TEXTO": "#eaf2ff", "SUAVE": "#93a7d4",
+        "LIC_BG": "#16265c", "SOBRE_AZUL": "#06283d",
     },
     "claro": {
         "BG": "#edf2f8", "PANEL": "#d9e5f2", "AZUL": "#2f6fd0",
@@ -617,14 +736,14 @@ _TEMAS = {
     },
 }
 
-BG = "#14181d"
-PANEL = "#1c232c"
-AZUL = "#5b94e6"
-AZUL_OSCURO = "#2b4a73"
-TEXTO = "#e8eef5"
-SUAVE = "#9fb2c8"
-LIC_BG = "#18222e"
-SOBRE_AZUL = "#0e1420"
+BG = "#0a1230"
+PANEL = "#12204a"
+AZUL = "#38bdf8"
+AZUL_OSCURO = "#16265c"
+TEXTO = "#eaf2ff"
+SUAVE = "#93a7d4"
+LIC_BG = "#16265c"
+SOBRE_AZUL = "#06283d"
 
 
 def aplicar_tema(tema):
@@ -737,13 +856,13 @@ class App(tk.Tk):
 
         # Encabezado de patrocinios: franja arriba del área principal.
         # Sin patrocinadores queda vacía (altura cero, no se ve).
-        self.banner_patro = tk.Frame(main, bg="#20344d")
+        self.banner_patro = tk.Frame(main, bg="#16265c")
         self.banner_patro.pack(fill="x", pady=(0, 8))
         self.banner_patro_label = tk.Label(
-            self.banner_patro, text="", bg="#20344d", fg="#cfe1f5",
+            self.banner_patro, text="", bg="#16265c", fg="#d6ecff",
             font=("Segoe UI", 10, "bold"))
         self.banner_patro_label.pack(side="left", padx=10, pady=5)
-        self.banner_patro_logos = tk.Frame(self.banner_patro, bg="#20344d")
+        self.banner_patro_logos = tk.Frame(self.banner_patro, bg="#16265c")
         self.banner_patro_logos.pack(side="left", pady=3)
         self._patro_imgs = []
 
@@ -905,7 +1024,7 @@ class App(tk.Tk):
             self.con_subtitulos = not self.con_subtitulos
             b = self.botones_modo["subtitulos"]
             b.config(bg=AZUL if self.con_subtitulos else PANEL,
-                     fg="white" if self.con_subtitulos else SUAVE)
+                     fg=SOBRE_AZUL if self.con_subtitulos else SUAVE)
             self.estado.config(
                 text="Subtítulos activados: se buscan los del video y se queman "
                      "en los clips." if self.con_subtitulos else
@@ -946,10 +1065,10 @@ class App(tk.Tk):
                 # Ese botón refleja si los subtítulos están prendidos;
                 # no se apaga visualmente al cambiar de modo.
                 b.config(bg=AZUL if self.con_subtitulos else PANEL,
-                         fg="white" if self.con_subtitulos else SUAVE)
+                         fg=SOBRE_AZUL if self.con_subtitulos else SUAVE)
             else:
                 b.config(bg=AZUL if m == modo else PANEL,
-                         fg="white" if m == modo else SUAVE)
+                         fg=SOBRE_AZUL if m == modo else SUAVE)
         if modo == "gamer":
             self.fila_gamer.pack(fill="x", pady=6, before=self.estado)
             self.estado.config(
@@ -974,7 +1093,7 @@ class App(tk.Tk):
                 # Se prenden los subtítulos directamente, sin volver a
                 # entrar a _cambiar_modo (eso pisaba el modo y el menú).
                 self.con_subtitulos = True
-                self.botones_modo["subtitulos"].config(bg=AZUL, fg="white")
+                self.botones_modo["subtitulos"].config(bg=AZUL, fg=SOBRE_AZUL)
             self.estado.config(
                 text="Modo Podcast: elige el ángulo y la orientación "
                      "(Vertical · Redes sociales o Horizontal · YouTube); "
@@ -1164,7 +1283,7 @@ class App(tk.Tk):
                 foto = ImageTk.PhotoImage(im)
                 self._patro_imgs.append(foto)
                 tk.Label(self.banner_patro_logos, image=foto,
-                         bg="#20344d").pack(side="left", padx=4)
+                         bg="#16265c").pack(side="left", padx=4)
             except Exception:
                 continue  # un logo que no se pueda leer no tumba la franja
 
@@ -1698,6 +1817,14 @@ class App(tk.Tk):
 
     def _guardar_config(self):
         """Guarda carpeta, opciones de inicio y tema en el config.json."""
+        # El conteo de videos de hoy se refresca desde el archivo:
+        # los hilos de trabajo lo actualizan por su cuenta y aquí
+        # no se debe pisar con el valor viejo que trae la ventana.
+        try:
+            self.config_datos["uso_videos_dia"] = \
+                cargar_config_datos()["uso_videos_dia"]
+        except Exception:
+            pass
         self.config_datos.update({
             "carpeta": self.carpeta_base,
             "iniciar_con_windows": bool(self.iniciar_con_windows),
@@ -1886,7 +2013,7 @@ class App(tk.Tk):
                 win.destroy()
                 self._abrir_frutinovela()
 
-            tk.Button(win, text="Activar Fruti Novela", bg=AZUL, fg="white",
+            tk.Button(win, text="Activar Fruti Novela", bg=AZUL, fg=SOBRE_AZUL,
                       font=("Segoe UI", 12, "bold"),
                       command=activar).pack(padx=16, pady=10)
             return
@@ -1989,6 +2116,22 @@ class App(tk.Tk):
                                      "No se pudo guardar tu pedido.")
                 return
 
+            # El mismo tope diario de la versión gratis aplica a
+            # los capítulos: cada capítulo cuenta como un video.
+            puede, info = puede_crear_video_hoy(self.config_datos)
+            if not puede:
+                registrar_evento(
+                    "limite_dia_alcanzado",
+                    f"Fruti Novela · versión gratis: "
+                    f"{info['usados']}/{info['limite']} videos hoy")
+                messagebox.showwarning(
+                    "Límite de hoy",
+                    "Llegaste al límite de hoy: la versión gratis "
+                    f"deja crear hasta {info['limite']} videos por "
+                    "día.\n\nVuelve mañana o activa tu licencia "
+                    "para seguir creando sin límite de videos por día.")
+                return
+
             boton_crear.config(state="disabled")
             estado_fruti.config(text="Empezando la producción…")
 
@@ -2007,6 +2150,7 @@ class App(tk.Tk):
                             guion_cap, salida, calidad=calidad)
                         hechos.append(info)
                         registrar_evento("fruti_capitulo", salida)
+                        registrar_video_creado_hoy()
                     nombres = "\n".join(
                         os.path.basename(h["salida"]) for h in hechos)
                     _fruti_ui(lambda: estado_fruti.config(
@@ -2035,7 +2179,7 @@ class App(tk.Tk):
             threading.Thread(target=trabajo, daemon=True).start()
 
         boton_crear = tk.Button(win, text="CREAR MI FRUTI NOVELA", bg=AZUL,
-                                fg="white", font=("Segoe UI", 13, "bold"),
+                                fg=SOBRE_AZUL, font=("Segoe UI", 13, "bold"),
                                 command=crear)
         boton_crear.pack(padx=16, pady=12)
 
@@ -2128,6 +2272,21 @@ class App(tk.Tk):
         threading.Thread(target=trabajo, daemon=True).start()
 
     def _crear(self):
+        # Tope diario de la versión gratis: si ya llegó a su
+        # límite de hoy, se avisa claro y no se produce nada.
+        puede, info = puede_crear_video_hoy(self.config_datos)
+        if not puede:
+            registrar_evento(
+                "limite_dia_alcanzado",
+                f"Versión gratis: {info['usados']}/{info['limite']} "
+                "videos hoy")
+            messagebox.showwarning(
+                "Límite de hoy",
+                "Llegaste al límite de hoy: la versión gratis deja "
+                f"crear hasta {info['limite']} videos por día.\n\n"
+                "Vuelve mañana o activa tu licencia para seguir "
+                "creando sin límite de videos por día.")
+            return
         tipo, fuente = self._fuente()
         if not tipo:
             messagebox.showinfo("ChipeoClip", "Pega un link o elige un archivo primero.")
@@ -2194,6 +2353,7 @@ class App(tk.Tk):
                         except Exception:
                             pass
                     registrar_evento("clip_creado", salida_video)
+                    registrar_video_creado_hoy()
                     registrar_evento(
                         "trabajo_con_clip",
                         f"Video convertido ({datos['modo']}): "
@@ -2245,6 +2405,7 @@ class App(tk.Tk):
                 if clips:
                     for ruta_clip in clips:
                         registrar_evento("clip_creado", ruta_clip)
+                        registrar_video_creado_hoy()
                     registrar_evento(
                         "trabajo_con_clip",
                         f"{len(clips)} clip(s) creados en {salida}")
