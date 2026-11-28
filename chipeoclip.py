@@ -9,12 +9,31 @@ panel de Licencia abajo a la izquierda y boton CREAR MIS CLIPS.
 Para correrlo:  python chipeoclip.py
 Necesita: Python, FFmpeg instalado y yt-dlp (pip install yt-dlp).
 """
+import hashlib
 import os
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import clip_engine
+
+ARCHIVO_LICENCIA = os.path.expanduser("~/ChipeoClip/licencia.txt")
+_SAL_LICENCIA = "CHIPEOCLIP::licencia::2026"
+
+
+def generar_clave(serial):
+    """Crea una clave de licencia para un número de serie (ej: DUENO1)."""
+    serial = serial.strip().upper()
+    firma = hashlib.sha256(f"{_SAL_LICENCIA}::{serial}".encode()).hexdigest().upper()[:6]
+    return f"CC-{serial}-{firma}"
+
+
+def clave_valida(clave):
+    """Revisa que la clave tenga la firma correcta de su serie."""
+    partes = clave.strip().upper().split("-")
+    if len(partes) != 3 or partes[0] != "CC":
+        return False
+    return generar_clave(partes[1]) == clave.strip().upper()
 
 BG = "#14181d"
 PANEL = "#1c232c"
@@ -32,6 +51,7 @@ class App(tk.Tk):
         self.configure(bg=BG)
         self.archivo_local = None
         self._build_ui()
+        self._cargar_licencia()
 
     def _build_ui(self):
         # ---------- Menu izquierdo ----------
@@ -56,8 +76,9 @@ class App(tk.Tk):
         lic.pack(side="bottom", fill="x", padx=10, pady=12)
         tk.Label(lic, text="Licencia", bg="#18222e", fg=AZUL,
                  font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=10, pady=(8, 2))
-        tk.Label(lic, text="Sin activar", bg="#18222e", fg=SUAVE,
-                 font=("Segoe UI", 10)).pack(anchor="w", padx=10)
+        self.lic_estado = tk.Label(lic, text="Sin activar", bg="#18222e", fg=SUAVE,
+                                   font=("Segoe UI", 10))
+        self.lic_estado.pack(anchor="w", padx=10)
         self.clave = tk.Entry(lic, bg=BG, fg=TEXTO, insertbackground=TEXTO,
                               relief="flat")
         self.clave.pack(fill="x", padx=10, pady=(4, 2))
@@ -185,13 +206,27 @@ class App(tk.Tk):
             self.marca_label.config(text=os.path.basename(path))
 
     def _activar(self):
-        clave = self.clave.get().strip()
+        clave = self.clave.get().strip().upper()
         if not clave:
             messagebox.showinfo("Licencia", "Escribe tu clave de licencia.")
             return
-        # Fase 1: la verificacion real contra la tienda se conecta en la Fase 4.
-        messagebox.showinfo("Licencia", "Clave guardada. La activación con la tienda "
-                                        "se conecta en la fase de licencias.")
+        if not clave_valida(clave):
+            messagebox.showerror("Licencia", "Esa clave no es válida. Revísala bien.")
+            return
+        os.makedirs(os.path.expanduser("~/ChipeoClip"), exist_ok=True)
+        with open(ARCHIVO_LICENCIA, "w", encoding="utf-8") as f:
+            f.write(clave)
+        self.lic_estado.config(text="Licencia activada ✓")
+        messagebox.showinfo("Licencia", "¡Listo! Tu licencia quedó activada.")
+
+    def _cargar_licencia(self):
+        try:
+            with open(ARCHIVO_LICENCIA, encoding="utf-8") as f:
+                clave = f.read().strip()
+            if clave_valida(clave):
+                self.lic_estado.config(text="Licencia activada ✓")
+        except OSError:
+            pass
 
     def _progreso(self, valor):
         self.barra["value"] = valor
