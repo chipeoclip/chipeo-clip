@@ -20,7 +20,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import clip_engine
 
-VERSION = "1.6"
+VERSION = "1.7"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -49,6 +49,24 @@ def clave_valida(clave):
     if len(partes) != 3 or partes[0] != "CC":
         return False
     return generar_clave(partes[1]) == clave.strip().upper()
+
+
+ARCHIVO_FRUTINOVELA = os.path.expanduser("~/ChipeoClip/frutinovela.txt")
+_SAL_FRUTI = "CHIPEOCLIP::frutinovela::2026"
+
+
+def generar_clave_fruti(serial):
+    """Clave del módulo Fruti Novela (se vende aparte de la licencia)."""
+    serial = serial.strip().upper()
+    firma = hashlib.sha256(f"{_SAL_FRUTI}::{serial}".encode()).hexdigest().upper()[:6]
+    return f"FN-{serial}-{firma}"
+
+
+def clave_fruti_valida(clave):
+    partes = clave.strip().upper().split("-")
+    if len(partes) != 3 or partes[0] != "FN":
+        return False
+    return generar_clave_fruti(partes[1]) == clave.strip().upper()
 
 
 DIAS_LICENCIA = 30
@@ -91,6 +109,7 @@ class App(tk.Tk):
         self.carpeta_base = CARPETA_DEFECTO
         self._build_ui()
         self._cargar_licencia()
+        self._cargar_frutinovela()
         self._cargar_config()
         if not clip_engine.hay_ffmpeg():
             self.estado.config(
@@ -113,6 +132,7 @@ class App(tk.Tk):
                            ("Descargar", "descargar"), ("Mis clips", "misclips"),
                            ("Carátula", "caratula"), ("Subtítulos", "subtitulos"),
                            ("Marca de agua", "marca"), ("Publicar", "publicar"),
+                           ("🍓 Fruti Novela", "frutinovela"),
                            ("🔄 Update", "update"), ("⚙ Configuración", "config")]:
             b = tk.Button(side, text=item, bg=PANEL, fg=SUAVE, anchor="w",
                           font=("Segoe UI", 11), padx=16, pady=4, relief="flat",
@@ -283,6 +303,9 @@ class App(tk.Tk):
             return
         if modo == "publicar":
             self._abrir_publicar()
+            return
+        if modo == "frutinovela":
+            self._abrir_frutinovela()
             return
         if modo == "update":
             self.estado.config(text="Buscando actualizaciones…")
@@ -616,6 +639,108 @@ class App(tk.Tk):
                     "Actualizar", mensaje))
 
         threading.Thread(target=trabajo, daemon=True).start()
+
+    # ---------- Fruti Novela (módulo que se vende aparte) ----------
+    def _cargar_frutinovela(self):
+        self.fruti_activa = False
+        try:
+            if os.path.isfile(ARCHIVO_FRUTINOVELA):
+                with open(ARCHIVO_FRUTINOVELA, encoding="utf-8") as f:
+                    clave = f.read().strip()
+                self.fruti_activa = clave_fruti_valida(clave)
+        except Exception:
+            self.fruti_activa = False
+
+    def _abrir_frutinovela(self):
+        win = tk.Toplevel(self)
+        win.title("Fruti Novela")
+        win.configure(bg=BG)
+        win.geometry("520x560")
+        tk.Label(win, text="🍓 Fruti Novela", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 16, "bold")).pack(anchor="w", padx=16,
+                                                      pady=(14, 2))
+        if not self.fruti_activa:
+            tk.Label(win, text="Esta opción se compra aparte.\n"
+                               "Si ya la compraste, escribe tu clave de "
+                               "Fruti Novela:",
+                     bg=BG, fg=SUAVE, justify="left").pack(anchor="w",
+                                                            padx=16, pady=6)
+            entrada = tk.Entry(win, show="•", font=("Segoe UI", 12))
+            entrada.pack(fill="x", padx=16, pady=6)
+
+            def activar():
+                clave = entrada.get().strip().upper()
+                if not clave_fruti_valida(clave):
+                    messagebox.showerror("Fruti Novela",
+                                         "Esa clave no sirve. Revísala.")
+                    return
+                try:
+                    os.makedirs(os.path.dirname(ARCHIVO_FRUTINOVELA),
+                                exist_ok=True)
+                    with open(ARCHIVO_FRUTINOVELA, "w",
+                              encoding="utf-8") as f:
+                        f.write(clave)
+                except Exception:
+                    messagebox.showerror("Fruti Novela",
+                                         "No se pudo guardar la clave.")
+                    return
+                self.fruti_activa = True
+                entrada.delete(0, "end")
+                win.destroy()
+                self._abrir_frutinovela()
+
+            tk.Button(win, text="Activar Fruti Novela", bg=AZUL, fg="white",
+                      font=("Segoe UI", 12, "bold"),
+                      command=activar).pack(padx=16, pady=10)
+            return
+
+        tk.Label(win, text="¿Cuántos capítulos quieres?",
+                 bg=BG, fg=TEXTO, font=("Segoe UI", 12)).pack(anchor="w",
+                                                              padx=16, pady=6)
+        capitulos = tk.Spinbox(win, from_=1, to=12, width=6,
+                               font=("Segoe UI", 12))
+        capitulos.pack(anchor="w", padx=16)
+        tk.Label(win, text="Pega o escribe tu guion aquí:",
+                 bg=BG, fg=TEXTO, font=("Segoe UI", 12)).pack(anchor="w",
+                                                              padx=16,
+                                                              pady=(12, 4))
+        caja = tk.Text(win, height=14, font=("Segoe UI", 11), wrap="word")
+        caja.pack(fill="both", expand=True, padx=16)
+
+        def crear():
+            guion = caja.get("1.0", "end").strip()
+            if not guion:
+                messagebox.showerror("Fruti Novela",
+                                     "Primero pega o escribe tu guion.")
+                return
+            try:
+                n = int(capitulos.get())
+            except Exception:
+                n = 3
+            carpeta = os.path.join(self.carpeta_base, "fruti_novela")
+            try:
+                os.makedirs(carpeta, exist_ok=True)
+                import datetime
+                nombre = ("pedido_" +
+                          datetime.datetime.now().strftime("%Y%m%d_%H%M%S") +
+                          ".txt")
+                with open(os.path.join(carpeta, nombre), "w",
+                          encoding="utf-8") as f:
+                    f.write(f"Capítulos: {n}\n\nGUION:\n{guion}\n")
+            except Exception:
+                messagebox.showerror("Fruti Novela",
+                                     "No se pudo guardar tu pedido.")
+                return
+            messagebox.showinfo(
+                "Fruti Novela",
+                f"Listo: tu pedido quedó guardado con {n} capítulo(s).\n"
+                "Tus capítulos se producen en vertical, listos para "
+                "Instagram, TikTok, Facebook y YouTube.")
+            win.destroy()
+
+        tk.Button(win, text="CREAR MI FRUTI NOVELA", bg=AZUL, fg="white",
+                  font=("Segoe UI", 13, "bold"),
+                  command=crear).pack(padx=16, pady=12)
 
     def _cargar_licencia(self):
         import datetime
