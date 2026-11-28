@@ -11,11 +11,24 @@ Necesita: Python, FFmpeg instalado y yt-dlp (pip install yt-dlp).
 """
 import hashlib
 import os
+import subprocess
+import sys
 import threading
 import tkinter as tk
+import urllib.request
 from tkinter import filedialog, messagebox, ttk
 
 import clip_engine
+
+VERSION = "1.1"
+URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
+URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
+
+
+def _version_mayor(remota, local):
+    def partes(v):
+        return [int(x) for x in v.strip().split(".") if x.isdigit()]
+    return partes(remota) > partes(local)
 
 ARCHIVO_LICENCIA = os.path.expanduser("~/ChipeoClip/licencia.txt")
 _SAL_LICENCIA = "CHIPEOCLIP::licencia::2026"
@@ -52,6 +65,7 @@ class App(tk.Tk):
         self.archivo_local = None
         self._build_ui()
         self._cargar_licencia()
+        threading.Thread(target=self._revisar_actualizacion, daemon=True).start()
 
     def _build_ui(self):
         # ---------- Menu izquierdo ----------
@@ -88,6 +102,16 @@ class App(tk.Tk):
         # ---------- Area principal ----------
         main = tk.Frame(self, bg=BG)
         main.pack(side="left", fill="both", expand=True, padx=16, pady=14)
+
+        self.banner_update = tk.Frame(main, bg="#3a2f14")
+        self.banner_label = tk.Label(self.banner_update,
+                                     text="¡Hay una actualización disponible!",
+                                     bg="#3a2f14", fg="#ffd76a",
+                                     font=("Segoe UI", 11, "bold"))
+        self.banner_label.pack(side="left", padx=10, pady=6)
+        tk.Button(self.banner_update, text="Actualizar ahora", bg=AZUL, fg="#0e1420",
+                  relief="flat", font=("Segoe UI", 10, "bold"),
+                  command=self._actualizar).pack(side="left", pady=4)
 
         tk.Label(main, text="Paso 1 · Pega el link del video o de la transmisión en vivo "
                             "(Kick, TikTok, YouTube) o sube un archivo",
@@ -218,6 +242,44 @@ class App(tk.Tk):
             f.write(clave)
         self.lic_estado.config(text="Licencia activada ✓")
         messagebox.showinfo("Licencia", "¡Listo! Tu licencia quedó activada.")
+
+    def _revisar_actualizacion(self):
+        try:
+            with urllib.request.urlopen(URL_VERSION, timeout=10) as r:
+                remota = r.read().decode("utf-8").strip()
+            if remota and _version_mayor(remota, VERSION):
+                self.after(0, lambda: self.banner_update.pack(fill="x", pady=(0, 8)))
+        except Exception:
+            pass  # Sin internet o sin actualización: el programa sigue normal.
+
+    def _actualizar(self):
+        if not getattr(sys, "frozen", False):
+            messagebox.showinfo("Actualizar", "Estás corriendo el programa en modo "
+                                              "prueba; la actualización automática "
+                                              "funciona en el .exe instalado.")
+            return
+        self.banner_label.config(text="Descargando la actualización… no cierres el programa.")
+
+        def trabajo():
+            try:
+                destino_tmp = os.path.join(os.environ.get("TEMP", "."),
+                                           "ChipeoClip_nuevo.exe")
+                urllib.request.urlretrieve(URL_EXE_NUEVO, destino_tmp)
+                actual = sys.executable
+                bat = os.path.join(os.environ.get("TEMP", "."), "chipeo_update.bat")
+                with open(bat, "w", encoding="utf-8") as f:
+                    f.write("@echo off\n")
+                    f.write("timeout /t 3 /nobreak >nul\n")
+                    f.write(f'move /y "{destino_tmp}" "{actual}"\n')
+                    f.write(f'start "" "{actual}"\n')
+                    f.write('del "%~f0"\n')
+                subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000)
+                self.after(0, self.destroy)
+            except Exception as e:
+                self.after(0, lambda: messagebox.showerror(
+                    "Actualizar", f"No se pudo descargar la actualización: {e}"))
+
+        threading.Thread(target=trabajo, daemon=True).start()
 
     def _cargar_licencia(self):
         try:
