@@ -10,6 +10,7 @@ Todo gratis y de codigo abierto: yt-dlp + FFmpeg.
 import os
 import subprocess
 import sys
+import time
 
 
 def _ruta_bin(nombre):
@@ -217,6 +218,298 @@ def download_video(url, out_dir, progress=None, live_from_start=False):
         if name.startswith("video_completo.") and not name.endswith(".part"):
             return os.path.join(out_dir, name)
     raise RuntimeError("La descarga termino pero no se encontro el archivo.")
+
+
+# ---------- Modo En vivo CONTINUO (1.14) ----------
+# Antes el modo En vivo usaba download_video(live_from_start=True):
+# bajaba la transmisión COMPLETA desde el principio y la barra se
+# quedaba en 5% porque un en vivo no tiene total_bytes que reportar.
+# Ahora el en vivo se VE: ffmpeg lee el stream desde el borde en vivo
+# y lo escribe en segmentos cortos dentro de un buffer RODANTE
+# (carpeta _buffer_en_vivo dentro de out_dir). Solo se conservan los
+# últimos buffer_minutes minutos de segmentos; los viejos se borran
+# sobre la marcha, así un live de 12 o 24 horas NO llena el disco.
+# De cada segmento terminado se mide la energía del audio y, si un
+# segmento suena mucho más fuerte que el promedio de los anteriores
+# (bulla, risas, emoción), se genera un clip en out_dir sin dejar
+# de mirar el stream.
+
+
+def _resolver_stream_en_vivo(url):
+    """
+    Devuelve la lista de URLs directas del stream EN VIVO (borde en
+    vivo, SIN live_from_start). Si url ya es un archivo local o una
+    URL directa de stream, se usa tal cual. Con yt-dlp se pide la
+    info sin descargar; nunca se pide la transmisión desde el
+    principio.
+    """
+    if os.path.isfile(url):
+        return [url]
+    if url.startswith("file://"):
+        return [url]
+    if any(url.lower().split("?")[0].endswith(ext)
+           for ext in (".m3u8", ".mpd", ".mp4", ".ts")):
+        return [url]
+    try:
+        import yt_dlp
+    except ImportError:
+        raise RuntimeError("Falta yt-dlp. Instálalo con: pip install yt-dlp")
+    opciones = {
+        "format": "bv*+ba/best",
+        "quiet": True,
+        "no_warnings": True,
+        # Clave del arreglo: SIN live_from_start. Se entra al borde
+        # en vivo (lo que está pasando AHORA), no al principio.
+        "live_from_start": False,
+    }
+    with yt_dlp.YoutubeDL(opciones) as ydl:
+        info = ydl.extract_info(url, download=False)
+    if info and "entries" in info and info["entries"]:
+        info = info["entries"][0]
+    if not info:
+        raise RuntimeError("No se pudo leer la transmisión en vivo.")
+    directa = info.get("url")
+    if directa:
+        return [directa]
+    pedidas = info.get("requested_formats") or []
+    urls = [f.get("url") for f in pedidas if f.get("url")]
+    if urls:
+        return urls
+    raise RuntimeError("No se encontró la dirección directa del en vivo.")
+
+
+def _energia_media_segmento(path, tmp_wav):
+    """Energía media del audio de un segmento, reutilizando
+    _energia_por_segundo (sin numpy obligatorio). None si no se
+    pudo medir (p. ej. el segmento no trae audio)."""
+    try:
+        _run([FFMPEG, "-y", "-v", "error", "-i", path,
+              "-vn", "-ac", "1", "-ar", "8000", tmp_wav])
+        import wave
+        with wave.open(tmp_wav, "rb") as w:
+            frames = w.readframes(w.getnframes())
+            rate = w.getframerate()
+        energia = _energia_por_segundo(frames, rate)
+        if not energia:
+            return None
+        return sum(energia) / len(energia)
+    except Exception:
+        return None
+    finally:
+        try:
+            os.remove(tmp_wav)
+        except OSError:
+            pass
+
+
+def monitor_live(url, out_dir, on_status=None, on_clip=None,
+                 stop_event=None, segment_seconds=60, buffer_minutes=10,
+                 clip_seconds=60, vertical=True, calidad="maxima",
+                 watermark_image=None, patrocinio=None,
+                 stream_url=None, max_reintentos=3):
+    """
+    Mira una transmisión en vivo de forma CONTINUA y va sacando
+    clips sobre la marcha. No descarga el video entero ni desde el
+    principio: lee el stream desde el borde en vivo con ffmpeg y el
+    segment muxer (-c copy) lo parte en segmentos de segment_seconds
+    dentro del buffer rodante _buffer_en_vivo.
+
+    - on_status(info): info es un dict con "estado" (texto),
+      "viendo_segundos" (float, tiempo que lleva viendo),
+      "clips" (int) y "segmentos" (int). Es ESTADO, no un
+      porcentaje total: un en vivo no tiene total.
+    - on_clip(ruta): se llama por cada clip creado en out_dir.
+    - stop_event: threading.Event; al activarse, el monitor se
+      detiene limpio. Si el stream termina, también termina limpio.
+    - Si la conexión se cae a mitad de un live de red, reintenta
+      reconectar hasta max_reintentos veces (no aplica a archivos
+      locales, que simplemente terminan).
+    Devuelve {"clips": [...], "viendo_segundos": float,
+              "buffer_dir": ruta_del_buffer}.
+    """
+    os.makedirs(out_dir, exist_ok=True)
+    buffer_dir = os.path.join(out_dir, "_buffer_en_vivo")
+    os.makedirs(buffer_dir, exist_ok=True)
+    if stop_event is None:
+        import threading
+        stop_event = threading.Event()
+    segment_seconds = max(5, int(segment_seconds))
+    clip_seconds = max(5, int(clip_seconds))
+    max_segmentos = max(2, int(buffer_minutes * 60 // segment_seconds))
+    inicio = time.monotonic()
+    clips = []
+    baseline = []          # energías medias de segmentos normales
+    procesados = set()     # nombres de segmento ya analizados
+    siguiente_numero = 0   # numeración continua entre reconexiones
+
+    def estado(texto):
+        if on_status:
+            try:
+                on_status({"estado": texto,
+                           "viendo_segundos": time.monotonic() - inicio,
+                           "clips": len(clips),
+                           "segmentos": len(procesados)})
+            except Exception:
+                pass
+
+    def listar_segmentos():
+        nombres = [n for n in os.listdir(buffer_dir)
+                   if n.startswith("seg_") and n.endswith(".mp4")]
+        return sorted(nombres)
+
+    def limpiar_buffer():
+        # Buffer rodante: solo quedan los últimos max_segmentos
+        # segmentos YA procesados; el que se está escribiendo y los
+        # que faltan por analizar nunca se borran. Así el disco no
+        # se llena aunque el live dure 24 horas.
+        nombres = listar_segmentos()
+        exceso = len(nombres) - max_segmentos
+        if exceso <= 0:
+            return
+        for nombre in nombres[:-1]:  # el último puede estar escribiéndose
+            if exceso <= 0:
+                break
+            if nombre in procesados:
+                try:
+                    os.remove(os.path.join(buffer_dir, nombre))
+                    exceso -= 1
+                except OSError:
+                    pass
+
+    def procesar_segmento(nombre):
+        ruta = os.path.join(buffer_dir, nombre)
+        procesados.add(nombre)
+        energia = _energia_media_segmento(
+            ruta, os.path.join(buffer_dir, "_energia_tmp.wav"))
+        if energia is None:
+            return
+        if baseline:
+            promedio = sum(baseline) / len(baseline)
+            # Momento bueno: suena bastante más fuerte que lo normal
+            # hasta ahora y pasa un piso mínimo (no es silencio).
+            es_momento = energia >= max(promedio * 1.8, promedio + 0.002) \
+                and energia >= 0.003
+        else:
+            es_momento = False
+        if not es_momento:
+            baseline.append(energia)
+            del baseline[:-20]  # solo importan los últimos 20
+            return
+        # Momento bueno -> clip, sin dejar de mirar el stream.
+        numero = len(clips) + 1
+        tmp_dir = os.path.join(buffer_dir, f"_clip_tmp_{numero}")
+        try:
+            hechos = make_clips(
+                ruta, tmp_dir, clip_seconds=clip_seconds, clip_count=1,
+                vertical=vertical, watermark_image=watermark_image,
+                calidad=calidad, patrocinio=patrocinio)
+            if hechos:
+                destino = os.path.join(
+                    out_dir, f"clip_en_vivo_{numero:03d}.mp4")
+                os.replace(hechos[0], destino)
+                clips.append(destino)
+                if on_clip:
+                    try:
+                        on_clip(destino)
+                    except Exception:
+                        pass
+                estado(f"Clip {numero} sacado del en vivo")
+        except Exception:
+            # Un clip fallido nunca tumba el monitoreo del en vivo.
+            estado("Un momento bueno no se pudo cortar; sigo viendo")
+        finally:
+            try:
+                for n in os.listdir(tmp_dir):
+                    os.remove(os.path.join(tmp_dir, n))
+                os.rmdir(tmp_dir)
+            except OSError:
+                pass
+
+    es_local = os.path.isfile(url) or url.startswith("file://")
+    intento = 0
+    estado("Conectando con el en vivo…")
+    while not stop_event.is_set():
+        try:
+            if stream_url is not None:
+                entradas = [stream_url] if isinstance(stream_url, str) \
+                    else list(stream_url)
+            else:
+                entradas = _resolver_stream_en_vivo(url)
+        except Exception as e:
+            if intento < max_reintentos and not es_local:
+                intento += 1
+                estado(f"Sin señal del en vivo; reintentando ({intento})…")
+                stop_event.wait(5)
+                continue
+            raise RuntimeError(
+                "No se pudo conectar con el en vivo.\n" + str(e))
+        cmd = [FFMPEG, "-y", "-v", "error"]
+        for entrada in entradas:
+            if str(entrada).lower().startswith(("http://", "https://")):
+                cmd += ["-reconnect", "1", "-reconnect_streamed", "1",
+                        "-reconnect_delay_max", "5"]
+            cmd += ["-i", str(entrada)]
+        if len(entradas) > 1:
+            cmd += ["-map", "0:v:0", "-map", "1:a:0"]
+        patron = os.path.join(buffer_dir, "seg_%05d.mp4")
+        cmd += ["-c", "copy", "-f", "segment",
+                "-segment_time", str(segment_seconds),
+                "-segment_format", "mp4", "-reset_timestamps", "1",
+                "-segment_start_number", str(siguiente_numero),
+                patron]
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                creationflags=_sin_ventana())
+        estado("Viendo en vivo")
+        ultimo_aviso = 0.0
+        try:
+            while proc.poll() is None:
+                if stop_event.is_set():
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                    break
+                # Todos los segmentos menos el último ya terminaron.
+                for nombre in listar_segmentos()[:-1]:
+                    if nombre not in procesados:
+                        procesar_segmento(nombre)
+                limpiar_buffer()
+                ahora = time.monotonic()
+                if ahora - ultimo_aviso >= 5:
+                    ultimo_aviso = ahora
+                    estado("Viendo en vivo")
+                stop_event.wait(1)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+        # El stream se detuvo o terminó: se procesa lo que quede,
+        # incluido el último segmento, que ya quedó cerrado.
+        for nombre in listar_segmentos():
+            if nombre not in procesados:
+                procesar_segmento(nombre)
+        existentes = listar_segmentos()
+        if existentes:
+            try:
+                siguiente_numero = int(
+                    existentes[-1][4:-4]) + 1
+            except ValueError:
+                siguiente_numero = len(procesados)
+        limpiar_buffer()
+        if stop_event.is_set() or es_local or stream_url is not None:
+            break
+        # Live de red que se cortó: se reconecta y se sigue viendo.
+        intento += 1
+        if intento > max_reintentos:
+            break
+        estado(f"El en vivo se cortó; reconectando ({intento})…")
+        stop_event.wait(5)
+    estado("En vivo detenido" if stop_event.is_set()
+           else "La transmisión terminó")
+    return {"clips": clips,
+            "viendo_segundos": time.monotonic() - inicio,
+            "buffer_dir": buffer_dir}
 
 
 def _escape_drawtext(text):

@@ -30,7 +30,7 @@ try:
 except Exception:  # si faltara el motor, el resto del programa abre igual
     fruti_engine = None
 
-VERSION = "1.13"
+VERSION = "1.14"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -874,6 +874,21 @@ def aplicar_tema(tema):
     SOBRE_AZUL = paleta["SOBRE_AZUL"]
 
 
+# Modos que trabajan con un link/video. Cada uno tiene su PROPIO
+# estado (link, progreso, estado, hilo, carpeta): ver App.modos_estado.
+MODOS_TRABAJO = ("normal", "envivo", "gamer", "podcast",
+                 "caricatura", "fotonovela")
+
+
+def _estado_modo_nuevo(texto=""):
+    return {"link": "", "archivo": None, "progreso": 0,
+            "estado": texto, "resultado": "", "stop_event": None,
+            "hilo": None, "duracion": 30, "cantidad": 3,
+            "formato": "vertical", "calidad": "maxima",
+            "cam_pos": "arriba", "angulo": "mitad", "marca": None,
+            "live_tiempo": "", "clips_live": []}
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -893,7 +908,26 @@ class App(tk.Tk):
         self.con_subtitulos = False
         self.carpeta_base = (self.config_datos["carpeta"]
                              or carpeta_por_defecto_instalacion())
+        # Independencia por modo (1.14): cada modo guarda su link,
+        # su progreso, su texto de estado, su hilo y su stop_event.
+        # Cambiar de modo guarda el estado del modo que se deja y
+        # carga el del modo al que se entra; ningún trabajo se
+        # cancela ni se mezcla por cambiar de modo.
+        self.modos_estado = {
+            "normal": _estado_modo_nuevo(
+                "Analizando en vivo · Buscando momentos buenos"),
+            "envivo": _estado_modo_nuevo(
+                "Modo En vivo: se VE la transmisión sin bajarla "
+                "completa y va sacando clips sobre la marcha."),
+            "gamer": _estado_modo_nuevo(
+                "Modo Gamer: el juego grande y tu cámara en un "
+                "cuadrito, sin estirarse."),
+            "podcast": _estado_modo_nuevo("Modo Podcast"),
+            "caricatura": _estado_modo_nuevo("Modo Caricatura"),
+            "fotonovela": _estado_modo_nuevo("Modo Fotonovela"),
+        }
         self._build_ui()
+        self.protocol("WM_DELETE_WINDOW", self._al_cerrar)
         self._cargar_licencia()
         self._cargar_frutinovela()
         self._cargar_config()
@@ -1179,7 +1213,14 @@ class App(tk.Tk):
         if modo == "caratula":
             self._hacer_caratula()
             return
+        # Independencia por modo: se guarda el estado del modo que
+        # se deja (su link, su progreso, su hilo sigue corriendo) y
+        # se carga el estado del modo al que se entra, tal como
+        # quedó la última vez que se vio.
+        self._guardar_estado_modo(self.modo)
         self.modo = modo
+        if modo in MODOS_TRABAJO:
+            self._aplicar_estado_modo_ui(modo)
         for m, b in self.botones_modo.items():
             if m == "subtitulos":
                 # Ese botón refleja si los subtítulos están prendidos;
@@ -1204,7 +1245,9 @@ class App(tk.Tk):
         if modo == "envivo":
             self.estado.config(
                 text="Modo En vivo: pega el link de la transmisión y dale CREAR MIS CLIPS. "
-                     "Se baja desde el principio y se corta.")
+                     "Se VE en vivo sin bajarlo completo y va sacando clips sobre la "
+                     "marcha, dure lo que dure. Para detenerlo, dale CREAR MIS CLIPS "
+                     "otra vez estando en este modo.")
         elif modo == "podcast":
             # La orientación NO se fuerza: manda la que el usuario
             # eligió (Vertical · Redes sociales / Horizontal · YouTube)
@@ -1229,6 +1272,15 @@ class App(tk.Tk):
             self.estado.config(
                 text="Esa parte se conecta en la siguiente fase. Por ahora usa Cortar, "
                      "En vivo, Gamer, Caricatura o Fotonovela.")
+        # Si este modo ya tenía trabajo o progreso guardado, manda
+        # SU texto de estado, no el texto de bienvenida del modo.
+        if modo in MODOS_TRABAJO:
+            est = self._estado_modo(modo)
+            hilo = est.get("hilo")
+            if (hilo is not None and hilo.is_alive()) \
+                    or est["progreso"] or est["resultado"]:
+                if est["estado"]:
+                    self.estado.config(text=est["estado"])
 
     def _abrir_carpeta_clips(self):
         carpeta = self._carpeta_clips()
@@ -2479,6 +2531,126 @@ class App(tk.Tk):
         self.barra["value"] = valor
         self.porcentaje.config(text=f"{valor}%")
 
+    def _al_cerrar(self):
+        """Al cerrar la ventana se detienen limpio los monitores
+        en vivo de cualquier modo (su ffmpeg se cierra solo)."""
+        for est in self.modos_estado.values():
+            ev = est.get("stop_event")
+            if ev is not None:
+                try:
+                    ev.set()
+                except Exception:
+                    pass
+        self.destroy()
+
+    # ---------- Estado independiente por modo (1.14) ----------
+    def _estado_modo(self, modo):
+        if modo not in self.modos_estado:
+            self.modos_estado[modo] = _estado_modo_nuevo()
+        return self.modos_estado[modo]
+
+    def _guardar_estado_modo(self, modo):
+        """Guarda en el dict lo que la pantalla muestra de `modo`."""
+        if modo not in MODOS_TRABAJO or not hasattr(self, "link"):
+            return
+        est = self._estado_modo(modo)
+        try:
+            est["link"] = self.link.get()
+            est["archivo"] = self.archivo_local
+            est["duracion"] = self.duracion.get()
+            est["cantidad"] = self.cantidad.get()
+            est["formato"] = self.formato.get()
+            est["calidad"] = self.calidad.get()
+            est["cam_pos"] = self.cam_pos.get()
+            est["angulo"] = self.angulo_podcast.get()
+            est["marca"] = self.marca_path
+            est["estado"] = self.estado.cget("text")
+            est["resultado"] = self.resultado.cget("text")
+            est["progreso"] = int(float(self.barra["value"]))
+        except Exception:
+            pass
+
+    def _aplicar_estado_modo_ui(self, modo):
+        """Pone en pantalla el estado guardado de `modo`."""
+        est = self._estado_modo(modo)
+        self.archivo_local = est["archivo"]
+        self.link.delete(0, "end")
+        if est["link"]:
+            self.link.insert(0, est["link"])
+        self.duracion.set(est["duracion"])
+        self.cantidad.set(est["cantidad"])
+        self.formato.set(est["formato"])
+        self.calidad.set(est["calidad"])
+        self.cam_pos.set(est["cam_pos"])
+        self.angulo_podcast.set(est["angulo"])
+        self.marca_path = est["marca"]
+        self.marca_label.config(
+            text=os.path.basename(est["marca"]) if est["marca"]
+            else "Sin imagen todavía")
+        self.resultado.config(text=est["resultado"])
+        hilo = est.get("hilo")
+        en_vivo_activo = (modo == "envivo" and hilo is not None
+                          and hilo.is_alive())
+        if en_vivo_activo:
+            # El en vivo no tiene porcentaje total: barra en
+            # movimiento y el tiempo viendo en vez de %.
+            try:
+                self.barra.config(mode="indeterminate")
+                self.barra.start(50)
+            except Exception:
+                pass
+            self.porcentaje.config(
+                text=est.get("live_tiempo") or "Viendo en vivo…")
+            self.estado.config(
+                text=est["estado"] or "Viendo en vivo…")
+        else:
+            self._barra_determinada()
+            self._progreso_ui(est["progreso"])
+            if est["estado"]:
+                self.estado.config(text=est["estado"])
+
+    def _barra_determinada(self):
+        try:
+            self.barra.stop()
+            self.barra.config(mode="determinate")
+        except Exception:
+            pass
+
+    def _progreso_modo(self, modo, valor):
+        """Progreso de un trabajo: siempre se guarda en SU modo y
+        solo se pinta si ese modo es el que se está viendo."""
+        valor = int(valor)
+        self._estado_modo(modo)["progreso"] = valor
+        self.after(0, lambda: self._progreso_ui_modo(modo, valor))
+
+    def _progreso_ui_modo(self, modo, valor):
+        if self.modo == modo:
+            self._progreso_ui(valor)
+
+    def _set_estado_modo(self, modo, texto):
+        self._estado_modo(modo)["estado"] = texto
+        self.after(0, lambda: self._estado_ui_modo(modo, texto))
+
+    def _estado_ui_modo(self, modo, texto):
+        if self.modo == modo:
+            self.estado.config(text=texto)
+
+    def _set_resultado_modo(self, modo, texto):
+        self._estado_modo(modo)["resultado"] = texto
+        self.after(0, lambda: self._resultado_ui_modo(modo, texto))
+
+    def _resultado_ui_modo(self, modo, texto):
+        if self.modo == modo:
+            self.resultado.config(text=texto)
+
+    def _mostrar_error_modo(self, modo, mensaje):
+        registrar_evento("error", mensaje)
+        self._set_estado_modo(modo, "Hubo un problema en este modo.")
+        self._set_resultado_modo(modo, mensaje)
+        if self.modo == modo:
+            self.after(0, lambda: messagebox.showerror(
+                "ChipeoClip", mensaje))
+
     # Ayudantes para usar desde los hilos de trabajo sin tocar la
     # pantalla directamente (eso cuelga o revienta la ventana).
     def _set_estado(self, texto):
@@ -2522,7 +2694,112 @@ class App(tk.Tk):
 
         threading.Thread(target=trabajo, daemon=True).start()
 
+    def _trabajo_en_vivo(self, datos, fuente):
+        """Modo En vivo (1.14): se VE el stream en continuo con
+        clip_engine.monitor_live y se van sacando clips sobre la
+        marcha. Corre en el hilo de ESTE modo; su progreso es
+        estado (tiempo viendo + clips), no un porcentaje total.
+        NOTA sobre los botones de últimos 5/2/1 minutos: el buffer
+        rodante queda en <salida del modo>/_buffer_en_vivo con los
+        últimos 10 minutos en segmentos seg_*.mp4, listo para que
+        esos botones corten de ahí sin parar el monitoreo; la
+        conexión de esos botones a este buffer queda pendiente
+        para no complicar esta versión."""
+        import threading as _th
+        modo = "envivo"
+        est = self._estado_modo(modo)
+        stop_event = _th.Event()
+        est["stop_event"] = stop_event
+        est["clips_live"] = []
+        salida = datos["salida"]
+
+        def _fmt(segundos):
+            s = int(segundos)
+            return f"{s // 3600}:{(s % 3600) // 60:02d}:{s % 60:02d}"
+
+        def on_status(info):
+            texto = (f"Viendo en vivo · {_fmt(info['viendo_segundos'])}"
+                     f" viendo · {info['clips']} clip(s) sacados")
+            est["live_tiempo"] = _fmt(info["viendo_segundos"])
+            self._set_estado_modo(modo, texto)
+            if self.modo == modo:
+                self.after(0, lambda: self._live_ui_tick(est))
+
+        def on_clip(ruta):
+            est["clips_live"].append(ruta)
+            registrar_evento("clip_creado", ruta)
+            registrar_video_creado_hoy()
+            self._set_resultado_modo(
+                modo, "Clips del en vivo en " + salida + ":\n" +
+                "\n".join(os.path.basename(c) for c in est["clips_live"]))
+
+        registrar_evento("trabajo_inicio", f"modo envivo · link: {fuente}")
+        try:
+            res = clip_engine.monitor_live(
+                fuente, salida, on_status=on_status, on_clip=on_clip,
+                stop_event=stop_event, segment_seconds=60,
+                buffer_minutes=10, clip_seconds=datos["duracion"],
+                vertical=datos["vertical"], calidad=datos["calidad"],
+                watermark_image=datos["marca"],
+                patrocinio=datos["patrocinio"])
+            clips = res["clips"]
+            self._progreso_modo(modo, 100 if clips else 0)
+            if stop_event.is_set():
+                self._set_estado_modo(
+                    modo, f"En vivo detenido · viste "
+                    f"{_fmt(res['viendo_segundos'])} · "
+                    f"{len(clips)} clip(s) sacados")
+            else:
+                self._set_estado_modo(
+                    modo, f"La transmisión terminó · "
+                    f"{len(clips)} clip(s) sacados")
+            if clips:
+                registrar_evento(
+                    "trabajo_con_clip",
+                    f"En vivo: {len(clips)} clip(s) en {salida}")
+            else:
+                registrar_evento(
+                    "trabajo_sin_clip",
+                    "En vivo terminó sin momentos sobre el umbral.")
+        except Exception as e:
+            registrar_evento("trabajo_sin_clip", str(e))
+            self._mostrar_error_modo(modo, str(e))
+        finally:
+            est["stop_event"] = None
+            if self.modo == modo:
+                self.after(0, self._barra_determinada)
+
+    def _live_ui_tick(self, est):
+        """Pinta el estado del en vivo si ese modo está en pantalla:
+        barra en movimiento (sin % total) y tiempo viendo."""
+        try:
+            self.barra.config(mode="indeterminate")
+            self.barra.start(50)
+            self.porcentaje.config(
+                text=est.get("live_tiempo") or "Viendo en vivo…")
+        except Exception:
+            pass
+
     def _crear(self):
+        # Independencia por modo: si ESTE modo ya está trabajando,
+        # no se pisa su trabajo. En En vivo, darle otra vez DETIENE
+        # el monitoreo de este modo (y solo el de este modo).
+        modo_actual = self.modo
+        est_actual = self._estado_modo(modo_actual)
+        hilo_actual = est_actual.get("hilo")
+        if hilo_actual is not None and hilo_actual.is_alive():
+            if modo_actual == "envivo" \
+                    and est_actual.get("stop_event") is not None:
+                est_actual["stop_event"].set()
+                self._set_estado_modo(
+                    modo_actual, "Deteniendo el en vivo…")
+            else:
+                messagebox.showinfo(
+                    "ChipeoClip",
+                    "Este modo ya está trabajando. Puedes cambiar a "
+                    "otro modo y poner otro video ahí: cada modo "
+                    "trabaja por su cuenta.")
+            return
         # Tope diario de la versión gratis: si ya llegó a su
         # límite de hoy, se avisa claro y no se produce nada.
         puede, info = puede_crear_video_hoy(self.config_datos)
@@ -2555,37 +2832,49 @@ class App(tk.Tk):
             "patrocinio": patrocinio_activo_para_clips(),
             "marca": self.marca_path,
             "con_subs": self.con_subtitulos,
-            "salida": self._carpeta_clips(),
-            "descargas": self._carpeta_descargas(),
+            # Carpeta PROPIA por modo (1.14): dos modos a la vez no
+            # se pisan descargas, subtítulos ni clips entre sí.
+            "salida": os.path.join(self._carpeta_clips(), self.modo),
+            "descargas": os.path.join(self._carpeta_descargas(), self.modo),
         }
+        modo_trabajo = datos["modo"]
 
         def trabajo():
+            # Todo el reporte de este trabajo va a SU modo: se
+            # guarda en su dict y solo se pinta si ese modo es el
+            # que el usuario está viendo en este momento.
+            prog = lambda v: self._progreso_modo(modo_trabajo, v)
+            set_estado = lambda t: self._set_estado_modo(modo_trabajo, t)
+            set_resultado = lambda t: self._set_resultado_modo(modo_trabajo, t)
+            if modo_trabajo == "envivo" and tipo == "link":
+                self._trabajo_en_vivo(datos, fuente)
+                return
             registrar_evento(
                 "trabajo_inicio",
                 f"modo {datos['modo']} · {tipo}: {fuente}")
             try:
                 salida = datos["salida"]
                 if tipo == "link":
-                    self._set_estado("Descargando el video…")
+                    set_estado("Descargando el video…")
                     # La descarga cuenta como el primer 30% de la barra,
                     # para que el progreso nunca salte hacia atrás.
                     entrada = clip_engine.download_video(
                         fuente, datos["descargas"],
-                        progress=lambda v: self._progreso(max(5, int(v * 0.3))),
-                        live_from_start=(datos["modo"] == "envivo"))
+                        progress=lambda v: prog(max(5, int(v * 0.3))),
+                        live_from_start=False)
                 else:
                     entrada = fuente
-                    self._progreso(30)
+                    prog(30)
                 subs = None
                 if tipo == "link" and datos["con_subs"]:
-                    self._set_estado("Buscando los subtítulos del video…")
+                    set_estado("Buscando los subtítulos del video…")
                     subs = clip_engine.download_subtitles(
                         fuente, datos["descargas"])
                     if not subs:
-                        self._set_estado(
+                        set_estado(
                             "Ese video no traía subtítulos; sigo sin ellos.")
                 if datos["modo"] in ("caricatura", "fotonovela"):
-                    self._set_estado(
+                    set_estado(
                         f"Convirtiendo el video a {datos['modo']}…")
                     salida_video = clip_engine.make_styled_video(
                         entrada, salida,
@@ -2593,10 +2882,10 @@ class App(tk.Tk):
                         vertical=datos["vertical"],
                         calidad=datos["calidad"],
                         watermark_image=datos["marca"],
-                        progress=self._progreso)
-                    self._progreso(100)
-                    self._set_estado("¡Listo! Tu video convertido está hecho.")
-                    self._set_resultado("Video creado en:\n" + salida_video)
+                        progress=prog)
+                    prog(100)
+                    set_estado("¡Listo! Tu video convertido está hecho.")
+                    set_resultado("Video creado en:\n" + salida_video)
                     if datos["patrocinio"]:
                         try:
                             clip_engine.agregar_patrocinio(
@@ -2611,7 +2900,7 @@ class App(tk.Tk):
                         f"{os.path.basename(salida_video)}")
                     return
                 if datos["modo"] == "podcast":
-                    self._set_estado(
+                    set_estado(
                         "Cortando tus clips de Podcast con el ángulo "
                         "elegido…")
                     clips = clip_engine.make_podcast_clips(
@@ -2620,37 +2909,37 @@ class App(tk.Tk):
                         clip_count=datos["cantidad"],
                         angulo=datos["angulo"],
                         watermark_image=datos["marca"],
-                        progress=self._progreso,
+                        progress=prog,
                         calidad=datos["calidad"],
                         subtitle_file=subs,
                         vertical=datos["vertical"],
                         patrocinio=datos["patrocinio"])
                 elif datos["modo"] == "gamer":
-                    self._set_estado("Cortando tus clips en modo Gamer…")
+                    set_estado("Cortando tus clips en modo Gamer…")
                     clips = clip_engine.make_gamer_clips(
                         entrada, salida,
                         clip_seconds=datos["duracion"],
                         clip_count=datos["cantidad"],
                         cam_position=datos["cam_pos"],
                         watermark_image=datos["marca"],
-                        progress=self._progreso,
+                        progress=prog,
                         calidad=datos["calidad"],
                         patrocinio=datos["patrocinio"])
                 else:
-                    self._set_estado("Cortando tus clips…")
+                    set_estado("Cortando tus clips…")
                     clips = clip_engine.make_clips(
                         entrada, salida,
                         clip_seconds=datos["duracion"],
                         clip_count=datos["cantidad"],
                         vertical=datos["vertical"],
                         watermark_image=datos["marca"],
-                        progress=self._progreso,
+                        progress=prog,
                         calidad=datos["calidad"],
                         subtitle_file=subs,
                         patrocinio=datos["patrocinio"])
-                self._progreso(100)
-                self._set_estado("¡Listo! Tus clips están hechos.")
-                self._set_resultado(
+                prog(100)
+                set_estado("¡Listo! Tus clips están hechos.")
+                set_resultado(
                     "Clips creados en " + salida + ":\n" +
                     "\n".join(os.path.basename(c) for c in clips))
                 if clips:
@@ -2666,9 +2955,11 @@ class App(tk.Tk):
                         "El motor terminó pero no devolvió ningún clip.")
             except Exception as e:
                 registrar_evento("trabajo_sin_clip", str(e))
-                self._mostrar_error(str(e))
+                self._mostrar_error_modo(modo_trabajo, str(e))
 
-        threading.Thread(target=trabajo, daemon=True).start()
+        hilo = threading.Thread(target=trabajo, daemon=True)
+        self._estado_modo(modo_trabajo)["hilo"] = hilo
+        hilo.start()
 
 
 if __name__ == "__main__":
