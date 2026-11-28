@@ -986,9 +986,15 @@ def retransmitir_live(url, clave_fb, on_status=None, stop_event=None,
 
 
 def _energia_media_segmento(path, tmp_wav):
-    """Energía media del audio de un segmento, reutilizando
-    _energia_por_segundo (sin numpy obligatorio). None si no se
-    pudo medir (p. ej. el segmento no trae audio)."""
+    """Puntaje de audio de un segmento (para decidir los
+    clips del en vivo), reutilizando _energia_por_segundo
+    (sin numpy obligatorio). None si no se pudo medir (p.
+    ej. el segmento no trae audio).
+
+    1.21 (enfoque en el AUDIO): el puntaje mezcla la energía
+    media con los PICOS (los 3 segundos más fuertes): una
+    risa o un grito dentro del segmento lo sube aunque el
+    resto sea conversación normal."""
     try:
         _run([FFMPEG, "-y", "-v", "error", "-i", path,
               "-vn", "-ac", "1", "-ar", "8000", tmp_wav])
@@ -999,7 +1005,9 @@ def _energia_media_segmento(path, tmp_wav):
         energia = _energia_por_segundo(frames, rate)
         if not energia:
             return None
-        return sum(energia) / len(energia)
+        media = sum(energia) / len(energia)
+        picos = sorted(energia)[-3:]
+        return 0.5 * media + 0.5 * (sum(picos) / len(picos))
     except Exception:
         return None
     finally:
@@ -1401,15 +1409,36 @@ _HWACCEL_POR_PROVEEDOR = {"nvidia": "cuda", "intel": "qsv",
 
 
 def _encoder_funciona(codec):
+    # 1.21: la prueba va a 320x180, NO a 128x72. NVENC (NVIDIA)
+    # rechaza cuadros de menos de 145 px de ancho: con la prueba
+    # chiquita la gráfica de verdad FALLABA la detección en PCs
+    # reales y el programa caía al procesador en silencio, que
+    # es justo lo que el dueño reportó ("no me está usando
+    # nada, solamente procesador"). 320x180 lo aceptan NVENC,
+    # QuickSync y AMF.
     try:
         r = subprocess.run(
             [FFMPEG, "-y", "-v", "error", "-f", "lavfi",
-             "-i", "testsrc2=size=128x72:duration=0.2",
+             "-i", "testsrc2=size=320x180:duration=0.2",
              "-c:v", codec, "-f", "null", "-"],
             capture_output=True, timeout=25)
         return r.returncode == 0
     except Exception:
         return False
+
+
+def etiqueta_encoder_sin_probar():
+    """Etiqueta del codificador SIN probar el hardware (1.21):
+    para mostrarla en la interfaz sin congelarla. La prueba de
+    encoders tarda segundos y NUNCA debe correr en el hilo de
+    la ventana; esto devuelve la etiqueta del perfil aplicado
+    o la ya detectada, y si todavía no se sabe, lo dice."""
+    et = _perfil_valor("encoder_etiqueta")
+    if et:
+        return et
+    if _GPU_CACHE is not None:
+        return _GPU_CACHE[2]
+    return "tu computadora (detectando…)"
 
 
 def _gpu_info():
@@ -2327,13 +2356,29 @@ def find_best_start(input_path, clip_seconds):
         win = int(clip_seconds)
         if len(energy) <= win:
             return 0.0
-        # Ventana de clip_seconds segundos con más energía acumulada
+        # Ventana de clip_seconds segundos con más energía
+        # acumulada, con PESO EXTRA a los PICOS (1.21, pedido
+        # del dueño: enfoque en el AUDIO y en lo llamativo):
+        # las risas, los gritos y los golpes fuertes de la
+        # conversación son picos cortos; un tramo de música o
+        # ruido constante ya no le gana a un momento de esos.
+        import bisect
+        ventana = sorted(energy[:win])
+
+        def puntaje(suma, ordenada):
+            return suma + 0.75 * sum(ordenada[-3:])
+
         acumulado = sum(energy[:win])
-        mejor_suma, mejor_inicio = acumulado, 0
+        mejor_suma = puntaje(acumulado, ventana)
+        mejor_inicio = 0
         for i in range(1, len(energy) - win + 1):
-            acumulado += energy[i + win - 1] - energy[i - 1]
-            if acumulado > mejor_suma:
-                mejor_suma, mejor_inicio = acumulado, i
+            sale, entra = energy[i - 1], energy[i + win - 1]
+            acumulado += entra - sale
+            del ventana[bisect.bisect_left(ventana, sale)]
+            bisect.insort(ventana, entra)
+            p = puntaje(acumulado, ventana)
+            if p > mejor_suma:
+                mejor_suma, mejor_inicio = p, i
         return float(mejor_inicio)
     except Exception:
         return (total - clip_seconds) / 2
@@ -2905,7 +2950,7 @@ def detectar_camara(input_path):
     incrustado en una esquina, con la persona hablando
     dentro. El juego está lleno de caras falsas que confunden
     a un detector de rostros sobre el frame completo; por eso
-    aquí manda el BORDE del recuadro:
+    el BORDE del recuadro es la primera evidencia:
 
     - Se miran varios frames (15/40/65% del video).
     - Para cada esquina y varios tamaños/aspectos candidatos
@@ -2914,9 +2959,12 @@ def detectar_camara(input_path):
     - El puntaje de un candidato es el MÍNIMO entre frames:
       el borde de la facecam está QUIETO siempre en el mismo
       sitio; los bordes del juego se mueven y se caen.
-    - Si cv2 está disponible, una cara dentro del recuadro
-      ganador suma confirmación (nunca al revés: una cara
-      fuera de un recuadro no cuenta).
+    - 1.21 (pedido del dueño: enfoque en PERSONAS): entre los
+      mejores recuadros de cada esquina, el que tenga una
+      PERSONA dentro (cara o tono de piel) GANA, aunque su
+      borde sea algo más débil: un logo o un fuego animado con
+      marco ya no le gana a la facecam de verdad. Sin persona
+      en ninguno, manda el borde de siempre.
 
     Devuelve {"encontrada", "esquina", "rect": (x, y, w, h)
     en píxeles del video fuente o None, "detalle"}.
@@ -2941,19 +2989,33 @@ def detectar_camara(input_path):
         AN = 480  # ancho de análisis
         mapas = []       # (bordes, W, H) por frame
         W = H = 0
+        # 1.21 (pedido del dueño: enfoque en PERSONAS): se
+        # guarda el frame del medio en color y en gris para
+        # buscar a la PERSONA dentro de cada recuadro
+        # candidato; un recuadro con persona manda sobre un
+        # recuadro vacío con borde bonito (un logo o un fuego
+        # animado con marco ya no gana a la facecam de verdad).
+        frame_rgb = None
+        frame_gris = None
         try:
-            for segundo in momentos:
+            for idx_m, segundo in enumerate(momentos):
                 _run([FFMPEG, "-y", "-v", "error",
                       "-ss", f"{segundo:.2f}", "-i", input_path,
                       "-frames:v", "1", tmp_png])
                 with Image.open(tmp_png) as im:
                     frame = im.convert("L")
+                    frame_color = im.convert("RGB")
                 W0, H0 = frame.size
                 if W0 > AN:
                     frame = frame.resize(
                         (AN, max(1, int(H0 * AN / W0))),
                         Image.LANCZOS)
+                    frame_color = frame_color.resize(
+                        frame.size, Image.LANCZOS)
                 W, H = frame.size
+                if idx_m == len(momentos) // 2:
+                    frame_rgb = frame_color
+                    frame_gris = frame
                 mapas.append(frame.filter(ImageFilter.FIND_EDGES))
         finally:
             try:
@@ -3029,6 +3091,7 @@ def detectar_camara(input_path):
             return min(valores) if valores else 0.0
 
         mejor = None  # (puntaje, esquina, x, y, w, h)
+        mejor_por_esquina = {}
         for esquina in ESQUINAS_CAMARA:
             for wfrac in (0.20, 0.24, 0.28, 0.32, 0.36, 0.40,
                           0.44, 0.48):
@@ -3049,7 +3112,58 @@ def detectar_camara(input_path):
                         p = puntaje(x, y, w, h, esquina)
                         if mejor is None or p > mejor[0]:
                             mejor = (p, esquina, x, y, w, h)
-        if mejor is None or mejor[0] < 0.55:
+                        prev = mejor_por_esquina.get(esquina)
+                        if prev is None or p > prev[0]:
+                            mejor_por_esquina[esquina] = (
+                                p, esquina, x, y, w, h)
+        if mejor is None:
+            return resultado
+
+        # ---- 1.21: la PERSONA manda en la elección ----
+        # Antes ganaba SOLO el borde más fuerte, y un logo o
+        # un fuego animado con marco le ganaba a la facecam de
+        # verdad. Ahora: entre los mejores recuadros de cada
+        # esquina, el que tenga una PERSONA dentro (cara por
+        # cv2 si está, o la mancha de piel de _centro_cara_piel,
+        # que va siempre) gana, aunque su borde sea un poco más
+        # débil (mínimo 0.35). Sin persona en ninguno, manda el
+        # borde de siempre (mínimo 0.55).
+        def hay_persona(cand):
+            _p, _e, cx, cy, cw, ch = cand
+            if frame_rgb is not None:
+                try:
+                    zona = frame_rgb.crop(
+                        (cx, cy, cx + cw, cy + ch))
+                    if _centro_cara_piel(zona) is not None:
+                        return True
+                except Exception:
+                    pass
+            if frame_gris is not None:
+                try:
+                    import cv2
+                    casc = cv2.CascadeClassifier(
+                        cv2.data.haarcascades
+                        + "haarcascade_frontalface_default.xml")
+                    import numpy as np
+                    gris_np = np.asarray(frame_gris)
+                    for (fx, fy, fw, fh) in casc.detectMultiScale(
+                            gris_np, 1.1, 5, minSize=(30, 30)):
+                        if cx <= fx + fw / 2 <= cx + cw \
+                                and cy <= fy + fh / 2 <= cy + ch:
+                            return True
+                except Exception:
+                    pass
+            return False
+
+        elegido = None
+        for cand in sorted(mejor_por_esquina.values(),
+                           key=lambda c: -c[0]):
+            if cand[0] >= 0.35 and hay_persona(cand):
+                elegido = cand
+                break
+        if elegido is not None:
+            mejor = elegido
+        elif mejor[0] < 0.55:
             return resultado
         p, esquina, x, y, w, h = mejor
         # Del tamaño de análisis al tamaño real del video.

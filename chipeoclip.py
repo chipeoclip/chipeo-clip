@@ -5103,24 +5103,50 @@ class App(tk.Tk):
                      anchor="w", padx=16)
 
         def reanalizar_pc():
-            perfil = self._aplicar_perfil_pc(forzar=True)
-            if perfil:
-                lbl_perfil.config(text=perfil.get("resumen", ""))
-                messagebox.showinfo(
-                    "Configuración",
-                    "Listo: el programa se volvió a ajustar a "
-                    "esta computadora.\n\n" +
-                    str(perfil.get("resumen", "")))
-            else:
-                messagebox.showerror(
-                    "Configuración",
-                    "No se pudo analizar esta computadora ahora. "
-                    "El programa sigue con el ajuste anterior.")
+            # 1.21: el análisis prueba encoders y puede tardar
+            # segundos; antes corría EN el hilo de la ventana y
+            # la congelaba hasta terminar. Ahora corre en un
+            # hilo y la ventana solo espera el resultado con
+            # after() desde su propio hilo.
+            btn_reanalizar.config(state="disabled",
+                                  text="Analizando…")
+            resultado = {}
 
-        tk.Button(win, text="Volver a analizar mi PC", bg=PANEL,
-                  fg=TEXTO, relief="flat", font=("Segoe UI", 10),
-                  command=reanalizar_pc).pack(anchor="w", padx=16,
-                                              pady=(6, 0))
+            def correr():
+                resultado["perfil"] = \
+                    self._aplicar_perfil_pc(forzar=True)
+
+            threading.Thread(target=correr, daemon=True).start()
+
+            def revisar():
+                if "perfil" not in resultado:
+                    win.after(200, revisar)
+                    return
+                btn_reanalizar.config(
+                    state="normal", text="Volver a analizar mi PC")
+                perfil = resultado["perfil"]
+                if perfil:
+                    lbl_perfil.config(
+                        text=perfil.get("resumen", ""))
+                    messagebox.showinfo(
+                        "Configuración",
+                        "Listo: el programa se volvió a ajustar a "
+                        "esta computadora.\n\n" +
+                        str(perfil.get("resumen", "")))
+                else:
+                    messagebox.showerror(
+                        "Configuración",
+                        "No se pudo analizar esta computadora "
+                        "ahora. El programa sigue con el ajuste "
+                        "anterior.")
+
+            win.after(200, revisar)
+
+        btn_reanalizar = tk.Button(
+            win, text="Volver a analizar mi PC", bg=PANEL,
+            fg=TEXTO, relief="flat", font=("Segoe UI", 10),
+            command=reanalizar_pc)
+        btn_reanalizar.pack(anchor="w", padx=16, pady=(6, 0))
         tk.Button(win, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL, relief="flat",
                   font=("Segoe UI", 10, "bold"),
                   command=win.destroy).pack(pady=16, ipadx=20)
@@ -5647,12 +5673,24 @@ class App(tk.Tk):
                     "perfil_pc",
                     f"{perfil.get('nivel')} · "
                     f"{perfil.get('encoder_video')}")
-                if getattr(self, "estado", None) is not None:
-                    self.after(0, lambda: self.estado.config(
-                        text="Tu computadora quedó analizada: "
-                             + str(perfil.get("resumen", ""))))
+                # 1.21: NADA de after() desde este hilo (puede
+                # bloquearse para siempre, la lección de la
+                # 1.20): el aviso va por la cola que la ventana
+                # ya revisa en su hilo.
+                try:
+                    self._avisos_cola.put(
+                        "Tu computadora quedó analizada: "
+                        + str(perfil.get("resumen", "")))
+                except Exception:
+                    pass
                 return perfil
-            except Exception:
+            except Exception as e:
+                # 1.21: que un fallo del análisis NO sea en
+                # silencio: queda el motivo en el historial.
+                try:
+                    registrar_evento("perfil_pc_error", str(e))
+                except Exception:
+                    pass
                 return None
 
         if forzar:
@@ -6904,7 +6942,11 @@ class App(tk.Tk):
                 self.cam_esquina_txt.get(), "auto"),
             "cam_frac": _CAM_TAMANOS.get(
                 self.cam_tam_txt.get(), 0.33),
-            "encoder_txt": clip_engine.encoder_video()[1],
+            # 1.21: etiqueta SIN probar el hardware aquí: esto
+            # se lee en el hilo de la ventana y la prueba de
+            # encoders tarda segundos (congelaba la interfaz al
+            # darle a crear si el perfil aún no había aplicado).
+            "encoder_txt": clip_engine.etiqueta_encoder_sin_probar(),
             # Paralelismo del trabajo (1.17): cuántos clips se
             # procesan a la vez según los núcleos de la PC.
             "paralelo": clip_engine.paralelismo_clips(),

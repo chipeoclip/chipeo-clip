@@ -208,10 +208,14 @@ def _encoder_funciona(codec):
     (que el encoder exista en la lista NO garantiza que haya GPU;
     por eso se prueba, igual que en clip_engine._encoder_funciona).
     """
+    # 1.21: prueba a 320x180 (antes 128x72): NVENC rechaza
+    # cuadros de menos de 145 px de ancho, así que la prueba
+    # chiquita hacía fallar la detección de la gráfica real y
+    # el perfil salía "solo procesador" sin avisar.
     try:
         r = subprocess.run(
             [FFMPEG, "-y", "-v", "error", "-f", "lavfi",
-             "-i", "testsrc2=size=128x72:duration=0.2",
+             "-i", "testsrc2=size=320x180:duration=0.2",
              "-c:v", codec, "-f", "null", "-"],
             capture_output=True, timeout=25)
         return r.returncode == 0
