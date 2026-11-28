@@ -123,7 +123,7 @@
     <div class="topbar">
       <div>
         <h1>Panel de ChipeoClip</h1>
-        <div class="sub">Pega un link, mira el video aquí mismo y saca tus clips. · Versión 1.21</div>
+        <div class="sub">Pega un link, mira el video aquí mismo y saca tus clips. · Versión 1.22</div>
       </div>
       <div class="btn-grad">Empezar ahora</div>
     </div>
@@ -281,6 +281,12 @@
          El enlace de descarga que se muestra vence en 1 hora:
          si vence, el cliente vuelve con su correo y recibe
          otro. -->
+    <div class="card" id="comprar">
+      <h3>🛒 Comprar tu licencia</h3>
+      <div class="opts">Pagas por PayPal con tu cuenta (nunca nos das los datos de tu tarjeta: el pago lo confirma PayPal). Al confirmarse el pago, tu correo queda registrado y en «Recibe tu llave» ves tu llave y tu descarga al instante.</div>
+      <a id="comprar-pago" href="#" class="cta" style="display:block;text-decoration:none;margin-top:10px">Comprar por PayPal</a>
+      <div class="hint" id="comprar-aviso" style="margin-top:6px"></div>
+    </div>
     <div class="card" id="mi-llave">
       <h3>🔑 Recibe tu llave</h3>
       <div class="opts">Escribe el correo con el que pagaste o pega tu llave y mírala al instante, con su plan y su vencimiento.</div>
@@ -333,13 +339,48 @@
   document.getElementById('dona-estado').textContent = estado;
 })();
 
-// Entrega de llaves (1.18): con la llave pegada por el cliente
-// se lee su propia serie — los días vienen codificados en ella
-// (…D<dias>), igual que los lee el programa — y se muestran la
-// llave con botón de copiar, el plan, el vencimiento y el
-// enlace de descarga, que vence en 1 hora (queda anotada la
-// hora en que se generó; si vence, el cliente vuelve con su
-// correo y recibe otro).
+// ============================================================
+// ÁREA DE PAGO (1.22) — DOS COSAS QUE EL DUEÑO CONFIGURA:
+// 1) LINK_PAGO_PAYPAL: el link de pago de su PayPal Business.
+//    Vacío = el botón de comprar avisa que la compra es por el
+//    correo de soporte. NUNCA se inventa un link.
+// 2) REGISTRO_PAGOS: los correos con PAGO CONFIRMADO. Regla
+//    dura del dueño: «Si no tienen pago, no pueden bajar la
+//    aplicación». Sin un correo en este registro (con su
+//    llave), la página NO entrega llave ni descarga. El dueño
+//    anota cada venta aquí al confirmarse el pago en PayPal,
+//    con la llave que generó en su panel de Clientes:
+//      "correo@cliente.com": "CC-XXXXXX-XXXXXX",
+// ============================================================
+var LINK_PAGO_PAYPAL = "";
+var REGISTRO_PAGOS = {
+};
+
+// Botón de comprar: usa el link configurado; sin link, avisa.
+(function(){
+  var btn = document.getElementById('comprar-pago');
+  var aviso = document.getElementById('comprar-aviso');
+  if (LINK_PAGO_PAYPAL) {
+    btn.setAttribute('href', LINK_PAGO_PAYPAL);
+  } else {
+    btn.addEventListener('click', function(ev){
+      ev.preventDefault();
+      aviso.textContent = 'La compra en línea se está ' +
+        'preparando. Escríbenos al correo de soporte y te ' +
+        'vendemos tu llave directo.';
+    });
+  }
+})();
+
+// Entrega de llaves (1.18, regla de pago reforzada en 1.22):
+// con la llave pegada por el cliente se lee su propia serie
+// — los días vienen codificados en ella (…D<dias>), igual
+// que los lee el programa — y se muestran la llave con botón
+// de copiar, el plan, el vencimiento y el enlace de
+// descarga, que vence en 1 hora (queda anotada la hora en
+// que se generó; si vence, el cliente vuelve con su correo
+// y recibe otro). Por CORREO solo se entrega si ese correo
+// tiene un PAGO registrado arriba (REGISTRO_PAGOS).
 (function(){
   var MESES = ['enero','febrero','marzo','abril','mayo','junio',
                'julio','agosto','septiembre','octubre','noviembre',
@@ -365,11 +406,18 @@
           error.style.display = 'block';
           return;
         }
-        error.textContent = 'Con ese correo, tu llave te llega ' +
-          'al pagar. Si ya pagaste y no te llegó, escríbenos al ' +
-          'correo de soporte con ese mismo correo.';
-        error.style.display = 'block';
-        return;
+        // Regla dura (1.22): sin PAGO registrado con ese
+        // correo, no se entrega llave ni descarga.
+        clave = REGISTRO_PAGOS[correo.toLowerCase()] || '';
+        if (!clave) {
+          error.textContent = 'No hay una compra registrada ' +
+            'con ese correo. Sin pago confirmado no se ' +
+            'entrega la llave ni la descarga. Si acabas de ' +
+            'pagar, espera la confirmación o escríbenos al ' +
+            'correo de soporte con ese mismo correo.';
+          error.style.display = 'block';
+          return;
+        }
       }
       var partes = clave.split('-');
       if (partes.length !== 3 || partes[0] !== 'CC') {

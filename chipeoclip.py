@@ -46,7 +46,7 @@ try:
 except Exception:  # sin el módulo, se cae al comportamiento 1.17
     seguridad_pc = None
 
-VERSION = "1.21"
+VERSION = "1.22"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -359,6 +359,20 @@ _ESQUINA_TXT_A_CLAVE = {
 }
 _ESQUINA_CLAVE_A_TXT = {v: k for k, v in _ESQUINA_TXT_A_CLAVE.items()}
 _CAM_TAMANOS = {"Chica": 0.25, "Normal": 0.33, "Grande": 0.45}
+
+# Letras elegibles para los subtítulos/textos (1.22, punto
+# G): el listado de fuentes (las que trae Windows), los
+# tamaños y los colores. El color va en formato ASS
+# (&HAABBGGRR), que es el que quema el motor.
+_FUENTES_TEXTO = ["La de siempre", "Arial", "Arial Black",
+                  "Verdana", "Tahoma", "Impact", "Georgia",
+                  "Trebuchet MS", "Comic Sans MS", "Montserrat"]
+_TAMANOS_TEXTO = {"Pequeño": 0.8, "Normal": 1.0,
+                  "Grande": 1.35, "Muy grande": 1.7}
+_COLORES_TEXTO = {"Blanco": "&HFFFFFF", "Amarillo": "&H00FFFF",
+                  "Celeste": "&HF8BD38", "Rojo": "&H3C3CFF",
+                  "Verde": "&H3CFF78", "Rosa": "&HB469FF",
+                  "Naranja": "&H1E96FF"}
 _CAM_TAMANO_TXT = {v: k for k, v in _CAM_TAMANOS.items()}
 
 
@@ -482,6 +496,19 @@ _CONFIG_DEFECTO = {
     # la clave nunca sale de aquí ni se sube a ningún lado.
     "retransmision_link": "",
     "clave_retransmision": "",
+    # 1.22: letras elegibles de los subtítulos/textos
+    # (punto G) y la duración escrita del En vivo (punto
+    # H). Sin estas claves aquí, guardar_config_datos las
+    # DESCARTABA al guardar y la elección se perdía.
+    "texto_fuente": "La de siempre",
+    "texto_tamano": "Normal",
+    "texto_color": "Blanco",
+    "duracion_envivo": 30,
+    # 1.22 (área de pago): el link de pago de PayPal del
+    # dueño, configurable por él (en Clientes). Vacío hasta
+    # que cree su cuenta PayPal Business y lo pegue: el
+    # programa NUNCA inventa un link de pago.
+    "link_pago_paypal": "",
 }
 
 
@@ -571,6 +598,21 @@ def guardar_config_datos(datos, ruta_json=None):
         salida.get("retransmision_link") or "")
     salida["clave_retransmision"] = str(
         salida.get("clave_retransmision") or "")
+    # 1.22: las letras elegibles solo aceptan valores del
+    # listado; la duración del En vivo, entre 5 y 180 s.
+    if salida.get("texto_fuente") not in _FUENTES_TEXTO:
+        salida["texto_fuente"] = "La de siempre"
+    if salida.get("texto_tamano") not in _TAMANOS_TEXTO:
+        salida["texto_tamano"] = "Normal"
+    if salida.get("texto_color") not in _COLORES_TEXTO:
+        salida["texto_color"] = "Blanco"
+    try:
+        salida["duracion_envivo"] = max(
+            5, min(180, int(salida.get("duracion_envivo"))))
+    except (TypeError, ValueError):
+        salida["duracion_envivo"] = 30
+    salida["link_pago_paypal"] = str(
+        salida.get("link_pago_paypal") or "").strip()
     carpeta_dir = os.path.dirname(ruta_json)
     if carpeta_dir:
         os.makedirs(carpeta_dir, exist_ok=True)
@@ -1031,14 +1073,57 @@ def leer_clave_guardada(ruta_licencia=None):
     return contenido.split("|", 1)[0].strip()
 
 
+def licencia_vencida(ruta_licencia=None, hoy=None):
+    """True si la licencia guardada ya pasó su fecha de
+    vencimiento (1.22, auditoría): la fecha de activación
+    guardada junto a la clave, más los días codificados en
+    ella. La del dueño nunca vence. Sin fecha guardada
+    (archivos viejos) se usa la fecha del archivo. Este
+    chequeo NO existía en el candado: el vencimiento se
+    mostraba en pantalla («Vencida el…») pero el programa
+    seguía tratando la llave vencida como paga para
+    siempre — una llave regalada de 7 días duraba de por
+    vida."""
+    import datetime
+    hoy = hoy or datetime.date.today()
+    ruta = ruta_licencia or ARCHIVO_LICENCIA
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            contenido = f.read().strip()
+    except OSError:
+        return False
+    if "|" in contenido:
+        clave, fecha_txt = contenido.split("|", 1)
+        clave = clave.strip()
+        try:
+            fecha = datetime.date.fromisoformat(fecha_txt.strip())
+        except ValueError:
+            fecha = hoy
+    else:
+        clave = contenido
+        try:
+            fecha = datetime.date.fromtimestamp(
+                os.path.getmtime(ruta))
+        except OSError:
+            fecha = hoy
+    if not clave or not clave_valida(clave) \
+            or es_licencia_dueno(clave):
+        return False
+    vence = fecha + datetime.timedelta(
+        days=dias_vigencia_de(clave))
+    return hoy > vence
+
+
 def tipo_licencia_actual(ruta_licencia=None):
     """'dueno', 'paga' o 'free' según la clave guardada.
 
     - dueno: clave válida con serie DUENO (de por vida, sin topes).
     - paga: clave válida de cliente (cualquier serie que no sea
-      FREE...): es la licencia que se vende, sin tope diario.
-    - free: sin clave, clave inválida o clave con serie FREE...:
-      la versión gratis/prueba, con tope de videos por día.
+      FREE...) Y VIGENTE: es la licencia que se vende, sin
+      tope diario. Una llave VENCIDA cae a 'free' (1.22).
+    - free: sin clave, clave inválida, clave vencida o clave
+      con serie FREE...: la versión gratis/prueba, con tope
+      de videos por día.
     """
     clave = leer_clave_guardada(ruta_licencia)
     if clave and clave_valida(clave):
@@ -1048,6 +1133,8 @@ def tipo_licencia_actual(ruta_licencia=None):
             return "free"
         if es_licencia_dueno(clave):
             return "dueno"
+        if licencia_vencida(ruta_licencia):
+            return "free"
         serial = clave.strip().upper().split("-")[1]
         if not serial.startswith("FREE"):
             return "paga"
@@ -1660,6 +1747,40 @@ class VisorVideo:
         s = max(0, int(segundos))
         return f"{s // 3600}:{(s % 3600) // 60:02d}:{s % 60:02d}"
 
+    def _al_cambiar_tamano(self, evento=None):
+        """La ventana del visor cambió de tamaño: el área
+        de imagen manda (con un respiro de 500 ms para no
+        recalcular en cada píxel del arrastre)."""
+        if self.cerrado:
+            return
+        if self._resize_id is not None:
+            try:
+                self.win.after_cancel(self._resize_id)
+            except Exception:
+                pass
+        self._resize_id = self.win.after(
+            500, self._aplicar_tamano_vista)
+
+    def _aplicar_tamano_vista(self):
+        self._resize_id = None
+        if self.cerrado:
+            return
+        try:
+            w = self.marco_img.winfo_width()
+            h = self.marco_img.winfo_height()
+        except Exception:
+            return
+        if w < 50 or h < 50:
+            return
+        self.ALTO = h
+        nuevo_ancho = max(360, min(720, w))
+        if abs(nuevo_ancho - self.ANCHO) >= 60:
+            self.ANCHO = nuevo_ancho
+            # El canal de frames extrae al ancho viejo: se
+            # reinicia para extraer al ancho nuevo (grande).
+            if self._pipe_dir and not self.es_vivo:
+                self._iniciar_pipeline()
+
     @staticmethod
     def _fmt_ms(segundos):
         """M:SS (0:30, 5:00, 30:00): el formato de los avisos y
@@ -1704,7 +1825,7 @@ class VisorVideo:
         # frames pre-extraídos por UN ffmpeg continuo.
         self._pipe_dir = None
         self._pipe_proc = None
-        self._pipe_fps = 12
+        self._pipe_fps = 15
         self._pipe_idx = -1
         self._pipe_disponibles = 0
         self._pipe_ultima_lista = 0.0
@@ -1722,12 +1843,31 @@ class VisorVideo:
                   if not fuente_directa else
                   f"Ver · {os.path.basename(fuente_directa)}")
         win.configure(bg=BG)
-        win.geometry("540x560")
+        # Visor GRANDE (1.22, pedido del dueño): la ventana
+        # nace ALTA, con forma de teléfono largo, para ver
+        # la CALIDAD real del clip; el área de la imagen se
+        # estira con la ventana (responsivo) y la extracción
+        # de frames sigue ese ancho.
+        self.ANCHO = 540
+        self.ALTO = 640
+        try:
+            alto_ventana = min(
+                840, max(620, win.winfo_screenheight() - 70))
+        except Exception:
+            alto_ventana = 840
+        win.geometry(f"560x{alto_ventana}")
+        win.minsize(420, 600)
         win.protocol("WM_DELETE_WINDOW", self.cerrar)
-        self.lbl_img = tk.Label(win, bg="black", fg="white",
-                                text="Cargando…",
+        self.marco_img = tk.Frame(win, bg="black")
+        self.marco_img.pack(fill="both", expand=True,
+                            padx=12, pady=(12, 4))
+        self.lbl_img = tk.Label(self.marco_img, bg="black",
+                                fg="white", text="Cargando…",
                                 font=("Segoe UI", 11))
-        self.lbl_img.pack(padx=12, pady=(12, 4))
+        self.lbl_img.pack(fill="both", expand=True)
+        self._resize_id = None
+        self.marco_img.bind("<Configure>",
+                            self._al_cambiar_tamano)
         self.lbl_tiempo = tk.Label(win, bg=BG, fg=TEXTO,
                                    font=("Segoe UI", 12, "bold"))
         self.lbl_tiempo.pack(anchor="w", padx=12)
@@ -1969,7 +2109,7 @@ class VisorVideo:
     # reproducción se ve moviéndose de verdad. La extracción
     # va por delante de la reproducción (a 480 px, ffmpeg
     # extrae mucho más rápido que el tiempo real).
-    def _iniciar_pipeline(self):
+    def _iniciar_pipeline(self, con_hwaccel=True):
         self._detener_pipeline()
         if not self.fuente or self.es_vivo:
             return
@@ -1978,7 +2118,20 @@ class VisorVideo:
             self._pipe_dir = tempfile.mkdtemp(
                 prefix="chipeo_visor_")
             patron = os.path.join(self._pipe_dir, "f_%06d.jpg")
-            cmd = [clip_engine.FFMPEG, "-y", "-v", "error",
+            # 1.22 (punto C2): el canal de frames también
+            # decodifica con la GRÁFICA (hwaccel del perfil)
+            # si la hay; si el proceso muere sin dar frames,
+            # _mostrar_frame_pipeline lo reintenta por CPU
+            # y el motivo queda en el historial.
+            hw = []
+            if con_hwaccel:
+                try:
+                    hw = clip_engine.args_decodificador_gpu()
+                except Exception:
+                    hw = []
+            self._pipe_con_hwaccel = bool(hw)
+            cmd = [clip_engine.FFMPEG, "-y", "-v", "error"] \
+                + hw + [
                    "-i", self.fuente,
                    "-vf", f"fps={self._pipe_fps},"
                           f"scale={self.ANCHO}:-2,setsar=1",
@@ -2015,6 +2168,21 @@ class VisorVideo:
         instante y sigue cuando el extractor lo alcanza)."""
         if not self._pipe_dir:
             return False
+        # Respaldo hwaccel (1.22): si el canal arrancó con
+        # la gráfica y el proceso murió SIN dar ni un frame,
+        # la gráfica no sirvió para decodificar: se registra
+        # el motivo y se reintenta por el procesador.
+        if getattr(self, "_pipe_con_hwaccel", False) \
+                and self._pipe_proc is not None \
+                and self._pipe_proc.poll() is not None \
+                and self._pipe_disponibles == 0:
+            self._pipe_con_hwaccel = False
+            registrar_evento(
+                "visor_hwaccel",
+                "La decodificación por gráfica del visor "
+                "falló; el visor sigue con el procesador.")
+            self._iniciar_pipeline(con_hwaccel=False)
+            return True
         ahora = time.monotonic()
         if ahora - self._pipe_ultima_lista > 0.4:
             self._pipe_ultima_lista = ahora
@@ -2194,14 +2362,18 @@ class VisorVideo:
                 self.edad = max(0.0, self.edad - dt)
             if not self.es_vivo and self._pipe_dir:
                 # Archivo con canal de frames: se pinta el
-                # frame pre-extraído (fluido, ~12 fps).
+                # frame pre-extraído (fluido, ~15 fps).
                 self._mostrar_frame_pipeline()
             else:
                 self._pedir_frame()
         # Con archivo el tick es corto (más frames pintados
-        # por segundo); en vivo se queda el de siempre.
+        # por segundo). En vivo (1.22, punto C): el tick
+        # baja de 350 a 200 ms — junto con la cola de «solo
+        # el frame más reciente» y la decodificación por
+        # gráfica, el en vivo se ve fluido en vez de
+        # frizado.
         paso = 90 if (not self.es_vivo and self.fuente) \
-            else self.PASO_MS
+            else (200 if self.es_vivo else self.PASO_MS)
         try:
             self._tick_id = self.win.after(paso, self._bucle)
         except Exception:
@@ -2385,7 +2557,9 @@ class VisorVideo:
             return clip_engine.clip_desde_buffer(
                 self.buffer_dir, self.posicion_buffer,
                 clip_seconds=est["duracion"], out_dir=salida,
-                vertical=est["formato"] == "vertical",
+                # 1.22 (punto A): del en vivo, siempre
+                # vertical (para redes).
+                vertical=True,
                 watermark_image=est["marca"],
                 watermark_frac=est.get("marca_frac", 0.20),
                 calidad=est["calidad"],
@@ -2417,7 +2591,9 @@ class VisorVideo:
         salida = os.path.join(self.app._carpeta_clips(), self.modo)
         ruta = clip_engine.clip_desde_buffer(
             self.buffer_dir, total, clip_seconds=int(minutos) * 60,
-            out_dir=salida, vertical=est["formato"] == "vertical",
+            # 1.22 (puntos A e I): el clip de «jalar pa'
+            # atrás» sale VERTICAL siempre.
+            out_dir=salida, vertical=True,
             watermark_image=est["marca"],
             watermark_frac=est.get("marca_frac", 0.20),
             calidad=est["calidad"],
@@ -2429,6 +2605,12 @@ class VisorVideo:
         clip se procesa en su hilo, en la carpeta del modo, SIN
         detener el monitor ni la visualización."""
         if self._hilo_clip is not None and self._hilo_clip.is_alive():
+            # 1.22 (punto I): el botón RESPONDE: antes este
+            # regreso era en silencio y parecía que el botón
+            # no servía.
+            self.lbl_estado.config(
+                text="Ya se está creando un clip; espera a "
+                     "que termine y vuelve a darle.")
             return
         puede, info = puede_crear_video_hoy(self.app.config_datos)
         if not puede:
@@ -2454,6 +2636,14 @@ class VisorVideo:
             registrar_evento("clip_creado", ruta)
             avisar_clip_listo(ruta, self.modo)
             registrar_video_creado_hoy()
+            # 1.22 (punto D): el clip aparece AL MOMENTO en
+            # la galería del modo, con su miniatura y su
+            # botón Ver, sin ir a buscarlo a la carpeta.
+            try:
+                self.app._registrar_resultados_modo(
+                    self.modo, [ruta], anexar=True)
+            except Exception:
+                pass
             self.app._set_resultado_modo(
                 self.modo,
                 f"Clip de los últimos {minutos} min creado "
@@ -2475,6 +2665,12 @@ class VisorVideo:
 
     def _crear_clip(self):
         if self._hilo_clip is not None and self._hilo_clip.is_alive():
+            # 1.22 (punto I): el botón RESPONDE: antes este
+            # regreso era en silencio y parecía que el botón
+            # no servía.
+            self.lbl_estado.config(
+                text="Ya se está creando un clip; espera a "
+                     "que termine y vuelve a darle.")
             return
         puede, info = puede_crear_video_hoy(self.app.config_datos)
         if not puede:
@@ -2499,6 +2695,14 @@ class VisorVideo:
             registrar_evento("clip_creado", ruta)
             avisar_clip_listo(ruta, self.modo)
             registrar_video_creado_hoy()
+            # 1.22 (punto D): el clip aparece AL MOMENTO en
+            # la galería del modo, con su miniatura y su
+            # botón Ver, sin ir a buscarlo a la carpeta.
+            try:
+                self.app._registrar_resultados_modo(
+                    self.modo, [ruta], anexar=True)
+            except Exception:
+                pass
             self.app._set_resultado_modo(
                 self.modo,
                 "Clip creado desde el visor:\n" + ruta)
@@ -2582,7 +2786,10 @@ class VisorVideo:
         else:
             duracion = max(1, int(est["duracion"]))
         comun = dict(
-            vertical=est["formato"] == "vertical",
+            # 1.22 (punto A): si es del en vivo, vertical
+            # siempre; si es de un archivo, el formato del modo.
+            vertical=True if self.es_vivo
+            else est["formato"] == "vertical",
             watermark_image=est["marca"],
             watermark_frac=est.get("marca_frac", 0.20),
             calidad=est["calidad"],
@@ -2632,6 +2839,12 @@ class VisorVideo:
 
     def _crear_clip_marcado(self):
         if self._hilo_clip is not None and self._hilo_clip.is_alive():
+            # 1.22 (punto I): el botón RESPONDE: antes este
+            # regreso era en silencio y parecía que el botón
+            # no servía.
+            self.lbl_estado.config(
+                text="Ya se está creando un clip; espera a "
+                     "que termine y vuelve a darle.")
             return
         if self.marca_inicio is None:
             self.lbl_estado.config(
@@ -2661,6 +2874,14 @@ class VisorVideo:
             registrar_evento("clip_creado", ruta)
             avisar_clip_listo(ruta, self.modo)
             registrar_video_creado_hoy()
+            # 1.22 (punto D): el clip aparece AL MOMENTO en
+            # la galería del modo, con su miniatura y su
+            # botón Ver, sin ir a buscarlo a la carpeta.
+            try:
+                self.app._registrar_resultados_modo(
+                    self.modo, [ruta], anexar=True)
+            except Exception:
+                pass
             self.app._set_resultado_modo(
                 self.modo,
                 "Clip creado con el tramo marcado del visor:\n"
@@ -2731,6 +2952,17 @@ class App(tk.Tk):
             "caricatura": _estado_modo_nuevo("Modo Caricatura"),
             "fotonovela": _estado_modo_nuevo("Modo Fotonovela"),
         }
+        # Duración del En vivo recordada (1.22): la última
+        # que el dueño escribió en su selector de segundos
+        # queda guardada en la configuración y el modo En
+        # vivo nace con ella (entre 5 y 180 s).
+        try:
+            _dur_envivo = int(
+                self.config_datos.get("duracion_envivo", 30))
+        except (TypeError, ValueError):
+            _dur_envivo = 30
+        self.modos_estado["envivo"]["duracion"] = max(
+            5, min(180, _dur_envivo))
         # 1.19: Retransmitir en vivo — estado propio, aparte de
         # los modos de trabajo: la retransmisión corre en su
         # hilo con su propio stop y NO detiene ni estorba los
@@ -2797,6 +3029,18 @@ class App(tk.Tk):
         # izquierda del dashboard.
         side = tk.Frame(self, bg=PANEL, width=200)
         side.pack(side="left", fill="y")
+        # Botón VISIBLE de optimización (1.22, punto M): un
+        # toque y el programa se ajusta a ESTA computadora
+        # (gráfica, procesador, RAM) y confirma en pantalla
+        # qué aplicó. Antes esto vivía escondido en
+        # Configuración como «Volver a analizar mi PC».
+        self.btn_optimizar = tk.Button(
+            side, text="⚡ Optimizar para esta computadora",
+            bg=AZUL_OSCURO, fg="white", relief="flat",
+            font=("Segoe UI", 9, "bold"), wraplength=180,
+            command=self._optimizar_esta_pc)
+        self.btn_optimizar.pack(side="bottom", fill="x",
+                                padx=10, pady=(0, 2))
         lic = tk.Frame(side, bg=LIC_BG)
         lic.pack(side="bottom", fill="x", padx=10, pady=12)
         tk.Label(lic, text="Licencia", bg=LIC_BG, fg=AZUL,
@@ -2811,7 +3055,15 @@ class App(tk.Tk):
                               relief="flat", show="•")
         self.clave.pack(fill="x", padx=10, pady=(4, 2))
         tk.Button(lic, text="Activar", bg=AZUL_OSCURO, fg="white",
-                  relief="flat", command=self._activar).pack(fill="x", padx=10, pady=(0, 8))
+                  relief="flat", command=self._activar).pack(fill="x", padx=10, pady=(0, 4))
+        # Comprar licencia (1.22, área de pago): abre el
+        # link de pago de PayPal que el DUEÑO configuró
+        # (config: link_pago_paypal). Sin link configurado,
+        # avisa en español — nunca se inventa un link.
+        tk.Button(lic, text="🛒 Comprar licencia", bg=PANEL,
+                  fg=TEXTO, relief="flat",
+                  command=self._comprar_licencia).pack(
+                      fill="x", padx=10, pady=(0, 8))
         self.correo_label = tk.Label(
             lic, text=self._texto_correo_soporte(), bg=LIC_BG, fg=SUAVE,
             font=("Segoe UI", 8), wraplength=170, justify="left")
@@ -3088,6 +3340,18 @@ class App(tk.Tk):
         self.cantidad = tk.IntVar(value=3)
         tk.Spinbox(g1, from_=1, to=20, textvariable=self.cantidad, width=4,
                    bg=PANEL, fg=TEXTO, relief="flat").pack(side="left")
+        # Segundos ESCRIBIBLES (1.22): además de los radios
+        # 20/30/40/60, el dueño escribe los segundos que
+        # quiera (5 a 180). Es la duración que el En vivo
+        # usa para sus cortes (y los demás modos para sus
+        # clips); la del En vivo queda guardada en config.
+        tk.Label(g1, text="o escribe los segundos:", bg=BG,
+                 fg=SUAVE, font=("Segoe UI", 11)).pack(
+                     side="left", padx=(10, 0))
+        tk.Spinbox(g1, from_=5, to=180,
+                   textvariable=self.duracion, width=4,
+                   bg=PANEL, fg=TEXTO, relief="flat").pack(
+                       side="left")
         g2 = tk.Frame(fila2, bg=BG)
         g2.pack(side="left", padx=(14, 0))
         self.formato = tk.StringVar(value="vertical")
@@ -3279,8 +3543,52 @@ class App(tk.Tk):
                 bg=BG, fg=TEXTO, selectcolor=PANEL,
                 activebackground=BG, activeforeground=TEXTO,
                 font=("Segoe UI", 10)).pack(side="left", padx=2)
-        self._grupos_texto = [g_texto1, g_texto2]
+        # Letras elegibles (1.22, punto G): fuente, tamaño
+        # y color del texto de los clips. Es un ajuste de
+        # TODA la app (no por modo) y queda guardado.
+        g_texto3 = tk.Frame(self.fila_texto, bg=BG)
+        g_texto3.pack(side="left", padx=(14, 0))
+        tk.Label(g_texto3, text="Letra:", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 11)).pack(side="left")
+        self.texto_fuente = tk.StringVar(
+            value=self.config_datos.get("texto_fuente",
+                                        "La de siempre"))
+        if self.texto_fuente.get() not in _FUENTES_TEXTO:
+            self.texto_fuente.set("La de siempre")
+        combo_fuente = ttk.Combobox(
+            g_texto3, textvariable=self.texto_fuente,
+            state="readonly", width=13, values=_FUENTES_TEXTO)
+        combo_fuente.pack(side="left", padx=3)
+        combo_fuente.bind("<<ComboboxSelected>>",
+                          lambda e: self._texto_estilo_cambio())
+        self.texto_tamano = tk.StringVar(
+            value=self.config_datos.get("texto_tamano",
+                                        "Normal"))
+        if self.texto_tamano.get() not in _TAMANOS_TEXTO:
+            self.texto_tamano.set("Normal")
+        combo_tam = ttk.Combobox(
+            g_texto3, textvariable=self.texto_tamano,
+            state="readonly", width=10,
+            values=list(_TAMANOS_TEXTO.keys()))
+        combo_tam.pack(side="left", padx=3)
+        combo_tam.bind("<<ComboboxSelected>>",
+                       lambda e: self._texto_estilo_cambio())
+        self.texto_color = tk.StringVar(
+            value=self.config_datos.get("texto_color",
+                                        "Blanco"))
+        if self.texto_color.get() not in _COLORES_TEXTO:
+            self.texto_color.set("Blanco")
+        combo_color = ttk.Combobox(
+            g_texto3, textvariable=self.texto_color,
+            state="readonly", width=9,
+            values=list(_COLORES_TEXTO.keys()))
+        combo_color.pack(side="left", padx=3)
+        combo_color.bind("<<ComboboxSelected>>",
+                         lambda e: self._texto_estilo_cambio())
+        self._grupos_texto = [g_texto1, g_texto2, g_texto3]
         self.fila_texto.pack_forget()
+        # El estilo guardado se aplica al motor desde ya.
+        self._texto_estilo_cambio(guardar=False)
 
         self.estado = tk.Label(main, text="Analizando en vivo · Buscando momentos buenos",
                                bg=BG, fg=AZUL, font=("Segoe UI", 11, "bold"))
@@ -3405,13 +3713,32 @@ class App(tk.Tk):
         # Primero se pintan los frames que los hilos dejaron
         # en la cola (1.20): este tick corre en el hilo de la
         # ventana, que es el único que puede tocar widgets.
+        # 1.22 (punto C): si llegaron varios, se pinta SOLO
+        # EL MÁS RECIENTE — pintar los viejos en fila es lo
+        # que se veía como frizado/saltos.
+        error_vista = None
+        llegaron = False
+        minis = []
         while True:
             try:
-                error_vista = self._vista_cola.get_nowait()
+                item = self._vista_cola.get_nowait()
             except queue.Empty:
                 break
             except Exception:
                 break
+            if isinstance(item, tuple) and item \
+                    and item[0] == "miniatura":
+                minis.append(item)
+            else:
+                error_vista = item
+                llegaron = True
+        for _tag, ruta_mini, titulo_mini, link_mini in minis:
+            try:
+                self._vista_mostrar_miniatura(
+                    ruta_mini, titulo_mini, link_mini)
+            except Exception:
+                pass
+        if llegaron:
             try:
                 self._vista_mostrar(error_vista)
             except Exception:
@@ -3459,12 +3786,21 @@ class App(tk.Tk):
                 buffer_dir = os.path.join(
                     self._carpeta_clips(), "envivo",
                     "_buffer_en_vivo")
+        link = None
         if not es_vivo:
             tipo, fte = self._fuente_para_visor(self.modo)
             if tipo == "archivo":
                 fuente = fte
-        clave = ("vivo", buffer_dir) if es_vivo else \
-            ("archivo", fuente)
+            elif tipo == "link":
+                link = fte
+        if es_vivo:
+            clave = ("vivo", buffer_dir)
+        elif fuente:
+            clave = ("archivo", fuente)
+        elif link:
+            clave = ("link", link)
+        else:
+            clave = (None, None)
         if v["clave"] != clave:
             v["clave"] = clave
             v["fuente"] = fuente
@@ -3472,13 +3808,15 @@ class App(tk.Tk):
             v["buffer_dir"] = buffer_dir
             v["reloj"] = 0.0
             v["duracion"] = 0.0
+            v["mini_para"] = None
+            v["mini_png"] = None
             if fuente:
                 try:
                     v["duracion"] = \
                         clip_engine.video_duration_seconds(fuente)
                 except Exception:
                     v["duracion"] = 0.0
-            if not es_vivo and not fuente:
+            if not es_vivo and not fuente and not link:
                 self._vista_placeholder(
                     "Aquí se verá tu en vivo cuando empiece."
                     if self.modo == "envivo" else
@@ -3486,6 +3824,15 @@ class App(tk.Tk):
                     "archivo o pegues un link.\n"
                     "Se ve aquí mismo, mientras el programa "
                     "trabaja.")
+            elif link and not fuente:
+                # Previsualización AL PEGAR EL LINK (1.22,
+                # auditoría): sin descargar el video, se
+                # trae su miniatura y se muestra aquí mismo,
+                # en TODOS los modos (en Caricatura no se
+                # veía nada hasta bajar el video a mano).
+                self._vista_placeholder(
+                    "Cargando la vista previa del link…")
+                self._vista_pedir_miniatura(link)
         if es_vivo:
             self._vista_pedir_frame()
         elif fuente:
@@ -3493,6 +3840,62 @@ class App(tk.Tk):
             if v["duracion"] > 0 and v["reloj"] >= v["duracion"]:
                 v["reloj"] = 0.0
             self._vista_pedir_frame()
+
+    def _vista_pedir_miniatura(self, link):
+        """Trae la miniatura del link pegado (sin bajar el
+        video) y la deja en la cola para pintarla en el
+        hilo de la ventana."""
+        v = self._vista
+        if v.get("mini_para") == link:
+            return
+        v["mini_para"] = link
+        carpeta = os.path.join(
+            self._carpeta_descargas(), self.modo)
+        destino = os.path.join(carpeta, "_vista_miniatura.jpg")
+
+        def trabajo():
+            ruta = None
+            titulo = None
+            try:
+                info = clip_engine.info_remota(link)
+                if info:
+                    titulo = info.get("titulo")
+                    if info.get("miniatura"):
+                        ruta = clip_engine.descargar_miniatura(
+                            info["miniatura"], destino)
+            except Exception:
+                ruta = None
+            self._vista_cola.put(
+                ("miniatura", ruta, titulo, link))
+
+        threading.Thread(target=trabajo, daemon=True).start()
+
+    def _vista_mostrar_miniatura(self, ruta, titulo, link):
+        """Pinta la miniatura del link en la vista previa
+        (si el link sigue siendo el de este modo)."""
+        v = self._vista
+        if v.get("clave") != ("link", link):
+            return
+        if not ruta or not os.path.isfile(ruta):
+            self._vista_placeholder(
+                "Ese link no dejó ver su vista previa.\n"
+                "Dale a 👁 VER o a «⛶ Agrandar» para verlo "
+                "dentro del programa.")
+            return
+        try:
+            from PIL import Image, ImageTk
+            with Image.open(ruta) as im:
+                img = im.convert("RGB")
+            img.thumbnail((self._vista_ancho, 300))
+            foto = ImageTk.PhotoImage(img)
+            v["foto"] = foto
+            v["mini_png"] = ruta
+            self._vista_lbl.config(image=foto, text="")
+        except Exception:
+            self._vista_placeholder(
+                "Ese link no dejó ver su vista previa.\n"
+                "Dale a 👁 VER o a «⛶ Agrandar» para verlo "
+                "dentro del programa.")
 
     def _vista_placeholder(self, texto):
         try:
@@ -4003,33 +4406,146 @@ class App(tk.Tk):
             pass
 
     def _abrir_carpeta_clips(self):
+        """«Mis clips» (1.22, punto D): los clips se ven
+        DENTRO del programa — una ventana con todos los
+        clips de todos los modos, cada uno con su
+        miniatura, su botón «👁 Ver» (visor interno) y su
+        botón «📤 Publicar». Ya no hay que salir a la
+        carpeta a buscarlos; la carpeta queda como un
+        botón más, al final, por si la quieres abrir."""
         carpeta = self._carpeta_clips()
         os.makedirs(carpeta, exist_ok=True)
-        try:
-            os.startfile(carpeta)  # Windows
-        except Exception:
-            messagebox.showinfo("Mis clips", f"Tus clips están en:\n{carpeta}")
+        win = tk.Toplevel(self)
+        win.title("Mis clips")
+        win.configure(bg=BG)
+        win.geometry("560x520")
+        tk.Label(win, text="🎬 Mis clips", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 13, "bold")).pack(
+                     anchor="w", padx=16, pady=(12, 2))
+        tk.Label(win, text="Todos tus clips, aquí mismo: "
+                           "velos sin salir del programa o "
+                           "publícalos en tu red.",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 10),
+                 wraplength=500, justify="left").pack(
+                     anchor="w", padx=16)
+        marco = tk.Frame(win, bg=BG)
+        marco.pack(fill="both", expand=True, padx=12, pady=8)
+        todos = []
+        for modo in MODOS_TRABAJO:
+            carpeta_modo = os.path.join(carpeta, modo)
+            if not os.path.isdir(carpeta_modo):
+                continue
+            for n in os.listdir(carpeta_modo):
+                if n.startswith("_"):
+                    continue
+                if os.path.splitext(n)[1].lower() in \
+                        clip_engine._EXTS_DESCARGA:
+                    todos.append((os.path.join(carpeta_modo, n),
+                                  modo))
+        todos.sort(key=lambda par: os.path.getmtime(par[0]),
+                   reverse=True)
+        todos = todos[:40]
+        if not todos:
+            tk.Label(marco, text="Todavía no hay clips. "
+                                 "Crea el primero en un modo "
+                                 "y aparece aquí al momento.",
+                     bg=BG, fg=SUAVE, font=("Segoe UI", 10),
+                     wraplength=480, justify="left").pack(
+                         anchor="w", pady=8)
+        for ruta, modo in todos:
+            fila = tk.Frame(marco, bg="#12204a")
+            fila.pack(fill="x", pady=3)
+            lbl = tk.Label(fila, text="…", bg="#12204a",
+                           fg=SUAVE, width=20)
+            lbl.pack(side="left", padx=6, pady=4)
+            tk.Label(fila, text="🎬 " + os.path.basename(ruta)
+                     + f"  ·  {modo}",
+                     bg="#12204a", fg=TEXTO,
+                     font=("Segoe UI", 10)).pack(side="left")
+            tk.Button(fila, text="👁 Ver", bg=AZUL,
+                      fg=SOBRE_AZUL, relief="flat",
+                      font=("Segoe UI", 10, "bold"),
+                      command=lambda r=ruta: self._ver_clip(r)
+                      ).pack(side="right", padx=6, pady=4,
+                             ipadx=6)
+            tk.Button(fila, text="📤 Publicar", bg=PANEL,
+                      fg=TEXTO, relief="flat",
+                      font=("Segoe UI", 10),
+                      command=lambda r=ruta:
+                          self._abrir_publicar(r)
+                      ).pack(side="right", padx=(0, 2), pady=4,
+                             ipadx=6)
+            self._cargar_thumb(ruta, lbl)
+        pie = tk.Frame(win, bg=BG)
+        pie.pack(fill="x", padx=16, pady=(0, 12))
 
-    def _abrir_publicar(self):
+        def _abrir_carpeta_windows():
+            try:
+                os.startfile(carpeta)  # Windows
+            except Exception:
+                messagebox.showinfo(
+                    "Mis clips",
+                    f"Tus clips están en:\n{carpeta}")
+        tk.Button(pie, text="📂 Abrir la carpeta en Windows",
+                  bg=PANEL, fg=TEXTO, relief="flat",
+                  font=("Segoe UI", 10),
+                  command=_abrir_carpeta_windows).pack(
+                      side="left", ipadx=8, ipady=3)
+        tk.Button(pie, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL,
+                  relief="flat", font=("Segoe UI", 10, "bold"),
+                  command=win.destroy).pack(side="right",
+                                             ipadx=16, ipady=3)
+
+    def _abrir_publicar(self, ruta_clip=None):
+        """Publicar un clip en una red (1.22, punto F):
+        junto al clip elegido, un botón por red — Instagram
+        primero. Ser honestos: el programa NO tiene las
+        llaves de las redes del usuario, así que publicar
+        aquí significa: se COPIA la ruta del clip (para
+        pegarla en el selector de archivos) y se abre la
+        página oficial de subida DE ESA RED, con el clip
+        ya elegido. La publicación automática sin tocar
+        nada es la que hace Muse por BulkPublish."""
         import webbrowser
         win = tk.Toplevel(self)
         win.title("Publicar")
         win.configure(bg=BG)
-        win.geometry("440x370")
+        win.geometry("460x430")
         tk.Label(win, text="Publicar tu clip", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16, pady=12)
-        tk.Label(win, text="Elige la red: se abre su página oficial de subir "
-                           "videos. Ahí entras con tu cuenta una sola vez y "
-                           "subes el clip que hiciste.",
+        if ruta_clip:
+            tk.Label(win, text="Clip elegido: "
+                               + os.path.basename(ruta_clip),
+                     bg=BG, fg=AZUL, font=("Segoe UI", 10, "bold"),
+                     wraplength=420, justify="left").pack(
+                         anchor="w", padx=16)
+            try:
+                win.clipboard_clear()
+                win.clipboard_append(ruta_clip)
+            except Exception:
+                pass
+            texto_guia = ("Ya copié la ruta del clip. Elige "
+                          "la red: se abre su página oficial "
+                          "de subir videos; ahí le das a subir "
+                          "y pegas la ruta del clip (o lo "
+                          "buscas en su carpeta). Entras con "
+                          "tu cuenta una sola vez.")
+        else:
+            texto_guia = ("Elige la red: se abre su página "
+                          "oficial de subir videos. Ahí entras "
+                          "con tu cuenta una sola vez y subes "
+                          "el clip que hiciste.")
+        tk.Label(win, text=texto_guia,
                  bg=BG, fg=SUAVE, font=("Segoe UI", 10), wraplength=400,
                  justify="left").pack(anchor="w", padx=16)
         for nombre, url in [
+            ("Instagram", "https://www.instagram.com/"),
+            ("Facebook (Reels)", "https://www.facebook.com/reel/create"),
             ("YouTube", "https://www.youtube.com/upload"),
             ("TikTok", "https://www.tiktok.com/upload"),
-            ("Facebook (Reels)", "https://www.facebook.com/reel/create"),
-            ("Instagram", "https://www.instagram.com/"),
         ]:
-            tk.Button(win, text=nombre, bg=PANEL, fg=TEXTO, relief="flat",
+            tk.Button(win, text="Publicar en " + nombre,
+                      bg=PANEL, fg=TEXTO, relief="flat",
                       font=("Segoe UI", 11),
                       command=lambda u=url: webbrowser.open(u)).pack(
                           fill="x", padx=16, pady=4, ipady=4)
@@ -4372,11 +4888,10 @@ class App(tk.Tk):
         if tipo == "archivo":
             return fuente
         if tipo == "link":
-            carpeta = self._carpeta_descargas()
-            if os.path.isdir(carpeta):
-                for nombre in os.listdir(carpeta):
-                    if nombre.startswith("video_completo."):
-                        return os.path.join(carpeta, nombre)
+            # 1.22: las descargas se llaman como su título;
+            # «el video descargado» es el más reciente.
+            return clip_engine.ultima_descarga(
+                self._carpeta_descargas())
         return None
 
     def _hacer_caratula(self):
@@ -4470,7 +4985,12 @@ class App(tk.Tk):
                     and est.get("cam_det"):
                 det = est["cam_det"]
             else:
-                det = clip_engine.detectar_camara(fuente)
+                # 1.22: el resultado de la búsqueda (y su
+                # motivo si no aparece) queda en el historial.
+                det = clip_engine.detectar_camara(
+                    fuente,
+                    on_evento=lambda t, d:
+                        registrar_evento(t, d))
                 est["cam_det"] = det
                 est["cam_para"] = fuente
         mensaje = self._mensaje_camara(det, esquina)
@@ -4510,7 +5030,10 @@ class App(tk.Tk):
                     frac = est_g.get("cam_frac", 0.33)
                     zona = esquina if esquina != "auto" \
                         else "sup_der"
-                    det = clip_engine.detectar_camara(fuente) \
+                    det = clip_engine.detectar_camara(
+                        fuente,
+                        on_evento=lambda t, d:
+                            registrar_evento(t, d)) \
                         if esquina == "auto" else None
                     if det is not None:
                         est_g["cam_det"] = det
@@ -4567,6 +5090,18 @@ class App(tk.Tk):
         link pero aún no se baja, (None, texto) si no hay nada."""
         est = self._estado_modo(modo)
         link = (est.get("link") or "").strip()
+        if modo == self.modo:
+            # 1.22 (auditoría): el link que el usuario ACABA
+            # de pegar vive en la caja de texto; el estado
+            # guardado del modo solo se sincroniza al
+            # cambiar de modo o al crear, así que sin leer
+            # la caja aquí, la vista previa y el visor no se
+            # enteraban del link pegado («pegó el link y no
+            # se ve nada», en Caricatura y en todos).
+            try:
+                link = self.link.get().strip() or link
+            except Exception:
+                pass
         archivo = est.get("archivo")
         if archivo and os.path.isfile(archivo) \
                 and (not link or link == archivo):
@@ -4577,12 +5112,12 @@ class App(tk.Tk):
             carpetas = [os.path.join(self._carpeta_descargas(), modo),
                         self._carpeta_descargas()]
             for carpeta in carpetas:
-                if os.path.isdir(carpeta):
-                    for nombre in sorted(os.listdir(carpeta)):
-                        if nombre.startswith("video_completo.") \
-                                and not nombre.endswith(".part"):
-                            return ("archivo",
-                                    os.path.join(carpeta, nombre))
+                # 1.22: el video descargado de este modo es
+                # el más reciente de su carpeta (las
+                # descargas llevan el título del video).
+                reciente = clip_engine.ultima_descarga(carpeta)
+                if reciente:
+                    return ("archivo", reciente)
             return ("link", link)
         return (None, link)
 
@@ -5123,16 +5658,17 @@ class App(tk.Tk):
                     win.after(200, revisar)
                     return
                 btn_reanalizar.config(
-                    state="normal", text="Volver a analizar mi PC")
+                    state="normal",
+                    text="⚡ Optimizar para esta computadora")
                 perfil = resultado["perfil"]
                 if perfil:
                     lbl_perfil.config(
                         text=perfil.get("resumen", ""))
                     messagebox.showinfo(
-                        "Configuración",
-                        "Listo: el programa se volvió a ajustar a "
-                        "esta computadora.\n\n" +
-                        str(perfil.get("resumen", "")))
+                        "Optimizar para esta computadora",
+                        "Listo: el programa se ajustó a ESTA "
+                        "computadora.\n\n"
+                        + self._resumen_optimizacion(perfil))
                 else:
                     messagebox.showerror(
                         "Configuración",
@@ -5143,9 +5679,9 @@ class App(tk.Tk):
             win.after(200, revisar)
 
         btn_reanalizar = tk.Button(
-            win, text="Volver a analizar mi PC", bg=PANEL,
-            fg=TEXTO, relief="flat", font=("Segoe UI", 10),
-            command=reanalizar_pc)
+            win, text="⚡ Optimizar para esta computadora",
+            bg=PANEL, fg=TEXTO, relief="flat",
+            font=("Segoe UI", 10), command=reanalizar_pc)
         btn_reanalizar.pack(anchor="w", padx=16, pady=(6, 0))
         tk.Button(win, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL, relief="flat",
                   font=("Segoe UI", 10, "bold"),
@@ -5231,6 +5767,50 @@ class App(tk.Tk):
                                font=("Segoe UI", 10), wraplength=560,
                                justify="left")
         lbl_general.pack(anchor="w", padx=16)
+
+        # ---------- Link de pago de PayPal (solo dueño, 1.22) -----
+        # Área de pago: el dueño pega AQUÍ su link de pago
+        # de PayPal Business; el botón «🛒 Comprar licencia»
+        # del panel de Licencia lo abre. Vacío = la compra
+        # en línea aún no está activa (nunca se inventa).
+        tk.Label(win, text="💳 Link de pago (PayPal)", bg=BG,
+                 fg=TEXTO, font=("Segoe UI", 11, "bold")).pack(
+                     anchor="w", padx=16, pady=(10, 2))
+        tk.Label(win, text="Pega tu link de pago de PayPal "
+                           "Business: es el que abre el botón "
+                           "«🛒 Comprar licencia». Sin pago "
+                           "confirmado no se genera llave ni "
+                           "se entrega la descarga.",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 9),
+                 wraplength=560, justify="left").pack(
+                     anchor="w", padx=16)
+        fila_pago = tk.Frame(win, bg=BG)
+        fila_pago.pack(fill="x", padx=16, pady=(4, 0))
+        ent_pago = tk.Entry(fila_pago, bg=PANEL, fg=TEXTO,
+                            insertbackground=TEXTO, relief="flat",
+                            font=("Segoe UI", 10))
+        ent_pago.pack(side="left", fill="x", expand=True,
+                      ipady=4)
+        ent_pago.insert(
+            0, self.config_datos.get("link_pago_paypal", ""))
+
+        def guardar_link_pago():
+            valor = ent_pago.get().strip()
+            self.config_datos["link_pago_paypal"] = valor
+            self._guardar_config()
+            messagebox.showinfo(
+                "Link de pago",
+                "Link de pago guardado en esta computadora."
+                if valor else
+                "Link de pago borrado: el botón de comprar "
+                "avisará que la compra es por el correo de "
+                "soporte.")
+        tk.Button(fila_pago, text="Guardar", bg=AZUL_OSCURO,
+                  fg="white", relief="flat",
+                  font=("Segoe UI", 10, "bold"),
+                  command=guardar_link_pago).pack(
+                      side="left", padx=(8, 0), ipadx=10,
+                      ipady=3)
 
         # ---------- Generador de licencias (solo dueño, 1.13) ------
         # Esta ventana ya solo la abre el dueño; se refuerza con la
@@ -5605,6 +6185,46 @@ class App(tk.Tk):
         self.config_datos["marca_tamano"] = self.marca_tamano.get()
         self._guardar_config()
 
+    def _texto_estilo_cambio(self, guardar=True):
+        """Letras elegibles (1.22, punto G): aplica al
+        motor la fuente, el tamaño y el color elegidos y
+        los guarda en la configuración. «La de siempre»
+        deja la fuente histórica del programa (DejaVu)."""
+        fuente = self.texto_fuente.get()
+        self.config_datos["texto_fuente"] = fuente
+        self.config_datos["texto_tamano"] = \
+            self.texto_tamano.get()
+        self.config_datos["texto_color"] = \
+            self.texto_color.get()
+        clip_engine.fijar_estilo_texto(
+            fuente=None if fuente == "La de siempre"
+            else fuente,
+            color=_COLORES_TEXTO.get(
+                self.texto_color.get(), "&HFFFFFF"),
+            escala=_TAMANOS_TEXTO.get(
+                self.texto_tamano.get(), 1.0))
+        if guardar:
+            self._guardar_config()
+
+    def _comprar_licencia(self):
+        """Botón «🛒 Comprar licencia» (1.22, área de
+        pago): abre el link de pago de PayPal que el dueño
+        configuró en su panel de Clientes. Si todavía no
+        hay link (su cuenta PayPal Business está pendiente
+        de crear), se avisa claro y no se abre nada."""
+        import webbrowser
+        link = (self.config_datos.get("link_pago_paypal")
+                or "").strip()
+        if not link:
+            messagebox.showinfo(
+                "Comprar licencia",
+                "La compra en línea se está preparando. "
+                "Escríbenos al correo de soporte que sale "
+                "bajo la Licencia y te vendemos tu llave "
+                "directo.")
+            return
+        webbrowser.open(link)
+
     def _activar(self):
         clave = self.clave.get().strip().upper()
         if not clave:
@@ -5646,6 +6266,75 @@ class App(tk.Tk):
         messagebox.showinfo("Licencia", "¡Listo! Tu licencia quedó activada y oculta.")
 
     # ---------- 1.18: perfil de PC, huella y reposo ----------
+    def _resumen_optimizacion(self, perfil):
+        """Qué se aplicó al optimizar, en palabras claras
+        (1.22, punto M): la gráfica o el procesador, los
+        clips a la vez y el buffer del en vivo."""
+        if not perfil:
+            return ""
+        etiqueta = perfil.get("encoder_etiqueta",
+                              "tu computadora")
+        return (
+            f"• Video: {etiqueta} "
+            f"({perfil.get('encoder_video', '')})\n"
+            f"• Clips a la vez: "
+            f"{perfil.get('clips_en_paralelo', 1)}\n"
+            f"• Buffer del en vivo: "
+            f"{perfil.get('buffer_minutos_en_vivo', 35)} minutos\n"
+            f"• Nivel de esta computadora: "
+            f"{perfil.get('nivel', '')}")
+
+    def _optimizar_esta_pc(self):
+        """Botón «⚡ Optimizar para esta computadora»
+        (1.22, punto M): recalcula el perfil de ESTA PC
+        (gráfica, procesador, RAM), lo APLICA y confirma
+        en pantalla qué quedó aplicado. El análisis corre
+        en un hilo (probar la gráfica tarda segundos) y el
+        resultado se recoge con after() desde el hilo de
+        la ventana, como manda la lección de la 1.20."""
+        btn = getattr(self, "btn_optimizar", None)
+        if btn is not None:
+            try:
+                btn.config(state="disabled",
+                           text="⚡ Analizando tu computadora…")
+            except Exception:
+                pass
+        resultado = {}
+
+        def correr():
+            resultado["perfil"] = \
+                self._aplicar_perfil_pc(forzar=True)
+
+        threading.Thread(target=correr, daemon=True).start()
+
+        def revisar():
+            if "perfil" not in resultado:
+                self.after(200, revisar)
+                return
+            if btn is not None:
+                try:
+                    btn.config(
+                        state="normal",
+                        text="⚡ Optimizar para esta "
+                             "computadora")
+                except Exception:
+                    pass
+            perfil = resultado["perfil"]
+            if perfil:
+                messagebox.showinfo(
+                    "Optimizar para esta computadora",
+                    "Listo: el programa se ajustó a ESTA "
+                    "computadora.\n\n"
+                    + self._resumen_optimizacion(perfil))
+            else:
+                messagebox.showerror(
+                    "Optimizar para esta computadora",
+                    "No se pudo analizar esta computadora "
+                    "ahora. El programa sigue con el ajuste "
+                    "anterior.")
+
+        self.after(200, revisar)
+
     def _aplicar_perfil_pc(self, forzar=False):
         """Auto-optimización (1.18): analiza ESTA computadora
         (o reutiliza el perfil guardado si el hardware no
@@ -5928,63 +6617,129 @@ class App(tk.Tk):
                             "el archivo descargado no es un programa "
                             "válido (no empieza por MZ)")
                 actual = sys.executable
-                # Actualizador ROBUSTO (1.15): el .bat viejo esperaba
-                # solo 3 s y hacía UN solo move; si el proceso viejo
-                # aún no había soltado el exe, el reemplazo fallaba
-                # en silencio y se reabría el exe VIEJO (el programa
-                # "se actualizaba" pero seguía en la versión
-                # anterior, sin error). Ahora el .bat reintenta el
-                # move hasta ~60 s, verifica que el tamaño del
-                # destino sea el del archivo nuevo, deja cada paso
-                # escrito en actualizacion.log junto al exe y SOLO
-                # abre el programa si el reemplazo quedó verificado.
+                # Actualizador REHECHO (1.22). Falla real del
+                # dueño con el salto 1.20→1.21: «se cerró y se
+                # quedó cerrado». Causas raíz encontradas al
+                # revisar el flujo completo:
+                # 1) El .bat nacía con un Popen común (solo
+                #    CREATE_NO_WINDOW): quedaba atado a la
+                #    sesión del programa que se cerraba.
+                # 2) Sus esperas usaban `timeout /t`, que SIN
+                #    consola falla al instante («Input
+                #    redirection is not supported»): los 30
+                #    reintentos del move se quemaban en
+                #    SEGUNDOS, mientras el cierre LIMPIO de
+                #    la 1.20 (esperar hilos + matar hijos)
+                #    tardaba varios segundos en soltar el
+                #    .exe. Resultado: el .bat llegaba a su
+                #    camino de FALLO — que NO reabría el
+                #    programa — antes de que el .exe quedara
+                #    libre. Cerrado y sin reabrir.
+                # Ahora: el .bat nace DESACOPLADO (DETACHED_
+                # PROCESS + grupo nuevo, sin consola ni
+                # tuberías del padre) y su PID queda EXCLUIDO
+                # del cierre limpio (clip_engine.excluir_
+                # proceso): nada del cierre lo puede matar.
+                # El .bat: (a) espera EN BUCLE con tasklist a
+                # que el proceso viejo desaparezca de verdad
+                # (las esperas son con `ping`, que funciona
+                # sin consola); (b) COPIA el nuevo a un
+                # archivo de preparación junto al destino y
+                # verifica su tamaño, reintentando hasta 30
+                # veces; recién entonces lo mueve sobre el
+                # destino y verifica el tamaño final; (c)
+                # deja CADA paso en actualizacion.log; y
+                # (d) RELANZA SIEMPRE: si la copia o el
+                # reemplazo fallan tras los reintentos,
+                # reabre el programa de antes (que nunca se
+                # tocó: la copia no lo pisa) y deja el motivo
+                # en el log. Nunca más un usuario sin
+                # programa abierto tras actualizar.
                 carpeta_exe = os.path.dirname(os.path.abspath(actual))
                 log = os.path.join(carpeta_exe, "actualizacion.log")
                 bat = os.path.join(os.environ.get("TEMP", "."),
                                    "chipeo_update.bat")
+                nombre_exe = os.path.basename(actual)
+                prep = actual + ".nuevo"
                 lineas = [
                     "@echo off",
                     "setlocal EnableDelayedExpansion",
                     f'set "LOG={log}"',
                     f'set "NUEVO={destino_tmp}"',
                     f'set "DESTINO={actual}"',
+                    f'set "PREP={prep}"',
+                    f'set "NOMBRE={nombre_exe}"',
                     f"set ESPERADO={real}",
                     'echo. >> "%LOG%"',
                     'echo [%date% %time%] Actualizando ChipeoClip '
+                    '(actualizador 1.22) >> "%LOG%"',
+                    "set /a espera=0",
+                    ":esperar_cierre",
+                    'tasklist /fi "imagename eq %NOMBRE%" 2>nul '
+                    '| find /i "%NOMBRE%" >nul',
+                    "if errorlevel 1 goto copiar",
+                    "set /a espera+=1",
+                    'echo [%date% %time%] Esperando a que el '
+                    'programa viejo se cierre (!espera!) '
+                    '>> "%LOG%"',
+                    "if !espera! GEQ 90 goto copiar",
+                    "ping -n 2 127.0.0.1 >nul",
+                    "goto esperar_cierre",
+                    ":copiar",
+                    'echo [%date% %time%] El programa viejo ya '
+                    'no esta corriendo; copiando el nuevo '
                     '>> "%LOG%"',
                     "set /a intentos=0",
                     ":reintentar",
                     "set /a intentos+=1",
-                    'move /y "%NUEVO%" "%DESTINO%" >> "%LOG%" 2>&1',
-                    "if not errorlevel 1 goto verificar",
-                    'echo [%date% %time%] Intento !intentos!: el '
-                    'programa viejo aun no suelta el archivo '
-                    '>> "%LOG%"',
-                    "if !intentos! GEQ 30 goto fallo",
-                    "timeout /t 2 /nobreak >nul",
+                    'copy /y "%NUEVO%" "%PREP%" >> "%LOG%" 2>&1',
+                    "if errorlevel 1 goto copia_mala",
+                    'for %%A in ("%PREP%") do set "REAL=%%~zA"',
+                    'if "!REAL!"=="%ESPERADO%" goto instalar',
+                    'echo [%date% %time%] Intento !intentos!: '
+                    'la copia salio incompleta (!REAL! de '
+                    '%ESPERADO% bytes) >> "%LOG%"',
+                    "goto copia_mala",
+                    ":copia_mala",
+                    "if !intentos! GEQ 30 goto relanzar_viejo",
+                    "ping -n 3 127.0.0.1 >nul",
                     "goto reintentar",
-                    ":verificar",
-                    'for %%A in ("%DESTINO%") do set "REAL=%%~zA"',
-                    'echo [%date% %time%] Reemplazo logrado en el '
-                    'intento !intentos!. Tamano: !REAL! de '
-                    '%ESPERADO% bytes >> "%LOG%"',
+                    ":instalar",
+                    'move /y "%PREP%" "%DESTINO%" '
+                    '>> "%LOG%" 2>&1',
+                    "if errorlevel 1 goto instalar_malo",
+                    'for %%A in ("%DESTINO%") do '
+                    'set "REAL=%%~zA"',
                     'if "!REAL!"=="%ESPERADO%" goto bien',
-                    'echo [%date% %time%] FALLO: el tamano del '
-                    'archivo reemplazado no coincide con el nuevo '
+                    'echo [%date% %time%] El tamano del '
+                    'destino no coincide (!REAL! de '
+                    '%ESPERADO%) >> "%LOG%"',
+                    "goto instalar_malo",
+                    ":instalar_malo",
+                    "if !intentos! GEQ 30 goto relanzar_viejo",
+                    "set /a intentos+=1",
+                    'echo [%date% %time%] Intento !intentos!: '
+                    'el destino aun no se deja reemplazar '
                     '>> "%LOG%"',
-                    "goto fallo",
+                    "ping -n 3 127.0.0.1 >nul",
+                    "goto instalar",
                     ":bien",
-                    'echo [%date% %time%] Actualizacion OK: se abre '
-                    'la version nueva >> "%LOG%"',
+                    'echo [%date% %time%] Actualizacion OK '
+                    '(intento !intentos!): se abre la version '
+                    'nueva >> "%LOG%"',
+                    'del "%NUEVO%" 2>nul',
                     'start "" "%DESTINO%"',
                     'del "%~f0"',
                     "exit /b 0",
-                    ":fallo",
+                    ":relanzar_viejo",
                     'echo [%date% %time%] FALLO: no se pudo '
-                    'actualizar tras !intentos! intentos; el '
-                    'programa NO se reabrio solo (no se finge '
-                    'exito). Abrelo tu y revisa este log '
+                    'instalar tras !intentos! intentos; se '
+                    'abre el programa de antes para no '
+                    'dejarte sin programa. Revisa este log '
                     '>> "%LOG%"',
+                    'del "%PREP%" 2>nul',
+                    'start "" "%DESTINO%"',
+                    'del "%~f0"',
                     "exit /b 1",
                     "",
                 ]
@@ -5993,7 +6748,36 @@ class App(tk.Tk):
                 # La descarga ya bajó completa y verificada: ahora
                 # toca instalar (el .bat hace el reemplazo).
                 reportar("Instalando la actualización…")
-                subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000)
+                flags_upd = 0
+                if os.name == "nt":
+                    flags_upd = (
+                        getattr(subprocess, "DETACHED_PROCESS",
+                                0x00000008)
+                        | getattr(subprocess,
+                                  "CREATE_NEW_PROCESS_GROUP",
+                                  0x00000200)
+                        | getattr(subprocess, "CREATE_NO_WINDOW",
+                                  0x08000000))
+                proc_upd = subprocess.Popen(
+                    ["cmd", "/c", bat], creationflags=flags_upd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, close_fds=True)
+                # El actualizador queda FUERA del cierre
+                # limpio: _cerrar_todo mata los procesos
+                # hijos registrados del motor, y este proceso
+                # tiene que sobrevivir a ese cierre sí o sí.
+                try:
+                    clip_engine.excluir_proceso(proc_upd.pid)
+                except Exception:
+                    pass
+                registrar_evento(
+                    "actualizacion",
+                    "Actualizador 1.22 lanzado desacoplado "
+                    f"(PID {proc_upd.pid}); el .bat espera el "
+                    "cierre, reemplaza el .exe y reabre el "
+                    "programa (si algo falla, reabre el de "
+                    "antes y lo deja en actualizacion.log).")
                 # Un respiro para que el texto "Instalando…" se
                 # alcance a ver antes de que el programa se
                 # cierre; el cierre es el LIMPIO (1.20): mata
@@ -6025,12 +6809,30 @@ class App(tk.Tk):
 
     # ---------- Fruti Novela (módulo que se vende aparte) ----------
     def _cargar_frutinovela(self):
+        import datetime
         self.fruti_activa = False
         try:
             if os.path.isfile(ARCHIVO_FRUTINOVELA):
                 with open(ARCHIVO_FRUTINOVELA, encoding="utf-8") as f:
                     clave = f.read().strip()
-                self.fruti_activa = clave_fruti_valida(clave)
+                if clave_fruti_valida(clave):
+                    self.fruti_activa = True
+                    # 1.22 (auditoría): la clave de Fruti
+                    # también VENCE: los días van codificados
+                    # en ella y cuentan desde que se guardó
+                    # el archivo de activación. Antes una
+                    # clave de Fruti de 7 días quedaba activa
+                    # para siempre. La del dueño no vence.
+                    serie = clave.strip().upper().split("-")
+                    es_dueno_fn = len(serie) == 3 and \
+                        serie[1].startswith("DUENO")
+                    if not es_dueno_fn:
+                        fecha = datetime.date.fromtimestamp(
+                            os.path.getmtime(ARCHIVO_FRUTINOVELA))
+                        vence = fecha + datetime.timedelta(
+                            days=dias_vigencia_de(clave))
+                        if datetime.date.today() > vence:
+                            self.fruti_activa = False
         except Exception:
             self.fruti_activa = False
 
@@ -6114,19 +6916,38 @@ class App(tk.Tk):
                                 wraplength=480)
         estado_fruti.pack(anchor="w", padx=16, pady=(8, 0))
 
-        def _fruti_ui(fn):
-            # Agenda cambios de pantalla en el hilo principal; si la
-            # ventana ya se cerró, no pasa nada.
-            def seguro():
+        # Entrega hilo→pantalla por COLA (1.22, auditoría):
+        # esta ventana llamaba win.after() desde el hilo de
+        # producción — el MISMO patrón que dejó el visor de
+        # la 1.19 colgado para siempre. Ahora el hilo solo
+        # deja la función en la cola y un bombeo que corre
+        # en el hilo de la ventana la ejecuta.
+        _fruti_cola = queue.Queue()
+
+        def _fruti_bombear():
+            try:
+                if not win.winfo_exists():
+                    return
+            except Exception:
+                return
+            while True:
                 try:
-                    if win.winfo_exists():
-                        fn()
+                    fn = _fruti_cola.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    fn()
                 except Exception:
                     pass
             try:
-                win.after(0, seguro)
+                win.after(150, _fruti_bombear)
             except Exception:
                 pass
+
+        win.after(150, _fruti_bombear)
+
+        def _fruti_ui(fn):
+            _fruti_cola.put(fn)
 
         def crear():
             # Todo lo de la pantalla se lee aquí, en el hilo principal.
@@ -6580,6 +7401,31 @@ class App(tk.Tk):
         est = self._estado_modo(self.modo)
         rutas = [r for r in (est.get("clips_resultado") or [])
                  if r and os.path.isfile(r)]
+        # 1.22 (punto D): también aparecen los clips que ya
+        # están en la carpeta de este modo aunque no estén
+        # en la lista de la sesión (creados por el monitor,
+        # por el visor o en una sesión anterior): la galería
+        # refleja la carpeta, no solo lo último creado.
+        try:
+            carpeta_modo = os.path.join(
+                self._carpeta_clips(), self.modo)
+            en_disco = []
+            for n in os.listdir(carpeta_modo):
+                if n.startswith("_"):
+                    continue
+                if os.path.splitext(n)[1].lower() in \
+                        clip_engine._EXTS_DESCARGA:
+                    en_disco.append(
+                        os.path.join(carpeta_modo, n))
+            en_disco.sort(key=lambda r: os.path.getmtime(r),
+                          reverse=True)
+            vistos = {os.path.abspath(r) for r in rutas}
+            for r in en_disco:
+                if os.path.abspath(r) not in vistos:
+                    rutas.append(r)
+            rutas = rutas[:24]
+        except Exception:
+            pass
         if not rutas:
             return
         tk.Label(self.panel_resultados,
@@ -6604,6 +7450,15 @@ class App(tk.Tk):
                       font=("Segoe UI", 10, "bold"),
                       command=lambda r=ruta: self._ver_clip(r)
                       ).pack(side="right", padx=6, pady=4, ipadx=6)
+            # Publicar ESTE clip (1.22, punto F): abre la
+            # ventana de publicar con el clip ya elegido.
+            tk.Button(fila, text="📤 Publicar", bg=PANEL,
+                      fg=TEXTO, relief="flat",
+                      font=("Segoe UI", 10),
+                      command=lambda r=ruta:
+                          self._abrir_publicar(r)
+                      ).pack(side="right", padx=(0, 2), pady=4,
+                             ipadx=6)
             self._cargar_thumb(ruta, lbl)
 
     def _cargar_thumb(self, ruta, lbl):
@@ -6793,8 +7648,26 @@ class App(tk.Tk):
 
         registrar_evento("trabajo_inicio", f"modo envivo · link: {fuente}")
         try:
+            # 1.22 (punto A): los cortes del En vivo salen
+            # SIEMPRE VERTICALES (1080x1920, para redes y
+            # teléfono), aunque el selector de formato del
+            # modo haya quedado en horizontal por otro
+            # trabajo: el En vivo es para redes. Y la
+            # duración elegida se guarda en la configuración.
+            datos["duracion"] = max(5, min(180,
+                                     int(datos["duracion"])))
+            try:
+                self.config_datos["duracion_envivo"] = \
+                    datos["duracion"]
+                self._guardar_config()
+            except Exception:
+                pass
             res = clip_engine.monitor_live(
                 fuente, salida, on_status=on_status, on_clip=on_clip,
+                # 1.22: cada decisión del monitor (puntaje
+                # contra umbral, clip creado o fallido) queda
+                # en el historial.
+                on_evento=lambda t, d: registrar_evento(t, d),
                 stop_event=stop_event, segment_seconds=10,
                 # 1.18: los minutos del buffer salen del perfil
                 # de la PC (la RAM manda); sin perfil, 35 como
@@ -6803,7 +7676,9 @@ class App(tk.Tk):
                                 or {}).get("buffer_minutos_en_vivo",
                                            35),
                 clip_seconds=datos["duracion"],
-                vertical=datos["vertical"], calidad=datos["calidad"],
+                # 1.22 (punto A): vertical SIEMPRE en el
+                # En vivo, no el formato que traiga el modo.
+                vertical=True, calidad=datos["calidad"],
                 watermark_image=datos["marca"],
                 watermark_frac=datos.get("marca_frac", 0.20),
                 patrocinio=datos["patrocinio"])
@@ -6964,7 +7839,11 @@ class App(tk.Tk):
             prog = lambda v: self._progreso_modo(modo_trabajo, v)
             set_estado = lambda t: self._set_estado_modo(modo_trabajo, t)
             set_resultado = lambda t: self._set_resultado_modo(modo_trabajo, t)
-            if modo_trabajo == "envivo" and tipo == "link":
+            if modo_trabajo == "envivo":
+                # 1.22 (auditoría): el En vivo va a su
+                # monitor SIEMPRE, con link o con archivo.
+                # Antes un archivo local caía al corte
+                # normal y el monitor nunca arrancaba.
                 self._trabajo_en_vivo(datos, fuente)
                 return
             registrar_evento(
@@ -7221,5 +8100,101 @@ class App(tk.Tk):
         hilo.start()
 
 
+# ---------- Instalación real al primer arranque (1.22, N) --
+# El dueño bajaba un .exe suelto (Descargas, Escritorio…) y
+# cada actualización sufría: el actualizador no tenía una
+# casa fija. Desde la 1.22, al primer arranque el programa
+# se INSTALA a sí mismo en su carpeta fija (~/ChipeoClip),
+# crea su acceso directo en el Escritorio y se relanza
+# desde ahí; el actualizador trabaja siempre sobre esa
+# ruta fija. Si ya corre desde la ruta instalada, no se
+# duplica. Cualquier fallo de la instalación NO bloquea el
+# arranque: el programa sigue desde donde esté.
+def ruta_exe_instalado(base=None):
+    """La ruta fija del ejecutable instalado."""
+    base = base or os.path.expanduser("~/ChipeoClip")
+    return os.path.join(base, "ChipeoClip.exe")
+
+
+def necesita_instalarse(exe_actual, destino):
+    """True si el ejecutable actual NO es el de la ruta
+    fija instalada (comparación insensible a mayúsculas,
+    como las rutas de Windows)."""
+    try:
+        return os.path.normcase(os.path.abspath(exe_actual)) \
+            != os.path.normcase(os.path.abspath(destino))
+    except Exception:
+        return False
+
+
+def crear_acceso_directo(destino_exe):
+    """Crea «ChipeoClip.lnk» en el Escritorio apuntando al
+    ejecutable instalado (PowerShell + WScript.Shell, sin
+    dependencias). Solo Windows; devuelve True si se creó."""
+    if os.name != "nt":
+        return False
+    try:
+        escritorio = os.path.join(
+            os.path.expanduser("~"), "Desktop")
+        lnk = os.path.join(escritorio, "ChipeoClip.lnk")
+        if os.path.exists(lnk):
+            return True
+        ps = (
+            "$s = (New-Object -ComObject WScript.Shell)"
+            f".CreateShortcut('{lnk}');"
+            f"$s.TargetPath = '{destino_exe}';"
+            f"$s.WorkingDirectory = "
+            f"'{os.path.dirname(destino_exe)}';"
+            "$s.Description = 'ChipeoClip'; $s.Save()")
+        subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive",
+             "-Command", ps],
+            capture_output=True, timeout=30,
+            creationflags=0x08000000)
+        return os.path.exists(lnk)
+    except Exception:
+        return False
+
+
+def instalarse_si_falta():
+    """Primer arranque del .exe (solo Windows empaquetado):
+    si no corre desde la ruta fija, se copia a ella, crea
+    el acceso directo y se relanza desde la casa. Devuelve
+    True si se relanzó (el proceso actual debe salir)."""
+    if os.name != "nt" or not getattr(sys, "frozen", False):
+        return False
+    try:
+        actual = os.path.abspath(sys.executable)
+        destino = ruta_exe_instalado()
+        if not necesita_instalarse(actual, destino):
+            crear_acceso_directo(destino)
+            return False
+        os.makedirs(os.path.dirname(destino), exist_ok=True)
+        tmp = destino + ".instalando"
+        shutil.copyfile(actual, tmp)
+        if os.path.getsize(tmp) != os.path.getsize(actual):
+            os.remove(tmp)
+            return False
+        os.replace(tmp, destino)
+        crear_acceso_directo(destino)
+        try:
+            registrar_evento(
+                "instalacion",
+                f"El programa se instaló en {destino} y se "
+                f"relanza desde ahí.")
+        except Exception:
+            pass
+        subprocess.Popen(
+            [destino] + sys.argv[1:],
+            creationflags=0x00000008 | 0x00000200 | 0x08000000,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, close_fds=True)
+        return True
+    except Exception:
+        return False
+
+
 if __name__ == "__main__":
+    if instalarse_si_falta():
+        sys.exit(0)
     App().mainloop()

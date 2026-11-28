@@ -8,7 +8,7 @@
 ; en la carpeta del proyecto (ambos los genera build-windows.yml).
 
 #define MyAppName "ChipeoClip"
-#define MyAppVersion "1.13"
+#define MyAppVersion "1.22"
 #define MyAppPublisher "ChipeoClip"
 #define MyAppExeName "ChipeoClip.exe"
 

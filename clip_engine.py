@@ -160,6 +160,24 @@ def _run(cmd, progress=None, progress_value=None, cwd=None,
 # y «se quedaba abierto», con procesos vivos detrás).
 _PROCESOS_VIVOS = set()
 _PROCESOS_CANDADO = threading.Lock()
+# PIDs INTOCABLES (1.22): procesos que matar_procesos_hijos
+# NUNCA debe matar aunque quedaran en el registro. Lo usa el
+# actualizador: su .bat nace desacoplado del programa y tiene
+# que SOBREVIVIR al cierre limpio para poder reemplazar el
+# .exe y reabrirlo (falla real de la 1.21: al actualizar de
+# la 1.20 a la 1.21 el programa «se cerró y se quedó
+# cerrado»).
+_PIDS_EXCLUIDOS = set()
+
+
+def excluir_proceso(pid):
+    """Marca un PID como intocable para el cierre limpio."""
+    try:
+        if pid:
+            with _PROCESOS_CANDADO:
+                _PIDS_EXCLUIDOS.add(int(pid))
+    except Exception:
+        pass
 
 
 def _popen_registrado(cmd, **kwargs):
@@ -184,7 +202,9 @@ def _popen_registrado(cmd, **kwargs):
 def procesos_hijos_vivos():
     """Los procesos hijos que siguen vivos ahora mismo."""
     with _PROCESOS_CANDADO:
-        vivos = [p for p in _PROCESOS_VIVOS if p.poll() is None]
+        vivos = [p for p in _PROCESOS_VIVOS
+                 if p.poll() is None
+                 and p.pid not in _PIDS_EXCLUIDOS]
         _PROCESOS_VIVOS.intersection_update(vivos)
     return vivos
 
@@ -322,6 +342,30 @@ def extraer_subtitulos_incrustados(video_path, out_dir):
 ANIMACIONES_TEXTO = ("completo", "color", "apareciendo")
 _COLOR_RESALTE_ASS = "&HF8BD38&"  # celeste #38bdf8 en formato ASS (BGR)
 
+# Estilo de texto ELEGIDO por el dueño (1.22, punto G: «la
+# letra actual es fea»): fuente, color y tamaño de los
+# subtítulos/textos de los clips. La app lo fija desde su
+# selector (y lo guarda en la configuración); sin fijar,
+# el estilo es el de siempre (DejaVu Sans, blanco, tamaño
+# normal). El color va en formato ASS (&HAABBGGRR).
+_TEXTO_ESTILO = {"fuente": None, "color": None, "escala": 1.0}
+
+
+def fijar_estilo_texto(fuente=None, color=None, escala=1.0):
+    """Fija el estilo de texto de los clips (fuente de
+    Windows por nombre, color ASS, escala de tamaño)."""
+    _TEXTO_ESTILO["fuente"] = fuente or None
+    _TEXTO_ESTILO["color"] = color or None
+    try:
+        escala = float(escala)
+    except (TypeError, ValueError):
+        escala = 1.0
+    _TEXTO_ESTILO["escala"] = min(2.0, max(0.5, escala))
+
+
+def estilo_texto_actual():
+    return dict(_TEXTO_ESTILO)
+
 
 def _parse_srt(ruta):
     """Lee un .srt y devuelve [(inicio_s, fin_s, texto), ...]."""
@@ -424,6 +468,15 @@ def generar_ass_animado(srt_path, out_ass, animacion,
         estilo = "normal"
     res_x, res_y, tamano, alineacion, margen_v = \
         _ESTILOS_TEXTO_ASS[estilo]
+    # Estilo elegido por el dueño (1.22): su fuente, su
+    # color y su tamaño mandan sobre los de siempre.
+    fuente_txt = _TEXTO_ESTILO["fuente"] or "DejaVu Sans"
+    color_txt = _TEXTO_ESTILO["color"] or "&HFFFFFF"
+    tamano = max(8, int(round(
+        tamano * _TEXTO_ESTILO["escala"])))
+    resalte = _COLOR_RESALTE_ASS
+    if color_txt.upper() == resalte.upper():
+        resalte = "&HFFFFFF"
     cues = _parse_srt(srt_path)
     if not cues:
         return None
@@ -440,7 +493,8 @@ def generar_ass_animado(srt_path, out_ass, animacion,
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
         "BorderStyle, Outline, Shadow, Alignment, MarginL, "
         "MarginR, MarginV, Encoding",
-        f"Style: Chipeo,DejaVu Sans,{tamano},&HFFFFFF,&HFFFFFF,"
+        f"Style: Chipeo,{fuente_txt},{tamano},{color_txt},"
+        f"{color_txt},"
         "&H000000,&H64000000,-1,0,0,0,100,100,0,0,1,2,0,"
         f"{alineacion},20,20,{margen_v},1",
         "",
@@ -471,8 +525,8 @@ def generar_ass_animado(srt_path, out_ass, animacion,
                 for j, p in enumerate(palabras):
                     if j == k:
                         partes.append(
-                            "{\\1c" + _COLOR_RESALTE_ASS + "}" + p
-                            + "{\\1c&HFFFFFF&}")
+                            "{\\1c" + resalte + "}" + p
+                            + "{\\1c" + color_txt + "&}")
                     else:
                         partes.append(p)
                 visible = " ".join(partes)
@@ -534,9 +588,18 @@ def _filtro_subs(nombre_archivo, es_ass):
     """El trozo de filtro que quema los subtítulos preparados."""
     if es_ass:
         return f"subtitles={nombre_archivo}"
-    estilo_sub = ("FontSize=20,PrimaryColour=&HFFFFFF,"
-                  "OutlineColour=&H000000,Outline=2,Alignment=2,"
-                  "MarginV=70")
+    # Estilo elegido por el dueño (1.22): fuente, tamaño y
+    # color también en el camino .srt (force_style).
+    fuente_txt = _TEXTO_ESTILO["fuente"]
+    color_txt = _TEXTO_ESTILO["color"] or "&HFFFFFF"
+    tam = max(8, int(round(20 * _TEXTO_ESTILO["escala"])))
+    partes = [f"FontSize={tam}",
+              f"PrimaryColour={color_txt}",
+              "OutlineColour=&H000000", "Outline=2",
+              "Alignment=2", "MarginV=70"]
+    if fuente_txt:
+        partes.insert(0, f"FontName={fuente_txt}")
+    estilo_sub = ",".join(partes)
     return f"subtitles={nombre_archivo}:force_style='{estilo_sub}'"
 
 
@@ -619,23 +682,145 @@ def video_duration_seconds(path):
         raise RuntimeError("No se pudo leer la duración del video.")
 
 
+def _nombre_descarga_seguro(titulo):
+    """El título del video convertido en nombre de archivo
+    válido en Windows (1.22, punto E): sin los caracteres
+    prohibidos (\\ / : * ? \" < > | ni controles), sin
+    puntos ni espacios al final y con un largo prudente."""
+    if not titulo:
+        return ""
+    malo = '\\/:*?"<>|'
+    limpio = "".join(
+        c if (c not in malo and ord(c) >= 32) else " "
+        for c in str(titulo))
+    limpio = " ".join(limpio.split()).strip(" .")
+    if len(limpio) > 110:
+        limpio = limpio[:110].rstrip(" .")
+    return limpio
+
+
+def _titulo_unico(out_dir, base):
+    """`base` si está libre en la carpeta; si ya hay un
+    archivo con ese nombre, «base 2», «base 3»…: las
+    descargas quedan numeradas y no se mezclan (1.22)."""
+    try:
+        existentes = {os.path.splitext(n)[0]
+                      for n in os.listdir(out_dir)}
+    except OSError:
+        existentes = set()
+    if base not in existentes:
+        return base
+    n = 2
+    while f"{base} {n}" in existentes:
+        n += 1
+    return f"{base} {n}"
+
+
+_EXTS_DESCARGA = (".mp4", ".mkv", ".webm", ".mov", ".m4v")
+
+
+def info_remota(url):
+    """Metadatos de un link SIN descargar el video (1.22,
+    auditoría: la previsualización al pegar el link):
+    {titulo, duracion, miniatura} o None si no se pudo.
+    Solo se leen los datos públicos de la página con
+    yt-dlp; no baja ni un byte del video."""
+    try:
+        import yt_dlp
+    except ImportError:
+        return None
+    try:
+        with yt_dlp.YoutubeDL(_opciones_ytdlp({
+                "skip_download": True, "quiet": True,
+                "no_warnings": True})) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception:
+        return None
+    if not info:
+        return None
+    return {"titulo": info.get("title"),
+            "duracion": info.get("duration"),
+            "miniatura": info.get("thumbnail")}
+
+
+def descargar_miniatura(url_img, destino):
+    """Baja la imagen de miniatura de un link a un archivo
+    local y devuelve su ruta (para mostrarla en la vista
+    previa del programa sin descargar el video)."""
+    import urllib.request
+    req = urllib.request.Request(
+        url_img, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        datos = r.read()
+    carpeta = os.path.dirname(destino)
+    if carpeta:
+        os.makedirs(carpeta, exist_ok=True)
+    with open(destino, "wb") as f:
+        f.write(datos)
+    return destino
+
+
+def ultima_descarga(carpeta):
+    """El video descargado MÁS RECIENTE de una carpeta de
+    descargas (1.22): con los nombres por título ya no hay
+    un único «video_completo», así que «el video de este
+    modo» es el último que se bajó ahí. None si no hay."""
+    try:
+        candidatos = []
+        for n in os.listdir(carpeta):
+            if n.startswith("_") or n.endswith(".part"):
+                continue
+            if os.path.splitext(n)[1].lower() in _EXTS_DESCARGA:
+                candidatos.append(os.path.join(carpeta, n))
+    except OSError:
+        return None
+    if not candidatos:
+        return None
+    return max(candidatos, key=lambda r: os.path.getmtime(r))
+
+
 def download_video(url, out_dir, progress=None, live_from_start=False):
     """
     Descarga el video completo de un link (YouTube, TikTok, Kick, etc.)
     usando yt-dlp. Devuelve la ruta del archivo descargado.
     Con live_from_start=True (modo En vivo) baja la transmisión desde
     el principio, como se usa para los en vivo de YouTube.
+
+    1.22 (punto E): el archivo se guarda con EL MISMO
+    TÍTULO que el video tiene en su página (saneado para
+    Windows y numerado si ya hay otro con ese título:
+    «Título.mp4», «Título 2.mp4»…). Si el título no se
+    puede leer (p. ej. un en vivo raro), se cae al nombre
+    de siempre, «video_completo».
     """
     os.makedirs(out_dir, exist_ok=True)
-    # Borrar restos de descargas anteriores (incluidos archivos .part):
-    # si no, al final se podría devolver un video viejo en vez del nuevo.
+    try:
+        import yt_dlp
+    except ImportError:
+        raise RuntimeError("Falta yt-dlp. Instálalo con: pip install yt-dlp")
+    # El título se lee ANTES de bajar (metadatos de yt-dlp).
+    titulo = None
+    try:
+        with yt_dlp.YoutubeDL(_opciones_ytdlp({
+                "skip_download": True, "quiet": True,
+                "no_warnings": True})) as ydl_info:
+            info_previa = ydl_info.extract_info(url, download=False)
+            if info_previa:
+                titulo = info_previa.get("title")
+    except Exception:
+        titulo = None
+    base = _nombre_descarga_seguro(titulo) or "video_completo"
+    nombre_final = _titulo_unico(out_dir, base)
+    # Restos .part de ESTE mismo nombre fuera (una descarga
+    # cortada con el mismo título no debe contaminar).
     for nombre in os.listdir(out_dir):
-        if nombre.startswith("video_completo."):
+        if nombre.startswith(nombre_final + ".") \
+                and nombre.endswith(".part"):
             try:
                 os.remove(os.path.join(out_dir, nombre))
             except OSError:
                 pass
-    out_template = os.path.join(out_dir, "video_completo.%(ext)s")
+    out_template = os.path.join(out_dir, nombre_final + ".%(ext)s")
     if progress:
         progress(5)
     try:
@@ -674,7 +859,8 @@ def download_video(url, out_dir, progress=None, live_from_start=False):
     except Exception as e:
         raise RuntimeError(_error_descarga_amable(e))
     for name in sorted(os.listdir(out_dir)):
-        if name.startswith("video_completo.") and not name.endswith(".part"):
+        if os.path.splitext(name)[0] == nombre_final \
+                and not name.endswith(".part"):
             return os.path.join(out_dir, name)
     raise RuntimeError("La descarga termino pero no se encontro el archivo.")
 
@@ -1038,7 +1224,8 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                  clip_seconds=60, vertical=True, calidad="maxima",
                  watermark_image=None, watermark_frac=0.20,
                  patrocinio=None,
-                 stream_url=None, max_reintentos=None):
+                 stream_url=None, max_reintentos=None,
+                 on_evento=None):
     """
     Mira una transmisión en vivo de forma CONTINUA y va sacando
     clips sobre la marcha. No descarga el video entero ni desde el
@@ -1139,21 +1326,88 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                 except OSError:
                     pass
 
+    def _evento(tipo, detalle):
+        # 1.22: las DECISIONES del monitor (puntaje de cada
+        # segmento contra su umbral) quedan en el historial
+        # de la app vía este callback. Antes el monitor
+        # decidía en silencio y, si no salían clips, no
+        # había forma de saber si no hubo momentos o si el
+        # umbral los estaba matando.
+        if on_evento is not None:
+            try:
+                on_evento(tipo, detalle)
+            except Exception:
+                pass
+
+    def fuente_tramo(nombre, tmp_dir):
+        """La fuente del clip de un momento (1.22): si la
+        duración pedida (la que elige el dueño en su
+        selector de segundos) es mayor que UN segmento —
+        el caso normal: los segmentos son de 10 s y el
+        clip puede ser de 25, 30 o 60 s — se concatenan
+        los segmentos que TERMINAN en `nombre` hasta
+        cubrirla. Antes el clip salía siempre de un solo
+        segmento: por eso los cortes del en vivo duraban
+        10 s fijos aunque se pidiera otra duración."""
+        nombres = listar_segmentos()
+        if nombre not in nombres:
+            return os.path.join(buffer_dir, nombre)
+        idx = nombres.index(nombre)
+        elegidos = []
+        acum = 0.0
+        for n in reversed(nombres[:idx + 1]):
+            elegidos.append(n)
+            d = _duracion_segmento(
+                os.path.join(buffer_dir, n))
+            acum += d if d > 0 else segment_seconds
+            if acum >= clip_seconds:
+                break
+        elegidos.reverse()
+        if len(elegidos) <= 1:
+            return os.path.join(buffer_dir, nombre)
+        os.makedirs(tmp_dir, exist_ok=True)
+        lista = os.path.join(tmp_dir, "_tramo.txt")
+        junto = os.path.join(tmp_dir, "_tramo.ts")
+        with open(lista, "w", encoding="utf-8") as f:
+            for n in elegidos:
+                r = os.path.join(buffer_dir, n).replace(
+                    "'", "'\\''")
+                f.write(f"file '{r}'\n")
+        _run([FFMPEG, "-y", "-v", "error", "-f", "concat",
+              "-safe", "0", "-i", lista, "-c", "copy", junto])
+        return junto
+
     def procesar_segmento(nombre):
         ruta = os.path.join(buffer_dir, nombre)
         procesados.add(nombre)
         energia = _energia_media_segmento(
             ruta, os.path.join(buffer_dir, "_energia_tmp.wav"))
         if energia is None:
+            _evento("envivo_segmento",
+                    f"{nombre}: no se pudo medir el audio "
+                    f"del segmento (¿sin audio?); no cuenta "
+                    f"para la línea base ni para clips.")
             return
         if baseline:
             promedio = sum(baseline) / len(baseline)
             # Momento bueno: suena bastante más fuerte que lo normal
             # hasta ahora y pasa un piso mínimo (no es silencio).
-            es_momento = energia >= max(promedio * 1.8, promedio + 0.002) \
+            umbral = max(promedio * 1.8, promedio + 0.002)
+            es_momento = energia >= umbral \
                 and energia >= 0.003
+            _evento("envivo_puntaje",
+                    f"{nombre}: puntaje {energia:.5f} · "
+                    f"línea base {promedio:.5f} · umbral "
+                    f"{umbral:.5f} · "
+                    + ("MOMENTO BUENO: sale clip."
+                       if es_momento else
+                       "no llega: sigue como línea base."))
         else:
             es_momento = False
+            _evento("envivo_puntaje",
+                    f"{nombre}: puntaje {energia:.5f} · "
+                    f"primer segmento medido: queda como "
+                    f"inicio de la línea base.")
         if not es_momento:
             baseline.append(energia)
             del baseline[:-20]  # solo importan los últimos 20
@@ -1162,8 +1416,10 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
         numero = len(clips) + 1
         tmp_dir = os.path.join(buffer_dir, f"_clip_tmp_{numero}")
         try:
+            fuente_clip = fuente_tramo(nombre, tmp_dir)
             hechos = make_clips(
-                ruta, tmp_dir, clip_seconds=clip_seconds, clip_count=1,
+                fuente_clip, tmp_dir,
+                clip_seconds=clip_seconds, clip_count=1,
                 vertical=vertical, watermark_image=watermark_image,
                 watermark_frac=watermark_frac,
                 calidad=calidad, patrocinio=patrocinio)
@@ -1172,14 +1428,20 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                     out_dir, f"clip_en_vivo_{numero:03d}.mp4")
                 os.replace(hechos[0], destino)
                 clips.append(destino)
+                _evento("envivo_clip",
+                        f"Clip {numero} del en vivo creado "
+                        f"desde {nombre}: {destino}")
                 if on_clip:
                     try:
                         on_clip(destino)
                     except Exception:
                         pass
                 estado(f"Clip {numero} sacado del en vivo")
-        except Exception:
+        except Exception as e:
             # Un clip fallido nunca tumba el monitoreo del en vivo.
+            _evento("envivo_clip_error",
+                    f"Un momento bueno de {nombre} no se "
+                    f"pudo cortar: {e}")
             estado("Un momento bueno no se pudo cortar; sigo viendo")
         finally:
             try:
@@ -1792,12 +2054,33 @@ def extraer_frame_visor(video_path, segundo, out_png, ancho=480):
     except OSError:
         pass
     segundo = max(0.0, float(segundo))
-    cmd = [FFMPEG, "-y", "-v", "error",
-           "-ss", f"{segundo:.2f}", "-i", video_path,
-           "-frames:v", "1",
-           "-vf", f"scale={int(ancho)}:-2,setsar=1",
-           out_png]
-    _run(cmd, timeout=25)
+    # 1.22 (punto C2): decodificación por la GRÁFICA
+    # (hwaccel según el perfil de la PC: cuda/qsv/d3d11va)
+    # para que el visor no se frizze sacando frames; si la
+    # gráfica falla, se reintenta por el procesador y el
+    # motivo queda registrado en el historial (ERRORES_GPU,
+    # el mismo registro de los renders).
+    hw = []
+    try:
+        hw = args_decodificador_gpu()
+    except Exception:
+        hw = []
+    base = [FFMPEG, "-y", "-v", "error"]
+    cola = ["-ss", f"{segundo:.2f}", "-i", video_path,
+            "-frames:v", "1",
+            "-vf", f"scale={int(ancho)}:-2,setsar=1",
+            out_png]
+    if hw:
+        try:
+            _run(base + hw + cola, timeout=25)
+        except Exception as e:
+            _registrar_error_gpu(
+                f"Visor: la decodificación por gráfica "
+                f"({hw[-1]}) falló y se siguió con el "
+                f"procesador: {e}")
+            _run(base + cola, timeout=25)
+    else:
+        _run(base + cola, timeout=25)
     if not os.path.isfile(out_png):
         raise RuntimeError("No se pudo sacar la imagen de ese momento.")
     return out_png
@@ -2165,11 +2448,32 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
     if total <= clip_seconds:
         starts = [0]
     else:
+        # 1.22 (punto J, «más inteligencia»): el primer clip
+        # de Gamer también sale del MEJOR momento según el
+        # audio (find_best_start, con peso de los picos:
+        # risas, gritos), igual que en Cortar y Podcast.
+        # Antes Gamer agarraba el centro del video y los
+        # demás repartidos, sin mirar dónde estaba lo bueno.
         last_start = total - clip_seconds
-        if clip_count <= 1:
-            starts = [last_start / 2]
-        else:
-            starts = [last_start * i / (clip_count - 1) for i in range(clip_count)]
+        best = find_best_start(input_path, clip_seconds)
+        starts = [best]
+        if clip_count > 1:
+            candidatos = [last_start * i / (clip_count - 1)
+                          for i in range(clip_count)]
+            candidatos += [last_start * k / (clip_count * 4)
+                           for k in range(clip_count * 4 + 1)]
+            for s in candidatos:
+                if len(starts) >= clip_count:
+                    break
+                if all(abs(s - x) > clip_seconds / 2
+                       for x in starts):
+                    starts.append(s)
+            for s in candidatos:
+                if len(starts) >= clip_count:
+                    break
+                if all(abs(s - x) > 0.01 for x in starts):
+                    starts.append(s)
+            starts = starts[:clip_count]
 
     # Texto en pantalla con la animación del modo Gamer (1.16);
     # hasta la 1.15 los clips Gamer no quemaban subtítulos.
@@ -2241,6 +2545,21 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                 gw / max(1, cam_h))
             crop_cam = f"crop={vw}:{vh}:{vx}:{vy}"
     marca_w = _ancho_marca(gw, watermark_frac)
+    # Seguimiento de la cara (1.22): con recuadro conocido,
+    # cada clip muestrea a la persona dentro del recuadro
+    # (~1 vez por segundo) y la ventana de recorte la SIGUE
+    # con movimiento suavizado. Sin plan (nunca se vio a la
+    # persona), el clip usa el recorte fijo centrado de la
+    # 1.17: nada de lo que funcionaba cambia.
+    _seg_dims = None
+    _seg_aspecto = gw / max(1, cam_h)
+    if rect:
+        try:
+            _sw, _sh = _video_dims(input_path)
+            if _sw > 0 and _sh > 0:
+                _seg_dims = (_sw, _sh)
+        except Exception:
+            _seg_dims = None
 
     def _hacer_uno(i, start):
         out_path = os.path.join(out_dir, f"clip_gamer_{i + 1}.mp4")
@@ -2248,8 +2567,34 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
             orden = "[game][cam]vstack=inputs=2[concam]"
         else:
             orden = "[cam][game]vstack=inputs=2[concam]"
+        crop_este = crop_cam
+        if rect and _seg_dims:
+            plan = _plan_seguimiento_camara(
+                input_path, rect, start, clip_seconds)
+            if plan:
+                ventanas = [
+                    _ventana_centrada(
+                        _seg_dims[0], _seg_dims[1], rect,
+                        (cx, cy), _seg_aspecto)
+                    for _t, cx, cy in plan]
+                xs = [(plan[j][0], ventanas[j][0])
+                      for j in range(len(plan))]
+                ys = [(plan[j][0], ventanas[j][1])
+                      for j in range(len(plan))]
+                if len({v for _t, v in xs}) > 1 \
+                        or len({v for _t, v in ys}) > 1:
+                    # Con subtítulos el render va con
+                    # -copyts (el tiempo del frame es el
+                    # ABSOLUTO del video); sin subtítulos
+                    # el -ss reinicia el tiempo a 0.
+                    inicio_abs = start if sub_name else 0.0
+                    crop_este = (
+                        f"crop={ventanas[0][2]}:"
+                        f"{ventanas[0][3]}:"
+                        f"{_expr_seguimiento(xs, inicio_abs)}:"
+                        f"{_expr_seguimiento(ys, inicio_abs)}")
         filter_complex = (
-            f"[0:v]{crop_cam},scale={gw}:{cam_h}:"
+            f"[0:v]{crop_este},scale={gw}:{cam_h}:"
             f"force_original_aspect_ratio=increase,"
             f"crop={gw}:{cam_h},setsar=1[cam];"
             f"[0:v]scale={gw}:{game_h}:"
@@ -2942,7 +3287,7 @@ def _rect_esquina(W, H, esquina, frac):
     return (x, y, w, h)
 
 
-def detectar_camara(input_path):
+def detectar_camara(input_path, on_evento=None):
     """Busca el RECUADRO de la facecam del streamer dentro
     del video (1.16, aclaración del dueño): NO es una webcam
     del usuario ni una cara suelta en el juego — es el
@@ -2968,11 +3313,27 @@ def detectar_camara(input_path):
 
     Devuelve {"encontrada", "esquina", "rect": (x, y, w, h)
     en píxeles del video fuente o None, "detalle"}.
-    Nunca lanza error."""
+    Nunca lanza error.
+
+    1.22: on_evento(tipo, detalle) — si la app lo pasa, CADA
+    salida de la búsqueda queda en el historial con su
+    motivo en español (detectada, no detectada y por qué, o
+    el error que la tumbó). Antes TODO fallo se tragaba en
+    silencio (el except final devolvía «no detecté» sin
+    decir qué pasó) y en el .exe real no había forma de
+    saber si la búsqueda corrió o se cayó."""
     resultado = {
         "encontrada": False, "esquina": None, "rect": None,
         "detalle": "No detecté el recuadro de la cámara en "
                    "el video."}
+
+    def _avisar(tipo, detalle):
+        if on_evento is not None:
+            try:
+                on_evento(tipo, detalle)
+            except Exception:
+                pass
+
     try:
         from PIL import Image, ImageFilter, ImageStat
         total = 0.0
@@ -3023,6 +3384,12 @@ def detectar_camara(input_path):
             except OSError:
                 pass
         if not mapas or W < 60 or H < 60:
+            resultado["detalle"] = (
+                "No se pudieron leer imágenes del video "
+                "para buscar la cámara (el video es muy "
+                "corto o no se pudo abrir).")
+            _avisar("camara_no_detectada",
+                    resultado["detalle"])
             return resultado
 
         # Evidencia de borde por frame: el mapa de bordes se
@@ -3117,6 +3484,11 @@ def detectar_camara(input_path):
                             mejor_por_esquina[esquina] = (
                                 p, esquina, x, y, w, h)
         if mejor is None:
+            resultado["detalle"] = (
+                "No apareció ningún recuadro con borde "
+                "firme en las esquinas del video.")
+            _avisar("camara_no_detectada",
+                    resultado["detalle"])
             return resultado
 
         # ---- 1.21: la PERSONA manda en la elección ----
@@ -3128,6 +3500,8 @@ def detectar_camara(input_path):
         # que va siempre) gana, aunque su borde sea un poco más
         # débil (mínimo 0.35). Sin persona en ninguno, manda el
         # borde de siempre (mínimo 0.55).
+        errores_piel = []
+
         def hay_persona(cand):
             _p, _e, cx, cy, cw, ch = cand
             if frame_rgb is not None:
@@ -3136,8 +3510,12 @@ def detectar_camara(input_path):
                         (cx, cy, cx + cw, cy + ch))
                     if _centro_cara_piel(zona) is not None:
                         return True
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 1.22: el fallo de la búsqueda de piel
+                    # ya no se traga en silencio: queda
+                    # anotado y se cuenta en el aviso final.
+                    if not errores_piel:
+                        errores_piel.append(str(e))
             if frame_gris is not None:
                 try:
                     import cv2
@@ -3164,6 +3542,19 @@ def detectar_camara(input_path):
         if elegido is not None:
             mejor = elegido
         elif mejor[0] < 0.55:
+            motivo = (
+                f"El borde más firme de las esquinas llegó "
+                f"a {mejor[0]:.2f} (el mínimo para fiarse "
+                f"es 0.55) y en ningún recuadro se vio una "
+                f"persona dentro.")
+            if errores_piel:
+                motivo += (f" Además, la búsqueda de la "
+                           f"persona por tono de piel falló: "
+                           f"{errores_piel[0]}")
+            resultado["detalle"] = (
+                "No detecté el recuadro de la cámara: "
+                + motivo)
+            _avisar("camara_no_detectada", motivo)
             return resultado
         p, esquina, x, y, w, h = mejor
         # Del tamaño de análisis al tamaño real del video.
@@ -3222,8 +3613,17 @@ def detectar_camara(input_path):
         resultado.update({"encontrada": True,
                           "esquina": esquina, "rect": rect,
                           "detalle": detalle})
+        _avisar("camara_detectada",
+                f"{detalle} Borde: {p:.2f}; recuadro: "
+                f"{rect}.")
         return resultado
-    except Exception:
+    except Exception as e:
+        # 1.22: el error ya NO se traga en silencio: queda
+        # en el detalle (en español) y en el historial.
+        resultado["detalle"] = (
+            f"La búsqueda de la cámara falló: {e}")
+        _avisar("camara_error",
+                f"La búsqueda de la cámara falló: {e}")
         return resultado
 
 
@@ -3357,6 +3757,129 @@ def _ventana_centrada(src_w, src_h, rect, centro, aspecto):
     w -= w % 2
     h -= h % 2
     return (x, y, w, h)
+
+
+def _centro_cara_en_rect_en(input_path, rect, segundo,
+                            carpeta_tmp):
+    """(cx, cy) de la persona DENTRO del recuadro en el
+    frame del segundo pedido (tono de piel, sin cv2: el
+    camino que corre en el .exe); None si no se ve.
+    Como _detectar_cara_en_rect pero en UN segundo dado:
+    es el muestreo del seguimiento (1.22)."""
+    rx, ry, rw, rh = [int(v) for v in rect]
+    if rw < 16 or rh < 16:
+        return None
+    from PIL import Image
+    tmp = os.path.join(
+        carpeta_tmp,
+        f"_cara_track_{os.getpid()}_"
+        f"{threading.get_ident()}_{segundo:.2f}.png")
+    try:
+        extraer_frame(input_path, tmp, segundo=segundo)
+        with Image.open(tmp) as im:
+            zona = im.convert("RGB").crop(
+                (rx, ry, rx + rw, ry + rh))
+        centro = _centro_cara_piel(zona)
+    except Exception:
+        return None
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    if centro:
+        return (rx + centro[0], ry + centro[1])
+    return None
+
+
+def _plan_seguimiento_camara(input_path, rect, inicio,
+                             duracion, paso=1.0):
+    """Plan de SEGUIMIENTO de la facecam para un clip
+    (1.22, pedido del dueño: «no me sigue la persona, no
+    me sigue la cara»): muestrea el centro de la persona
+    dentro del recuadro cada ~`paso` segundos y devuelve
+    la trayectoria SUAVIZADA [(t_rel, cx, cy), ...]:
+
+    - si en un muestreo no se ve a la persona, se MANTIENE
+      la última posición conocida (nunca salta a ciegas);
+    - el suavizado es media de la ventana (anterior,
+      actual, siguiente) y un SALTO MÁXIMO por paso (30%
+      del lado menor del recuadro): la ventana se desliza
+      detrás de la persona, sin brincos bruscos;
+    - si NUNCA se ve a la persona, devuelve [] y el clip
+      usa el recorte fijo centrado de siempre (1.17).
+    Nunca lanza error."""
+    try:
+        rx, ry, rw, rh = [int(v) for v in rect]
+        if rw < 16 or rh < 16 or duracion <= 0:
+            return []
+        import tempfile
+        carpeta_tmp = tempfile.mkdtemp(prefix="chipeo_track_")
+        try:
+            n = max(1, int(duracion // paso))
+            crudos = []
+            ultimo = None
+            for k in range(n + 1):
+                t_rel = min(duracion, k * paso)
+                c = _centro_cara_en_rect_en(
+                    input_path, rect,
+                    inicio + max(0.0, t_rel - 0.05),
+                    carpeta_tmp)
+                if c is not None:
+                    ultimo = c
+                crudos.append((t_rel, ultimo))
+        finally:
+            try:
+                import shutil
+                shutil.rmtree(carpeta_tmp, ignore_errors=True)
+            except Exception:
+                pass
+        if ultimo is None:
+            return []
+        # Antes del primer avistamiento manda el centro
+        # del recuadro (el encuadre de siempre).
+        centro_rect = (rx + rw / 2, ry + rh / 2)
+        serie = [(t, c if c is not None else centro_rect)
+                 for t, c in crudos]
+        # Suavizado: media de la ventana de 3 + salto
+        # máximo por paso.
+        salto_max = max(8.0, 0.30 * min(rw, rh))
+        suaves = []
+        for i, (t, _c) in enumerate(serie):
+            grupo = [serie[j][1]
+                     for j in (i - 1, i, i + 1)
+                     if 0 <= j < len(serie)]
+            mx = sum(g[0] for g in grupo) / len(grupo)
+            my = sum(g[1] for g in grupo) / len(grupo)
+            if suaves:
+                px, py = suaves[-1][1], suaves[-1][2]
+                mx = max(px - salto_max,
+                         min(px + salto_max, mx))
+                my = max(py - salto_max,
+                         min(py + salto_max, my))
+            suaves.append((t, mx, my))
+        return suaves
+    except Exception:
+        return []
+
+
+def _expr_seguimiento(valores, inicio_abs):
+    """Expresión de ffmpeg para un eje (x o y) del crop
+    con seguimiento: paso constante por tramos de ~1 s
+    según el plan suavizado. `valores` es [(t_rel, v)...]
+    y la expresión usa el tiempo ABSOLUTO del frame
+    (t - inicio_abs), así vale igual con -copyts
+    (subtítulos) que sin él. Las comas van escapadas:
+    dentro de -filter_complex una coma sin escapar
+    cortaría la cadena de filtros."""
+    if not valores:
+        return "0"
+    expr = f"{valores[-1][1]:.0f}"
+    for j in range(len(valores) - 2, -1, -1):
+        expr = (f"if(lt(t-{inicio_abs:.2f}\\,"
+                f"{valores[j + 1][0]:.2f})"
+                f"\\,{valores[j][1]:.0f}\\,{expr})")
+    return expr
 
 
 def _crop_camara_seguimiento(input_path, segundo=0.0,
