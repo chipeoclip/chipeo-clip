@@ -39,10 +39,19 @@ class App(tk.Tk):
         side.pack(side="left", fill="y")
         tk.Label(side, text="⬢ ChipeoClip", bg=PANEL, fg=TEXTO,
                  font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=14, pady=14)
-        for item in ["Cortar", "En vivo", "🎮 Gamer", "🎙 Podcast", "Descargar",
-                     "Mis clips", "Carátula", "Subtítulos", "Marca de agua", "Publicar"]:
-            tk.Label(side, text=item, bg=PANEL, fg=SUAVE,
-                     font=("Segoe UI", 11)).pack(anchor="w", padx=16, pady=4)
+        self.modo = "normal"
+        self.botones_modo = {}
+        for item, modo in [("Cortar", "normal"), ("En vivo", "envivo"),
+                           ("🎮 Gamer", "gamer"), ("🎙 Podcast", "podcast"),
+                           ("Descargar", "descargar"), ("Mis clips", "misclips"),
+                           ("Carátula", "caratula"), ("Subtítulos", "subtitulos"),
+                           ("Marca de agua", "marca"), ("Publicar", "publicar")]:
+            b = tk.Button(side, text=item, bg=PANEL, fg=SUAVE, anchor="w",
+                          font=("Segoe UI", 11), padx=16, pady=4, relief="flat",
+                          activebackground=AZUL, activeforeground="white",
+                          command=lambda m=modo: self._cambiar_modo(m))
+            b.pack(anchor="w", fill="x")
+            self.botones_modo[modo] = b
         lic = tk.Frame(side, bg="#18222e")
         lic.pack(side="bottom", fill="x", padx=10, pady=12)
         tk.Label(lic, text="Licencia", bg="#18222e", fg=AZUL,
@@ -94,13 +103,27 @@ class App(tk.Tk):
                        bg=BG, fg=TEXTO, selectcolor=PANEL,
                        activebackground=BG).pack(side="left")
 
+        self.fila_gamer = tk.Frame(main, bg=BG)
+        tk.Label(self.fila_gamer, text="Modo Gamer · ¿Dónde va la cámara?:", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 11)).pack(side="left")
+        self.cam_pos = tk.StringVar(value="arriba")
+        tk.Radiobutton(self.fila_gamer, text="Arriba", variable=self.cam_pos, value="arriba",
+                       bg=BG, fg=TEXTO, selectcolor=PANEL,
+                       activebackground=BG).pack(side="left", padx=3)
+        tk.Radiobutton(self.fila_gamer, text="Abajo", variable=self.cam_pos, value="abajo",
+                       bg=BG, fg=TEXTO, selectcolor=PANEL,
+                       activebackground=BG).pack(side="left")
+
         fila3 = tk.Frame(main, bg=BG)
         fila3.pack(fill="x", pady=6)
-        tk.Label(fila3, text="Marca de agua (tu nombre o tu marca):", bg=BG, fg=SUAVE,
+        tk.Label(fila3, text="Tu marca de agua (una imagen sin fondo):", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left")
-        self.marca = tk.Entry(fila3, bg=PANEL, fg=TEXTO, insertbackground=TEXTO,
-                              relief="flat", font=("Segoe UI", 11))
-        self.marca.pack(side="left", fill="x", expand=True, ipady=4, padx=6)
+        self.marca_path = None
+        tk.Button(fila3, text="Subir mi imagen", bg=PANEL, fg=TEXTO, relief="flat",
+                  command=self._elegir_marca).pack(side="left", padx=6, ipady=4)
+        self.marca_label = tk.Label(fila3, text="Sin imagen todavía", bg=BG, fg=SUAVE,
+                                    font=("Segoe UI", 10))
+        self.marca_label.pack(side="left")
 
         self.estado = tk.Label(main, text="Analizando en vivo · Buscando momentos buenos",
                                bg=BG, fg=AZUL, font=("Segoe UI", 11, "bold"))
@@ -120,6 +143,32 @@ class App(tk.Tk):
                   command=self._crear).pack(fill="x", pady=10, ipady=8)
 
     # ---------- Acciones ----------
+    def _cambiar_modo(self, modo):
+        self.modo = modo
+        for m, b in self.botones_modo.items():
+            b.config(bg=AZUL if m == modo else PANEL,
+                     fg="white" if m == modo else SUAVE)
+        if modo == "gamer":
+            self.fila_gamer.pack(fill="x", pady=6, before=self.estado)
+            self.estado.config(
+                text="Modo Gamer: el juego grande y tu cámara en un cuadrito, sin estirarse.")
+        else:
+            self.fila_gamer.pack_forget()
+        if modo == "envivo":
+            self.estado.config(
+                text="Modo En vivo: pega el link de la transmisión y dale CREAR MIS CLIPS. "
+                     "Se baja desde el principio y se corta.")
+        elif modo == "podcast":
+            self.estado.config(
+                text="Modo Podcast: por ahora corta normal; los subtítulos palabra por "
+                     "palabra vienen en la siguiente fase.")
+        elif modo == "normal":
+            self.estado.config(text="Analizando en vivo · Buscando momentos buenos")
+        elif modo not in ("gamer",):
+            self.estado.config(
+                text="Esa parte se conecta en la siguiente fase. Por ahora usa Cortar, "
+                     "En vivo o Gamer.")
+
     def _elegir_archivo(self):
         path = filedialog.askopenfilename(
             filetypes=[("Videos", "*.mp4 *.mkv *.mov *.webm"), ("Todos", "*.*")])
@@ -127,6 +176,13 @@ class App(tk.Tk):
             self.archivo_local = path
             self.link.delete(0, "end")
             self.link.insert(0, path)
+
+    def _elegir_marca(self):
+        path = filedialog.askopenfilename(
+            filetypes=[("Imágenes sin fondo", "*.png *.webp"), ("Todos", "*.*")])
+        if path:
+            self.marca_path = path
+            self.marca_label.config(text=os.path.basename(path))
 
     def _activar(self):
         clave = self.clave.get().strip()
@@ -182,18 +238,29 @@ class App(tk.Tk):
                     self.estado.config(text="Descargando el video…")
                     entrada = clip_engine.download_video(
                         fuente, os.path.expanduser("~/ChipeoClip/descargas"),
-                        progress=self._progreso)
+                        progress=self._progreso,
+                        live_from_start=(self.modo == "envivo"))
                 else:
                     entrada = fuente
                     self._progreso(30)
-                self.estado.config(text="Cortando tus clips…")
-                clips = clip_engine.make_clips(
-                    entrada, salida,
-                    clip_seconds=self.duracion.get(),
-                    clip_count=self.cantidad.get(),
-                    vertical=(self.formato.get() == "vertical"),
-                    watermark=self.marca.get().strip(),
-                    progress=self._progreso)
+                if self.modo == "gamer":
+                    self.estado.config(text="Cortando tus clips en modo Gamer…")
+                    clips = clip_engine.make_gamer_clips(
+                        entrada, salida,
+                        clip_seconds=self.duracion.get(),
+                        clip_count=self.cantidad.get(),
+                        cam_position=self.cam_pos.get(),
+                        watermark_image=self.marca_path,
+                        progress=self._progreso)
+                else:
+                    self.estado.config(text="Cortando tus clips…")
+                    clips = clip_engine.make_clips(
+                        entrada, salida,
+                        clip_seconds=self.duracion.get(),
+                        clip_count=self.cantidad.get(),
+                        vertical=(self.formato.get() == "vertical"),
+                        watermark_image=self.marca_path,
+                        progress=self._progreso)
                 self._progreso(100)
                 self.estado.config(text="¡Listo! Tus clips están hechos.")
                 self.resultado.config(

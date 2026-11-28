@@ -47,8 +47,10 @@ Programa descargable para Windows, simple de usar pero con muchas opciones. Dise
 
 ## El programa (Fase 1, ya empezado)
 
-- `chipeoclip.py`: la ventana del programa con el diseño azul aprobado (link o archivo, duración, cantidad, vertical u horizontal, marca de agua, barra de progreso con %, panel de Licencia y botón CREAR MIS CLIPS).
-- `clip_engine.py`: el motor. Descarga el video completo por link con yt-dlp y corta los clips con FFmpeg, en vertical 1080x1920 u horizontal 1920x1080, con la marca de agua y el audio original.
+- `chipeoclip.py`: la ventana del programa con el diseño azul aprobado (link o archivo, duración, cantidad, vertical u horizontal, barra de progreso con %, panel de Licencia y botón CREAR MIS CLIPS). El menú de la izquierda sí funciona: Cortar, En vivo y Gamer cambian el modo de verdad.
+- `clip_engine.py`: el motor. Descarga el video completo por link con yt-dlp (en modo En vivo lo baja desde el principio de la transmisión) y corta los clips con FFmpeg, en vertical 1080x1920 u horizontal 1920x1080, con el audio original.
+- Marca de agua: no son letras y no viene ninguna puesta. Cada persona que usa el programa sube su propia imagen sin fondo (PNG transparente) con el botón "Subir mi imagen", y esa imagen es la que sale en sus clips.
+- Modo Gamer: el juego se ve grande en vertical y la cámara de la persona va en un cuadrito chiquito arriba o abajo (tú eliges), sin estirarse ni aplastarse. La cámara se agarra de la esquina de arriba a la derecha del video.
 - El `.exe` de Windows se crea en una computadora Windows con un solo comando: `pip install pyinstaller yt-dlp` y luego `pyinstaller --onefile --windowed --name ChipeoClip chipeoclip.py`. Queda en la carpeta `dist`. (El archivo para que GitHub lo arme solo ya está hecho, pero GitHub no lo aceptó todavía por un permiso especial que pide para ese tipo de archivo; se agrega después.)
 - Para correrlo sin el .exe: instalar Python y FFmpeg, `pip install yt-dlp`, y luego `python chipeoclip.py`.
 - Probado el 2026-11-27 con un video real: salieron 2 clips de 1080x1920 con audio AAC y la marca de agua puesta.
