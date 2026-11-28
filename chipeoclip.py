@@ -11,6 +11,7 @@ Necesita: Python, FFmpeg instalado y yt-dlp (pip install yt-dlp).
 """
 import hashlib
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -20,7 +21,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import clip_engine
 
-VERSION = "1.7"
+VERSION = "1.8"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -622,7 +623,26 @@ class App(tk.Tk):
             try:
                 destino_tmp = os.path.join(os.environ.get("TEMP", "."),
                                            "ChipeoClip_nuevo.exe")
-                urllib.request.urlretrieve(URL_EXE_NUEVO, destino_tmp)
+                # Descarga verificada: se comprueba que el archivo bajó
+                # COMPLETO antes de reemplazar el programa. Si la descarga
+                # se corta, no se toca el exe bueno (eso causaba el error
+                # "Failed to load Python DLL" de la 1.7).
+                req = urllib.request.Request(
+                    URL_EXE_NUEVO, headers={"User-Agent": "ChipeoClip"})
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    esperado = r.headers.get("Content-Length")
+                    esperado = int(esperado) if esperado else 0
+                    with open(destino_tmp, "wb") as f:
+                        shutil.copyfileobj(r, f, 1024 * 256)
+                real = os.path.getsize(destino_tmp)
+                if esperado and real != esperado:
+                    raise IOError(
+                        f"la descarga se cortó ({real} de {esperado} bytes)")
+                if real < 10_000_000:
+                    raise IOError("la descarga llegó incompleta")
+                with open(destino_tmp, "rb") as f:
+                    if f.read(2) != b"MZ":
+                        raise IOError("el archivo descargado no es válido")
                 actual = sys.executable
                 bat = os.path.join(os.environ.get("TEMP", "."), "chipeo_update.bat")
                 with open(bat, "w", encoding="utf-8") as f:
