@@ -3,14 +3,28 @@
 Fruti Novela — motor de producción de videos (ChipeoClip).
 
 Toma un guion con líneas "PERSONAJE: diálogo" y produce un video vertical
-MP4 por capítulo: frutas animadas dibujadas con PIL a la resolución pedida
-(la fresa, el banana, la naranja y genéricos), boca que se mueve al hablar,
-rebote suave, subtítulos grandes estilo podcast con la palabra actual
-resaltada en amarillo y voces en español con edge-tts.
+MP4 por capítulo, con voces en español por personaje (edge-tts; respaldo
+Google TTS) y subtítulos grandes estilo podcast con la palabra actual
+resaltada en amarillo.
+
+ESTILO VISUAL (1.16, lo que el dueño aprobó con foto en mano):
+- estilo="realista" (POR DEFECTO): cada línea de diálogo se ilustra
+  con una imagen REALISTA tipo render 3D de película (frutas con
+  cuerpo, ropa y expresiones, escena con ambiente y luz cálida
+  cinematográfica), generada por internet con el proveedor
+  intercambiable de abajo (ver "Escenas realistas"). La imagen se
+  anima con movimiento suave de cámara (zoom/pan, Ken Burns) y el
+  subtítulo va directo sobre la imagen, grande, con la palabra
+  actual en amarillo — igual que la foto de referencia.
+- estilo="clasico": el dibujo vectorial con PIL de antes (frutas
+  dibujadas, boca que se mueve). Queda SOLO como respaldo: si una
+  escena realista no se puede generar (sin internet, proveedor
+  caído), ESA línea sale en clásico y el capítulo no se cae.
 
 Calidades: "1080" = 1080x1920, "2k" = 1440x2560, "4k" = 2160x3840.
-Los dibujos se renderizan a la resolución pedida (no se reescala un video
-chico): todo el dibujo se escala desde una base de 1080 de ancho.
+Las escenas realistas llegan del proveedor en ~576x1024 y se
+ajustan (cover) a la resolución pedida; a 2K/4K se ven más suaves
+que un render nativo — es el límite del proveedor gratuito.
 
 INTEGRACIÓN AL BUILD DE WINDOWS (hecha en la versión 1.9):
 chipeoclip.py importa este módulo arriba, build-windows.yml instala
@@ -27,6 +41,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -472,9 +487,335 @@ def _subtitulo(img, texto, progreso, nombre):
         y += avance
 
 
+# ------------------------------------------------- escenas REALISTAS
+# (1.16) El estilo que el dueño aprobó: render 3D realista tipo
+# película. Cada línea de diálogo se convierte en un PROMPT
+# (personaje + emoción + escenario, leídos del guion) y un
+# PROVEEDOR intercambiable genera la imagen:
+# 1) Si el usuario configuró su propio servicio en
+#    ~/ChipeoClip/fruti_realista.json
+#    ({"api_url": "https://.../v1", "api_key": "...",
+#      "modelo": "..."}), se usa ese (endpoint tipo OpenAI
+#    /images/generations).
+# 2) Si no, Pollinations (image.pollinations.ai): gratis, SIN
+#    clave, verificado el 2026-11-28. Su límite gratis: 1 imagen
+#    cada ~45 s por IP — el proveedor espera y reintenta solo,
+#    y cada escena queda en CACHÉ (~/ChipeoClip/fruti_escenas/)
+#    para no regenerarla nunca.
+# Si ningún proveedor responde, obtener_escena_realista
+# devuelve None y esa línea se dibuja en el estilo clásico.
+
+_DESCRIPCION_3D = {
+    "FRESA": ("an anthropomorphic strawberry woman character, "
+              "glossy red skin covered in tiny seeds, green leafy "
+              "hair, feminine figure wearing an elegant silky "
+              "nightgown, NOT a human woman, a living fruit "
+              "character"),
+    "BANANA": ("an anthropomorphic banana man character, tall "
+               "slim body with dark banana peel skin, wearing "
+               "black pajamas, masculine figure, NOT a human "
+               "man, a living fruit character"),
+    "NARANJA": ("an anthropomorphic orange woman character, "
+                "bright orange skin, curly green leaf hair, "
+                "wearing a pretty dress, NOT a human woman, a "
+                "living fruit character"),
+    "PIÑA": ("an anthropomorphic pineapple woman character, "
+             "golden spiky skin, green crown leaves hair, "
+             "wearing a tropical dress, NOT a human woman, a "
+             "living fruit character"),
+    "MELON": ("an anthropomorphic melon man character, round "
+              "green striped body, wearing a shirt, NOT a human "
+              "man, a living fruit character"),
+    "MELÓN": ("an anthropomorphic melon man character, round "
+              "green striped body, wearing a shirt, NOT a human "
+              "man, a living fruit character"),
+}
+
+_ESCENARIOS_3D = (
+    (("cama", "cuarto", "dormir", "durmiendo", "almohada",
+      "noche", "acostad"), "a cozy bedroom at night, bed with "
+     "pillows, warm lamp light, curtains"),
+    (("cocina", "cocinar", "comida", "desayuno", "café", "cafe"),
+     "a warm kitchen in the morning, table with breakfast"),
+    (("sala", "sofá", "sofa", "televisión", "television"),
+     "a cozy living room, sofa, warm evening light"),
+    (("calle", "parque", "caminando", "fuera"),
+     "a quiet street at golden hour, warm sunlight"),
+    (("oficina", "trabajo", "computadora"),
+     "a small home office, desk and warm lamp light"),
+)
+_ESCENARIO_DEFECTO_3D = ("a cozy bedroom, bed with pillows, "
+                         "warm lamp light, cinematic interior")
+
+
+def _emocion_3d(texto):
+    """Emoción/expresión según la línea del guion (heurística
+    simple y honesta: signos y palabras clave del drama)."""
+    t = " " + texto.lower() + " "
+    if "!" in texto or "¡" in texto:
+        return ("angry confrontational expression, arms crossed, "
+                "intense eye contact, dramatic tension")
+    if "perfume" in t or "otra" in t or "otro" in t \
+            or "mentira" in t or "secreto" in t:
+        return ("jealous suspicious expression, arms crossed, "
+                "dramatic confrontation")
+    if "?" in texto:
+        return ("surprised questioning expression, raised "
+                "eyebrows, dramatic look")
+    if any(p in t for p in (" amor ", "quiero", "beso",
+                            "perdón", "perdon", "lo siento")):
+        return ("emotional tender expression, teary eyes, "
+                "romantic drama mood")
+    if any(p in t for p in ("jaja", "feliz", "bien")):
+        return "happy smiling expression, warm friendly mood"
+    return ("serious dramatic expression, soap opera tension, "
+            "looking at the other character")
+
+
+def _escenario_3d(texto):
+    t = texto.lower()
+    for claves, escenario in _ESCENARIOS_3D:
+        if any(c in t for c in claves):
+            return escenario
+    return _ESCENARIO_DEFECTO_3D
+
+
+def prompt_escena_realista(personaje, texto, otros=()):
+    """El prompt de la escena de UNA línea: personaje con su
+    descripción 3D, la emoción y el escenario que tocan, y el
+    estilo de la foto de referencia del dueño."""
+    desc = _DESCRIPCION_3D.get(
+        personaje,
+        f"an anthropomorphic {personaje.lower()} fruit "
+        "character with a human-like body and clothes, NOT a "
+        "human, a living fruit character")
+    prompt = (
+        "Photorealistic 3D animated movie render, Pixar style, "
+        f"cinematic warm lighting, soap opera scene: {desc}, "
+        f"{_emocion_3d(texto)}, in {_escenario_3d(texto)}, "
+        "expressive realistic face, detailed skin texture, "
+        "shallow depth of field, vertical composition")
+    if otros:
+        prompt += (f", with {' and '.join(otros)} also in the "
+                   "scene reacting")
+    return prompt
+
+
+def _dir_escenas():
+    d = os.path.join(os.path.expanduser("~"), "ChipeoClip",
+                     "fruti_escenas")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _clave_escena(prompt):
+    import hashlib
+    return hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:16]
+
+
+def _config_realista():
+    """Config opcional del usuario para SU servicio de
+    imágenes (~/ChipeoClip/fruti_realista.json). {} si no hay."""
+    import json
+    ruta = os.path.join(os.path.expanduser("~"), "ChipeoClip",
+                        "fruti_realista.json")
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = json.load(f)
+        return datos if isinstance(datos, dict) else {}
+    except Exception:
+        return {}
+
+
+def _descargar_bytes(url, timeout=120, datos=None, headers=None):
+    import urllib.request
+    req = urllib.request.Request(
+        url, data=datos,
+        headers={"User-Agent": "ChipeoClip/1.16",
+                 **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(), r.status
+
+
+def _proveedor_pollinations(prompt, ruta_salida):
+    """Gratis sin clave. Devuelve True si dejó una imagen
+    válida en ruta_salida. Respeta el límite gratis (1 imagen
+    cada ~45 s): si el servicio pide esperar, espera y
+    reintenta (hasta ~3 esperas)."""
+    import urllib.parse
+    semilla = int(_clave_escena(prompt)[:6], 16) % 100000
+    url = ("https://image.pollinations.ai/prompt/"
+           + urllib.parse.quote(prompt, safe="")
+           + f"?width=720&height=1280&nologo=true&seed={semilla}")
+    for _ in range(4):
+        try:
+            datos, _st = _descargar_bytes(url, timeout=180)
+        except Exception as e:
+            espera = 0
+            try:
+                cuerpo = e.read().decode("utf-8", "replace")
+                m = re.search(r"Retry after (\d+)", cuerpo)
+                if m:
+                    espera = min(60, int(m.group(1)) + 3)
+            except Exception:
+                pass
+            if espera:
+                time.sleep(espera)
+                continue
+            return False
+        if datos[:2] == b"\xff\xd8" or datos[:8].startswith(
+                b"\x89PNG"):
+            with open(ruta_salida, "wb") as f:
+                f.write(datos)
+            return True
+        # Respuesta JSON de límite aunque el HTTP haya dado 200.
+        try:
+            texto = datos.decode("utf-8", "replace")
+            m = re.search(r"Retry after (\d+)", texto)
+            if m:
+                time.sleep(min(60, int(m.group(1)) + 3))
+                continue
+        except Exception:
+            pass
+        return False
+    return False
+
+
+def _proveedor_api_config(prompt, ruta_salida):
+    """Servicio PROPIO del usuario (endpoint tipo OpenAI
+    /images/generations) según fruti_realista.json."""
+    import base64
+    import json
+    cfg = _config_realista()
+    api_url = (cfg.get("api_url") or "").rstrip("/")
+    api_key = cfg.get("api_key") or ""
+    if not api_url or not api_key:
+        return False
+    cuerpo = json.dumps({
+        "model": cfg.get("modelo") or "dall-e-3",
+        "prompt": prompt,
+        "size": "1024x1792",
+        "n": 1,
+        "response_format": "b64_json",
+    }).encode("utf-8")
+    try:
+        datos, _st = _descargar_bytes(
+            api_url + "/images/generations", timeout=180,
+            datos=cuerpo,
+            headers={"Content-Type": "application/json",
+                     "Authorization": f"Bearer {api_key}"})
+        info = json.loads(datos.decode("utf-8"))
+        item = (info.get("data") or [{}])[0]
+        if item.get("b64_json"):
+            with open(ruta_salida, "wb") as f:
+                f.write(base64.b64decode(item["b64_json"]))
+            return True
+        if item.get("url"):
+            datos2, _s2 = _descargar_bytes(item["url"],
+                                           timeout=120)
+            with open(ruta_salida, "wb") as f:
+                f.write(datos2)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _cover_escena(img, W, H):
+    """Ajusta la imagen del proveedor a WxH exactos (cover).
+    Se recorta primero la franja de abajo (~6%): ahí el
+    proveedor gratuito estampa su loguito, y esa zona la tapa
+    el subtítulo de todos modos."""
+    img = img.convert("RGB")
+    w0, h0 = img.size
+    img = img.crop((0, 0, w0, int(h0 * 0.94)))
+    w0, h0 = img.size
+    escala = max(W / w0, H / h0)
+    nw, nh = max(W, int(w0 * escala + 0.5)), max(H, int(h0 * escala + 0.5))
+    img = img.resize((nw, nh), Image.LANCZOS)
+    x = (nw - W) // 2
+    y = (nh - H) // 2
+    return img.crop((x, y, x + W, y + H))
+
+
+def obtener_escena_realista(personaje, texto, W, H, otros=()):
+    """La imagen realista de UNA línea, lista a WxH, o None si
+    ningún proveedor respondió (esa línea sale en clásico).
+    Las escenas quedan en caché por prompt: regenerar el
+    mismo capítulo no vuelve a pedirlas."""
+    prompt = prompt_escena_realista(personaje, texto, otros)
+    ruta = os.path.join(_dir_escenas(),
+                        "esc_" + _clave_escena(prompt) + ".jpg")
+    if not os.path.isfile(ruta):
+        if not _proveedor_api_config(prompt, ruta):
+            _proveedor_pollinations(prompt, ruta)
+    if not os.path.isfile(ruta):
+        return None
+    try:
+        with Image.open(ruta) as img:
+            return _cover_escena(img, int(W * 1.12), int(H * 1.12))
+    except Exception:
+        return None
+
+
+def _frame_ken_burns(base, W, H, progreso, variante=0):
+    """Movimiento suave de cámara sobre la escena quieta
+    (Ken Burns): zoom lento que entra o sale según la línea,
+    con una deriva lateral leve. `base` viene a 1.12x."""
+    bw, bh = base.size
+    p = min(1.0, max(0.0, progreso))
+    if variante % 2 == 0:
+        frac = 0.115 - 0.075 * p      # zoom entrando
+    else:
+        frac = 0.04 + 0.075 * p       # zoom saliendo
+    win_w = W * (1.0 + frac)
+    win_h = win_w * H / W
+    max_x = max(0.0, bw - win_w)
+    max_y = max(0.0, bh - win_h)
+    x = max_x * (0.5 + 0.35 * (p - 0.5))
+    y = max_y * 0.45
+    return base.crop((int(x), int(y), int(x + win_w),
+                      int(y + win_h))).resize((W, H),
+                                              Image.LANCZOS)
+
+
+def _subtitulo_foto(img, texto, progreso):
+    """Subtítulo como en la foto de referencia: directo sobre
+    la imagen (sin caja ni nombre), grande, centrado abajo,
+    blanco con borde, y la palabra actual en amarillo."""
+    W, H = img.size
+    k = W / 1080.0
+    d = ImageDraw.Draw(img, "RGBA")
+    fuente = _fuente(64 * k)
+    palabras = texto.split()
+    if not palabras:
+        return
+    lineas = _envolver(d, palabras, fuente, W - 120 * k)
+    lineas = lineas[:3]
+    idx_actual = min(len(palabras) - 1,
+                     int(progreso * len(palabras)))
+    avance = int(84 * k)
+    y = H - 70 * k - avance * len(lineas)
+    contador = 0
+    for linea_palabras in lineas:
+        ancho_linea = sum(
+            d.textlength(p + " ", font=fuente)
+            for p in linea_palabras)
+        x = (W - ancho_linea) / 2
+        for p in linea_palabras:
+            color = (255, 225, 60) if contador == idx_actual \
+                else (255, 255, 255)
+            d.text((x, y), p, font=fuente, fill=color,
+                   stroke_width=max(2, int(5 * k)),
+                   stroke_fill=(0, 0, 0))
+            x += d.textlength(p + " ", font=fuente)
+            contador += 1
+        y += avance
+
+
 # ---------------------------------------------------------------- motor
 def producir_capitulo(guion_texto, salida_mp4, calidad="1080",
-                      titulo=""):
+                      titulo="", estilo="realista"):
     """Produce el MP4 vertical de un capítulo. Devuelve dict con datos."""
     if isinstance(calidad, (tuple, list)):
         W, H = int(calidad[0]), int(calidad[1])
@@ -503,14 +844,34 @@ def producir_capitulo(guion_texto, salida_mp4, calidad="1080",
         for personaje, _, _, _ in tiempos:
             if personaje not in personajes:
                 personajes.append(personaje)
+        # Estilo REALISTA (1.16): antes de renderizar se pide
+        # la escena de CADA línea (con los demás personajes de
+        # la novela también en escena). Las que no lleguen
+        # (None) salen en el dibujo clásico de respaldo.
+        escenas = []
+        if estilo == "realista":
+            for personaje, texto, _ini, _dur in tiempos:
+                otros = [_DESCRIPCION_3D.get(p, p.lower())
+                         for p in personajes
+                         if p != personaje][:2]
+                escenas.append(obtener_escena_realista(
+                    personaje, texto, W, H, otros=otros))
         # posiciones: hasta 3 visibles a la vez (los que hablan en escena)
         fondo = _fondo(W, H)
         fuente_titulo = _fuente(46 * k)
 
+        # Codificación con la GPU si la PC tiene (1.16), vía
+        # el detector compartido de clip_engine; si no se
+        # puede importar, libx264 de siempre.
+        try:
+            from clip_engine import args_encoder as _args_enc
+            enc = _args_enc(18)
+        except Exception:
+            enc = ["-c:v", "libx264", "-preset", "veryfast",
+                   "-crf", "18"]
         cmd = [_ffmpeg(), "-y", "-v", "error", "-f", "rawvideo",
                "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
-               "-i", "-", "-i", audio, "-c:v", "libx264", "-preset",
-               "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+               "-i", "-", "-i", audio, *enc, "-pix_fmt", "yuv420p",
                "-c:a", "aac", "-b:a", "160k", "-t", f"{dur_total:.2f}",
                salida_mp4]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
@@ -519,6 +880,63 @@ def producir_capitulo(guion_texto, salida_mp4, calidad="1080",
             for f in range(total_frames):
                 tf = f / FPS
                 img = fondo.copy()
+                # ---- Estilo REALISTA (1.16): la escena manda --
+                if estilo == "realista":
+                    idx_act = None
+                    prog_linea = 0.0
+                    for _i, (_pp, _tt, _ini, _dur) in \
+                            enumerate(tiempos):
+                        if _ini <= tf < _ini + _dur:
+                            idx_act = _i
+                            prog_linea = ((tf - _ini) / _dur
+                                          if _dur else 0.0)
+                            break
+                    escena = None
+                    variante = 0
+                    prog_e = 1.0
+                    if idx_act is not None:
+                        escena = escenas[idx_act]
+                        variante = idx_act
+                        prog_e = prog_linea
+                    else:
+                        # Pausa entre líneas o tarjeta final:
+                        # se queda la última escena ya vista.
+                        for _i in range(len(escenas) - 1, -1, -1):
+                            if escenas[_i] is not None \
+                                    and tiempos[_i][2] <= tf:
+                                escena = escenas[_i]
+                                variante = _i
+                                break
+                    if escena is not None:
+                        img = _frame_ken_burns(escena, W, H,
+                                               prog_e, variante)
+                        if tf >= fin_dialogos + 0.3:
+                            from PIL import ImageEnhance
+                            img = ImageEnhance.Brightness(
+                                img).enhance(0.45)
+                            d2 = ImageDraw.Draw(img, "RGBA")
+                            fuente_fin = _fuente(105 * k)
+                            texto_fin = "Continuará..."
+                            ancho_fin = d2.textlength(
+                                texto_fin, font=fuente_fin)
+                            d2.text(((W - ancho_fin) / 2,
+                                     H * 0.44), texto_fin,
+                                    font=fuente_fin,
+                                    fill=(255, 225, 120))
+                            fuente_mini = _fuente(44 * k)
+                            mini = "· FRUTI NOVELA ·"
+                            ancho_mini = d2.textlength(
+                                mini, font=fuente_mini)
+                            d2.text(((W - ancho_mini) / 2,
+                                     H * 0.44 - 90 * k), mini,
+                                    font=fuente_mini,
+                                    fill=(255, 255, 255))
+                        elif idx_act is not None:
+                            _subtitulo_foto(
+                                img, tiempos[idx_act][1],
+                                prog_linea)
+                        proc.stdin.write(img.tobytes())
+                        continue
                 d = ImageDraw.Draw(img, "RGBA")
                 if titulo:
                     tt = titulo if len(titulo) <= 52 else titulo[:52] + "…"

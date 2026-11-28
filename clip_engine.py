@@ -8,6 +8,7 @@ con marca de agua de texto, usando FFmpeg.
 Todo gratis y de codigo abierto: yt-dlp + FFmpeg.
 """
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -98,6 +99,192 @@ def download_subtitles(url, out_dir):
                 os.replace(origen, destino)
             return destino
     return None
+
+
+# ---------- Texto en pantalla: animaciones de subtítulos (1.16) --
+# Cada modo tiene su sección "Texto en pantalla": interruptor
+# Sí/No y la ANIMACIÓN con que el texto sale quemado en el video:
+# - "completo": la frase completa de una vez (el .srt tal cual,
+#   como se quemaba hasta la 1.15).
+# - "color": la frase completa, y la palabra que se está hablando
+#   cambia de color (karaoke/resaltado celeste, el estilo podcast).
+# - "apareciendo": las palabras van apareciendo una a una según
+#   se van hablando, acumulándose hasta completar la frase.
+# "color" y "apareciendo" se queman con un .ass generado aquí.
+# El .srt solo trae tiempos POR FRASE, no por palabra: los
+# tiempos de cada palabra se REPARTEN en partes iguales dentro
+# de su frase (aproximación; si la fuente trajera tiempos por
+# palabra, habría que leerlos de ahí).
+
+ANIMACIONES_TEXTO = ("completo", "color", "apareciendo")
+_COLOR_RESALTE_ASS = "&HF8BD38&"  # celeste #38bdf8 en formato ASS (BGR)
+
+
+def _parse_srt(ruta):
+    """Lee un .srt y devuelve [(inicio_s, fin_s, texto), ...]."""
+    import re
+    try:
+        with open(ruta, encoding="utf-8", errors="replace") as f:
+            contenido = f.read()
+    except OSError:
+        return []
+    cues = []
+    bloques = re.split(r"\n\s*\n", contenido.replace("\r\n", "\n"))
+    patron = re.compile(
+        r"(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*"
+        r"(\d+):(\d+):(\d+)[,.](\d+)")
+    for bloque in bloques:
+        m = patron.search(bloque)
+        if not m:
+            continue
+        g = [int(x) for x in m.groups()]
+        ini = g[0] * 3600 + g[1] * 60 + g[2] + g[3] / 1000.0
+        fin = g[4] * 3600 + g[5] * 60 + g[6] + g[7] / 1000.0
+        texto = bloque[m.end():].strip()
+        texto = " ".join(
+            linea.strip() for linea in texto.splitlines()
+            if linea.strip() and not linea.strip().isdigit())
+        if texto and fin > ini:
+            cues.append((ini, fin, texto))
+    return cues
+
+
+def _srt_tiempo(segundos):
+    s = max(0.0, float(segundos))
+    h = int(s // 3600)
+    m = int((s % 3600) // 60)
+    ss = int(s % 60)
+    ms = int(round((s - int(s)) * 1000))
+    if ms == 1000:
+        ss += 1
+        ms = 0
+    return f"{h:02d}:{m:02d}:{ss:02d},{ms:03d}"
+
+
+def _srt_desplazado(srt_path, out_path, offset):
+    """Escribe una copia del .srt con todos los tiempos corridos
+    `offset` segundos hacia atrás (para quemar subtítulos en un
+    tramo recortado que empieza en `offset` del video original).
+    Devuelve out_path, o None si no quedó ninguna frase."""
+    cues = _parse_srt(srt_path)
+    bloques = []
+    for ini, fin, texto in cues:
+        ini2, fin2 = ini - offset, fin - offset
+        if fin2 <= 0:
+            continue
+        bloques.append(
+            f"{len(bloques) + 1}\n{_srt_tiempo(max(0.0, ini2))} --> "
+            f"{_srt_tiempo(fin2)}\n{texto}")
+    if not bloques:
+        return None
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write("\n\n".join(bloques) + "\n")
+    return out_path
+
+
+def _ass_tiempo(segundos):
+    s = max(0.0, float(segundos))
+    h = int(s // 3600)
+    m = int((s % 3600) // 60)
+    ss = s % 60
+    return f"{h}:{m:02d}:{ss:05.2f}"
+
+
+def generar_ass_animado(srt_path, out_ass, animacion):
+    """Genera el .ass con la animación pedida ("color" o
+    "apareciendo") desde el .srt. Devuelve out_ass, o None si el
+    .srt no traía frases utilizables."""
+    cues = _parse_srt(srt_path)
+    if not cues:
+        return None
+    lineas = [
+        "[Script Info]",
+        "ScriptType: v4.00+",
+        "PlayResX: 640",
+        "PlayResY: 360",
+        "ScaledBorderAndShadow: yes",
+        "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, "
+        "SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
+        "BorderStyle, Outline, Shadow, Alignment, MarginL, "
+        "MarginR, MarginV, Encoding",
+        "Style: Chipeo,DejaVu Sans,30,&HFFFFFF,&HFFFFFF,"
+        "&H000000,&H64000000,-1,0,0,0,100,100,0,0,1,2,0,2,20,20,"
+        "36,1",
+        "",
+        "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, "
+        "MarginR, MarginV, Effect, Text",
+    ]
+    for ini, fin, texto in cues:
+        palabras = [p.replace("{", "").replace("}", "")
+                    for p in texto.split()]
+        palabras = [p for p in palabras if p]
+        if not palabras:
+            continue
+        n = len(palabras)
+        for k in range(n):
+            t_ini = ini + (fin - ini) * k / n
+            t_fin = ini + (fin - ini) * (k + 1) / n
+            if animacion == "color":
+                partes = []
+                for j, p in enumerate(palabras):
+                    if j == k:
+                        partes.append(
+                            "{\\1c" + _COLOR_RESALTE_ASS + "}" + p
+                            + "{\\1c&HFFFFFF&}")
+                    else:
+                        partes.append(p)
+                visible = " ".join(partes)
+            else:  # apareciendo: se acumulan las palabras
+                visible = " ".join(palabras[:k + 1])
+            lineas.append(
+                f"Dialogue: 0,{_ass_tiempo(t_ini)},"
+                f"{_ass_tiempo(t_fin)},Chipeo,,0,0,0,,{visible}")
+    carpeta = os.path.dirname(out_ass)
+    if carpeta:
+        os.makedirs(carpeta, exist_ok=True)
+    with open(out_ass, "w", encoding="utf-8") as f:
+        f.write("\n".join(lineas) + "\n")
+    return out_ass
+
+
+def _preparar_subs_animados(subtitle_file, out_dir, animacion,
+                            nombre):
+    """Deja los subtítulos listos para quemar en out_dir según
+    la animación del modo. Devuelve (nombre_archivo, es_ass):
+    - "completo": copia el .srt tal cual (es_ass=False; el
+      quemado usa el force_style de siempre).
+    - "color"/"apareciendo": genera <nombre>.ass (es_ass=True;
+      el estilo va dentro del .ass, sin force_style).
+    (None, False) si no hay subtítulos utilizables."""
+    if not subtitle_file or not os.path.isfile(subtitle_file):
+        return None, False
+    if animacion not in ANIMACIONES_TEXTO:
+        animacion = "completo"
+    if animacion == "completo":
+        destino = os.path.join(out_dir, nombre + ".srt")
+        shutil.copy(subtitle_file, destino)
+        return nombre + ".srt", False
+    destino = os.path.join(out_dir, nombre + ".ass")
+    if generar_ass_animado(subtitle_file, destino, animacion):
+        return nombre + ".ass", True
+    # Sin frases utilizables en el .srt: se cae al modo completo.
+    destino_srt = os.path.join(out_dir, nombre + ".srt")
+    shutil.copy(subtitle_file, destino_srt)
+    return nombre + ".srt", False
+
+
+def _filtro_subs(nombre_archivo, es_ass):
+    """El trozo de filtro que quema los subtítulos preparados."""
+    if es_ass:
+        return f"subtitles={nombre_archivo}"
+    estilo_sub = ("FontSize=20,PrimaryColour=&HFFFFFF,"
+                  "OutlineColour=&H000000,Outline=2,Alignment=2,"
+                  "MarginV=70")
+    return f"subtitles={nombre_archivo}:force_style='{estilo_sub}'"
 
 
 def make_cover(input_path, out_dir, vertical=True, calidad="maxima"):
@@ -208,6 +395,10 @@ def download_video(url, out_dir, progress=None, live_from_start=False):
         "no_warnings": True,
         "live_from_start": live_from_start,
         "progress_hooks": [_hook],
+        # Rendimiento (1.16): los fragmentos del video se bajan
+        # EN PARALELO (4 a la vez) para aprovechar todo el
+        # internet de la PC, no un solo hilo de descarga.
+        "concurrent_fragment_downloads": 4,
     }
     try:
         with yt_dlp.YoutubeDL(opciones) as ydl:
@@ -319,17 +510,24 @@ def _ancho_marca(ancho_video, frac=0.20):
 
 
 def monitor_live(url, out_dir, on_status=None, on_clip=None,
-                 stop_event=None, segment_seconds=60, buffer_minutes=35,
+                 stop_event=None, segment_seconds=10, buffer_minutes=35,
                  clip_seconds=60, vertical=True, calidad="maxima",
                  watermark_image=None, watermark_frac=0.20,
                  patrocinio=None,
-                 stream_url=None, max_reintentos=3):
+                 stream_url=None, max_reintentos=None):
     """
     Mira una transmisión en vivo de forma CONTINUA y va sacando
     clips sobre la marcha. No descarga el video entero ni desde el
     principio: lee el stream desde el borde en vivo con ffmpeg y el
     segment muxer (-c copy) lo parte en segmentos de segment_seconds
     dentro del buffer rodante _buffer_en_vivo.
+
+    Los segmentos son MPEG-TS (seg_*.ts, 1.16): un .mp4 con -c copy
+    NO se puede leer mientras ffmpeg lo está escribiendo (el moov
+    va al final), y con segmentos de 60 s el visor se quedaba en
+    "Cargando…" un minuto o más. El .ts SÍ se lee a medio escribir,
+    y con segmentos cortos (~10 s) la primera imagen del visor
+    llega en segundos.
 
     - on_status(info): info es un dict con "estado" (texto),
       "viendo_segundos" (float, tiempo que lleva viendo),
@@ -338,15 +536,33 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
     - on_clip(ruta): se llama por cada clip creado en out_dir.
     - stop_event: threading.Event; al activarse, el monitor se
       detiene limpio. Si el stream termina, también termina limpio.
-    - Si la conexión se cae a mitad de un live de red, reintenta
-      reconectar hasta max_reintentos veces (no aplica a archivos
-      locales, que simplemente terminan).
+    - Si la conexión se cae a mitad de un live de RED, la
+      reconexión es PERSISTENTE (1.16): reintenta sin límite
+      con espera creciente (5→10→20→40→60 s) y el contador se
+      reinicia tras una sesión sana de más de un minuto — un
+      en vivo de 8 horas no se muere al tercer corte. Con
+      max_reintentos=<n> se honra ese tope. Los archivos
+      locales simplemente terminan.
+    - Control de disco (1.16): el buffer es rodante y acotado
+      (limpiar_buffer); si el disco baja de 600 MB libres, el
+      buffer se acorta solo y se avisa; si baja de 150 MB, el
+      monitor se detiene con un error claro antes de llenar
+      la computadora.
     Devuelve {"clips": [...], "viendo_segundos": float,
               "buffer_dir": ruta_del_buffer}.
     """
     os.makedirs(out_dir, exist_ok=True)
     buffer_dir = os.path.join(out_dir, "_buffer_en_vivo")
     os.makedirs(buffer_dir, exist_ok=True)
+    # 1.16: los segmentos viejos .mp4 (formato anterior, ilegibles
+    # a medio escribir) no se mezclan con los .ts nuevos: el buffer
+    # es efímero y arranca homogéneo en .ts.
+    for _n in os.listdir(buffer_dir):
+        if _n.startswith("seg_") and _n.endswith(".mp4"):
+            try:
+                os.remove(os.path.join(buffer_dir, _n))
+            except OSError:
+                pass
     if stop_event is None:
         import threading
         stop_event = threading.Event()
@@ -371,8 +587,11 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
 
     def listar_segmentos():
         nombres = [n for n in os.listdir(buffer_dir)
-                   if n.startswith("seg_") and n.endswith(".mp4")]
+                   if n.startswith("seg_") and n.endswith(".ts")]
         return sorted(nombres)
+
+    tope_disco = [None]   # tope extra si el disco anda bajo
+    aviso_disco = [False]
 
     def limpiar_buffer():
         # Buffer rodante: solo quedan los últimos max_segmentos
@@ -380,7 +599,10 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
         # que faltan por analizar nunca se borran. Así el disco no
         # se llena aunque el live dure 24 horas.
         nombres = listar_segmentos()
-        exceso = len(nombres) - max_segmentos
+        tope = max_segmentos
+        if tope_disco[0]:
+            tope = min(tope, tope_disco[0])
+        exceso = len(nombres) - tope
         if exceso <= 0:
             return
         for nombre in nombres[:-1]:  # el último puede estar escribiéndose
@@ -444,7 +666,18 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                 pass
 
     es_local = os.path.isfile(url) or url.startswith("file://")
+    # Un live de RED se reconecta de forma persistente (1.16);
+    # un archivo local, no (termina y ya).
+    es_red = (not es_local) and (
+        stream_url is None
+        or str(stream_url).lower().startswith(
+            ("http", "tcp", "rtmp", "udp", "srt")))
+
+    def _espera_reconexion(n):
+        return min(60, 5 * (2 ** min(n, 4)))
+
     intento = 0
+    ultimo_chequeo_disco = 0.0
     estado("Conectando con el en vivo…")
     while not stop_event.is_set():
         try:
@@ -454,10 +687,14 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
             else:
                 entradas = _resolver_stream_en_vivo(url)
         except Exception as e:
-            if intento < max_reintentos and not es_local:
+            if es_red or (not es_local
+                          and max_reintentos is not None
+                          and intento < max_reintentos):
                 intento += 1
-                estado(f"Sin señal del en vivo; reintentando ({intento})…")
-                stop_event.wait(5)
+                espera = _espera_reconexion(intento)
+                estado(f"Sin señal del en vivo; reintentando "
+                       f"({intento}) en {espera} s…")
+                stop_event.wait(espera)
                 continue
             raise RuntimeError(
                 "No se pudo conectar con el en vivo.\n" + str(e))
@@ -469,10 +706,10 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
             cmd += ["-i", str(entrada)]
         if len(entradas) > 1:
             cmd += ["-map", "0:v:0", "-map", "1:a:0"]
-        patron = os.path.join(buffer_dir, "seg_%05d.mp4")
+        patron = os.path.join(buffer_dir, "seg_%05d.ts")
         cmd += ["-c", "copy", "-f", "segment",
                 "-segment_time", str(segment_seconds),
-                "-segment_format", "mp4", "-reset_timestamps", "1",
+                "-segment_format", "mpegts", "-reset_timestamps", "1",
                 "-segment_start_number", str(siguiente_numero),
                 patron]
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
@@ -480,6 +717,7 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                                 creationflags=_sin_ventana())
         estado("Viendo en vivo")
         ultimo_aviso = 0.0
+        sesion_inicio = time.monotonic()
         try:
             while proc.poll() is None:
                 if stop_event.is_set():
@@ -494,6 +732,34 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                     if nombre not in procesados:
                         procesar_segmento(nombre)
                 limpiar_buffer()
+                # Control de espacio en disco (1.16).
+                ahora_d = time.monotonic()
+                if ahora_d - ultimo_chequeo_disco >= 10:
+                    ultimo_chequeo_disco = ahora_d
+                    try:
+                        libre = shutil.disk_usage(buffer_dir).free
+                    except Exception:
+                        libre = None
+                    if libre is not None and libre < 150 * 1048576:
+                        proc.terminate()
+                        raise RuntimeError(
+                            "Poco espacio en disco en tu "
+                            "computadora (menos de 150 MB "
+                            "libres): detuve el en vivo para "
+                            "no llenarla. Libera espacio y "
+                            "vuelve a darle a VER EN VIVO.")
+                    if libre is not None and libre < 600 * 1048576:
+                        tope_disco[0] = max(
+                            2, int(600 // max(1, segment_seconds)))
+                        limpiar_buffer()
+                        if not aviso_disco[0]:
+                            aviso_disco[0] = True
+                            estado(
+                                "Poco espacio en disco: guardo "
+                                "menos minutos del en vivo por "
+                                "seguridad…")
+                    else:
+                        tope_disco[0] = None
                 ahora = time.monotonic()
                 if ahora - ultimo_aviso >= 5:
                     ultimo_aviso = ahora
@@ -515,19 +781,112 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
             except ValueError:
                 siguiente_numero = len(procesados)
         limpiar_buffer()
-        if stop_event.is_set() or es_local or stream_url is not None:
+        if stop_event.is_set() or es_local or not es_red:
             break
-        # Live de red que se cortó: se reconecta y se sigue viendo.
+        # Live de red que se cortó: reconexión PERSISTENTE
+        # (1.16). Si la sesión que terminó fue sana (más de
+        # un minuto viendo), el contador vuelve a cero: los
+        # cortes sueltos de una transmisión de horas no se
+        # acumulan hasta rendirse.
+        if time.monotonic() - sesion_inicio > 60:
+            intento = 0
         intento += 1
-        if intento > max_reintentos:
+        if max_reintentos is not None and intento > max_reintentos:
             break
-        estado(f"El en vivo se cortó; reconectando ({intento})…")
-        stop_event.wait(5)
+        espera = _espera_reconexion(intento)
+        estado(f"El en vivo se cortó; reconectando ({intento}) "
+               f"en {espera} s…")
+        stop_event.wait(espera)
     estado("En vivo detenido" if stop_event.is_set()
            else "La transmisión terminó")
     return {"clips": clips,
             "viendo_segundos": time.monotonic() - inicio,
             "buffer_dir": buffer_dir}
+
+
+# ---------- Rendimiento: GPU si hay, CPU si no (1.16) ----------
+# El dueño pidió que el programa use LOS RECURSOS REALES de la
+# PC: si hay tarjeta gráfica (NVIDIA / Intel QuickSync / AMD),
+# la codificación de video va por la GPU; si no, por el
+# procesador con TODOS sus hilos (-threads 0). La detección se
+# hace UNA vez (probando a codificar un frame de verdad: que
+# el encoder exista en la lista de ffmpeg no garantiza que
+# haya GPU presente) y queda en caché. Si la GPU falla a mitad
+# de un trabajo, _run_video reintenta ese comando en CPU.
+
+_ENCODER_CACHE = None
+
+
+def _encoder_funciona(codec):
+    try:
+        r = subprocess.run(
+            [FFMPEG, "-y", "-v", "error", "-f", "lavfi",
+             "-i", "testsrc2=size=128x72:duration=0.2",
+             "-c:v", codec, "-f", "null", "-"],
+            capture_output=True, timeout=25)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def encoder_video():
+    """(codec, etiqueta_para_el_usuario) del codificador que
+    se va a usar: la GPU si la PC tiene una usable; si no, el
+    procesador. La etiqueta se muestra en el estado del
+    programa ("Usando tu tarjeta gráfica NVIDIA…" / "Usando
+    el procesador…") para que el dueño VEA qué se está usando."""
+    global _ENCODER_CACHE
+    if _ENCODER_CACHE is not None:
+        return _ENCODER_CACHE
+    for codec, etiqueta in (
+            ("h264_nvenc", "tu tarjeta gráfica NVIDIA"),
+            ("h264_qsv", "tu tarjeta gráfica Intel (QuickSync)"),
+            ("h264_amf", "tu tarjeta gráfica AMD")):
+        if _encoder_funciona(codec):
+            _ENCODER_CACHE = (codec, etiqueta)
+            return _ENCODER_CACHE
+    _ENCODER_CACHE = ("libx264", "el procesador")
+    return _ENCODER_CACHE
+
+
+def args_encoder(crf, forzar_cpu=False):
+    """Los argumentos de codificación de video para los
+    comandos de ffmpeg: GPU con su control de calidad
+    equivalente al CRF, o libx264 con todos los hilos."""
+    codec = "libx264" if forzar_cpu else encoder_video()[0]
+    if codec == "libx264":
+        return ["-c:v", "libx264", "-preset", "veryfast",
+                "-crf", str(crf), "-threads", "0"]
+    if codec == "h264_nvenc":
+        return ["-c:v", codec, "-preset", "p4", "-rc", "vbr",
+                "-cq", str(crf), "-threads", "0"]
+    if codec == "h264_qsv":
+        return ["-c:v", codec, "-preset", "veryfast",
+                "-global_quality", str(crf), "-threads", "0"]
+    return ["-c:v", codec, "-quality", "speed", "-rc", "cqp",
+            "-qp_i", str(crf), "-qp_p", str(crf),
+            "-threads", "0"]
+
+
+def _run_video(cmd, **kwargs):
+    """Como _run, pero si el comando codifica con la GPU y
+    falla, lo reintenta UNA vez en CPU (libx264): la GPU
+    nunca puede tumbar un trabajo."""
+    try:
+        return _run(cmd, **kwargs)
+    except Exception:
+        codec = encoder_video()[0]
+        if codec == "libx264" or codec not in cmd:
+            raise
+        # El bloque del encoder va de "-c:v" hasta justo antes
+        # de "-c:a" en todos los comandos del motor.
+        cmd_cpu = list(cmd)
+        j = cmd_cpu.index("-c:v")
+        fin = j
+        while fin < len(cmd_cpu) and cmd_cpu[fin] != "-c:a":
+            fin += 1
+        cmd_cpu[j:fin] = args_encoder(23)
+        return _run(cmd_cpu, **kwargs)
 
 
 # ---------- Visor interno (1.15): VER el video / en vivo ----------
@@ -545,6 +904,14 @@ def extraer_frame_visor(video_path, segundo, out_png, ancho=480):
     carpeta = os.path.dirname(out_png)
     if carpeta:
         os.makedirs(carpeta, exist_ok=True)
+    # Si quedaba un PNG de un frame anterior en la misma ruta,
+    # se borra: si no, un fallo de ffmpeg (que a veces sale
+    # con código 0 sin escribir nada) parecería un éxito con
+    # la imagen vieja.
+    try:
+        os.remove(out_png)
+    except OSError:
+        pass
     segundo = max(0.0, float(segundo))
     cmd = [FFMPEG, "-y", "-v", "error",
            "-ss", f"{segundo:.2f}", "-i", video_path,
@@ -558,6 +925,7 @@ def extraer_frame_visor(video_path, segundo, out_png, ancho=480):
 
 
 _DUR_SEG_CACHE = {}
+_SEG_CURSO_CACHE = {}
 
 
 def _duracion_segmento(ruta):
@@ -581,26 +949,90 @@ def _duracion_segmento(ruta):
     return dur
 
 
+def _segmento_en_curso(ruta):
+    """¿Este segmento lo está escribiendo ffmpeg TODAVÍA?
+
+    Señales: su mtime es de hace menos de 1 s, o su tamaño/mtime
+    cambió entre dos observaciones. El veredicto se cachea ~0.8 s
+    por (ruta, tamaño, mtime) para no dormir en cada refresco del
+    visor. Un segmento cerrado (el monitor se detuvo) deja de
+    estar "en curso" en cuanto su archivo se queda quieto."""
+    try:
+        st = os.stat(ruta)
+    except OSError:
+        return True
+    ahora = time.monotonic()
+    prev = _SEG_CURSO_CACHE.get(ruta)
+    if prev and prev[0] == st.st_size and prev[1] == st.st_mtime \
+            and ahora - prev[2] < 0.8:
+        return prev[3]
+    en_curso = (time.time() - st.st_mtime) < 1.0
+    if not en_curso:
+        if prev and prev[0] == st.st_size and prev[1] == st.st_mtime:
+            en_curso = False  # quieto en dos observaciones separadas
+        else:
+            # Primera observación de este estado del archivo:
+            # segunda lectura tras una pausa corta.
+            time.sleep(0.25)
+            try:
+                st2 = os.stat(ruta)
+                en_curso = st2.st_size != st.st_size \
+                    or st2.st_mtime != st.st_mtime
+            except OSError:
+                en_curso = True
+    if len(_SEG_CURSO_CACHE) > 500:
+        _SEG_CURSO_CACHE.clear()
+    _SEG_CURSO_CACHE[ruta] = (st.st_size, st.st_mtime, ahora, en_curso)
+    return en_curso
+
+
+def _nombres_segmentos_buffer(buffer_dir):
+    """Segmentos del buffer en orden (seg_*.ts del formato nuevo;
+    se aceptan seg_*.mp4 viejos si quedara alguno)."""
+    if not buffer_dir or not os.path.isdir(buffer_dir):
+        return []
+    return sorted(
+        n for n in os.listdir(buffer_dir)
+        if n.startswith("seg_")
+        and (n.endswith(".ts") or n.endswith(".mp4")))
+
+
 def info_buffer_en_vivo(buffer_dir):
     """Lista los segmentos del buffer rodante en orden, cada uno
     con su inicio acumulado (segundos desde el segmento más viejo
-    que queda en el buffer). Devuelve {"segmentos": [...],
-    "total": segundos_totales_del_buffer}."""
+    que queda en el buffer) y su duración MEDIDA con ffprobe —
+    con -c copy los segmentos duran lo que manden los keyframes,
+    no un largo fijo, y el mapeo tiempo→segmento usa esas
+    duraciones reales.
+
+    El último segmento puede estar EN CURSO (ffmpeg escribiendo).
+    Como es MPEG-TS, lo ya escrito SÍ se puede leer: entra en la
+    lista con la duración medida hasta el momento y marcado
+    "en_curso": True, para que los frames del borde salgan de él.
+    Las posiciones nunca pasan de lo medido, así que un salto
+    nunca apunta a material que aún no existe; si el objetivo cae
+    en el segmento en curso, cae sobre su parte ya escrita.
+    Devuelve {"segmentos": [...], "total": segundos utilizables,
+    "hay_en_curso": bool}."""
     segmentos = []
     total = 0.0
-    if buffer_dir and os.path.isdir(buffer_dir):
-        nombres = sorted(
-            n for n in os.listdir(buffer_dir)
-            if n.startswith("seg_") and n.endswith(".mp4"))
-        for nombre in nombres:
-            ruta = os.path.join(buffer_dir, nombre)
-            dur = _duracion_segmento(ruta)
-            if dur <= 0:
-                continue
-            segmentos.append({"nombre": nombre, "ruta": ruta,
-                              "inicio": total, "duracion": dur})
-            total += dur
-    return {"segmentos": segmentos, "total": total}
+    hay_en_curso = False
+    nombres = _nombres_segmentos_buffer(buffer_dir)
+    for i, nombre in enumerate(nombres):
+        ruta = os.path.join(buffer_dir, nombre)
+        es_ultimo = i == len(nombres) - 1
+        en_curso = es_ultimo and _segmento_en_curso(ruta)
+        if en_curso:
+            hay_en_curso = True
+        dur = _duracion_segmento(ruta)
+        if dur <= 0:
+            continue
+        segmentos.append({"nombre": nombre, "ruta": ruta,
+                          "inicio": total, "duracion": dur,
+                          "en_curso": bool(en_curso)})
+        total += dur
+    return {"segmentos": segmentos, "total": total,
+            "hay_en_curso": hay_en_curso}
 
 
 def _segmento_en(segmentos, posicion):
@@ -612,11 +1044,15 @@ def _segmento_en(segmentos, posicion):
 
 def frame_en_buffer(buffer_dir, segundos_atras, out_png, ancho=480):
     """Frame de hace `segundos_atras` segundos contando desde el
-    borde en vivo (el final del buffer). Si se pide más atrás de
-    lo que el buffer alcanza, se devuelve el frame más viejo que
-    haya. Devuelve (out_png, info) con info = {"total",
-    "edad_real", "posicion"}: la edad real puede ser menor que la
-    pedida si el buffer todavía no acumuló tanto tiempo."""
+    borde en vivo (el final del buffer utilizable). Si se pide
+    más atrás de lo que el buffer alcanza, se devuelve el frame
+    más viejo que haya. Devuelve (out_png, info) con info =
+    {"total", "edad_real", "posicion"}: la edad real puede ser
+    menor que la pedida si el buffer todavía no acumuló tanto
+    tiempo. Si el segmento objetivo es el que se está escribiendo,
+    el frame se saca de una COPIA instantánea de su parte ya
+    escrita, para que ffmpeg no lea un archivo que cambia
+    debajo de él."""
     info = info_buffer_en_vivo(buffer_dir)
     total = info["total"]
     if not info["segmentos"] or total <= 0:
@@ -632,16 +1068,70 @@ def frame_en_buffer(buffer_dir, segundos_atras, out_png, ancho=480):
     seg = _segmento_en(info["segmentos"], posicion)
     local = min(posicion - seg["inicio"],
                 max(0.0, seg["duracion"] - 0.1))
-    extraer_frame_visor(seg["ruta"], local, out_png, ancho=ancho)
-    return out_png, {"total": total, "edad_real": edad,
-                     "posicion": posicion}
+    fuente = seg["ruta"]
+    if seg.get("en_curso"):
+        copia = os.path.join(os.path.dirname(out_png),
+                             "_visor_seg_curso.ts")
+        try:
+            shutil.copyfile(seg["ruta"], copia)
+            fuente = copia
+        except OSError:
+            fuente = seg["ruta"]
+        local = min(local, max(0.0, seg["duracion"] - 0.6))
+    # Escalera de intentos (1.16): la duración que mide
+    # ffprobe puede pasar del último frame DECODIFICABLE
+    # (la estima con timestamps, a veces del audio, y la cola
+    # del segmento en curso queda cortada a mitad de un grupo
+    # de frames). Si el punto pedido no da imagen, se retrocede
+    # de a poco dentro del segmento hasta dar con un frame
+    # real; la edad devuelta se recalcula con el punto que SÍ
+    # dio imagen, para que el indicador "Viendo −M:SS" no
+    # mienta.
+    candidatos = []
+    for resta in (0.0, 0.8, 1.6, 2.4, 3.2):
+        c = max(0.0, local - resta)
+        if c not in candidatos:
+            candidatos.append(c)
+    ultimo_error = None
+    for c in candidatos:
+        try:
+            extraer_frame_visor(fuente, c, out_png, ancho=ancho)
+            pos_real = seg["inicio"] + c
+            return out_png, {
+                "total": total,
+                "edad_real": max(0.0, total - pos_real),
+                "posicion": pos_real}
+        except RuntimeError as e:
+            ultimo_error = e
+    # Respaldo: el último segmento COMPLETO distinto del
+    # objetivo, también con escalera hacia su final.
+    completos = [s for s in info["segmentos"]
+                 if not s.get("en_curso")
+                 and s["ruta"] != seg["ruta"]]
+    if completos:
+        ult = completos[-1]
+        for resta in (0.2, 1.0, 1.8, 2.6):
+            c = max(0.0, ult["duracion"] - resta)
+            try:
+                extraer_frame_visor(ult["ruta"], c, out_png,
+                                    ancho=ancho)
+                pos_real = ult["inicio"] + c
+                return out_png, {
+                    "total": total,
+                    "edad_real": max(0.0, total - pos_real),
+                    "posicion": pos_real}
+            except RuntimeError as e:
+                ultimo_error = e
+    raise ultimo_error or RuntimeError(
+        "No se pudo sacar la imagen de ese momento.")
 
 
 def make_clip_desde(input_path, out_dir, desde, clip_seconds=30,
                     vertical=True, watermark_image=None,
                     watermark_frac=0.20,
                     calidad="maxima", patrocinio=None,
-                    nombre="clip_desde_visor"):
+                    nombre="clip_desde_visor",
+                    subtitle_file=None, animacion_sub="completo"):
     """Crea UN clip que empieza (casi) en el segundo `desde` del
     video dado, usando make_clips para el formato final. Primero
     se recorta un tramo temporal que empieza justo en `desde`
@@ -654,22 +1144,33 @@ def make_clip_desde(input_path, out_dir, desde, clip_seconds=30,
     clip_seconds = max(5, int(clip_seconds))
     desde = min(max(0.0, float(desde)), max(0.0, total - 1))
     tmp = os.path.join(out_dir, "_visor_tramo.mp4")
+    # Si el clip lleva subtítulos, se desplazan al tiempo del
+    # tramo (el tramo recortado empieza en 0, el .srt no).
+    sub_final = subtitle_file
+    sub_tmp = None
+    if subtitle_file and os.path.isfile(subtitle_file) \
+            and desde > 0.05:
+        sub_tmp = os.path.join(out_dir, "_subs_tramo.srt")
+        sub_final = _srt_desplazado(subtitle_file, sub_tmp, desde)
     try:
-        _run([FFMPEG, "-y", "-v", "error",
+        _run_video([FFMPEG, "-y", "-v", "error",
               "-ss", f"{desde:.2f}", "-i", input_path,
               "-t", str(clip_seconds),
-              "-c:v", "libx264", "-preset", "veryfast",
+              *args_encoder(23),
               "-c:a", "aac", tmp])
         hechos = make_clips(
             tmp, out_dir, clip_seconds=clip_seconds, clip_count=1,
             vertical=vertical, watermark_image=watermark_image,
             watermark_frac=watermark_frac,
-            calidad=calidad, patrocinio=patrocinio)
+            calidad=calidad, patrocinio=patrocinio,
+            subtitle_file=sub_final, animacion_sub=animacion_sub)
     finally:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
+        for _r in (tmp, sub_tmp):
+            if _r:
+                try:
+                    os.remove(_r)
+                except OSError:
+                    pass
     if not hechos:
         raise RuntimeError("No se pudo crear el clip desde ese punto.")
     n = 1
@@ -757,13 +1258,20 @@ def _dims(vertical, calidad):
 def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                      cam_position="arriba", watermark_image=None,
                      watermark_frac=0.20, progress=None,
-                     calidad="maxima", patrocinio=None):
+                     calidad="maxima", patrocinio=None,
+                     subtitle_file=None, animacion_sub="completo",
+                     cam_esquina="auto", cam_frac=0.33,
+                     cam_rect=None):
     """
-    Modo Gamer: clip vertical 1080x1920. El juego se ve grande y la cámara
-    de la persona va en un cuadrito chiquito, sin estirarse ni aplastarse.
-    La cámara se agarra de la esquina de arriba a la derecha del video,
-    que es donde casi siempre va la cámara en los streams.
-    cam_position: "arriba" o "abajo" (donde va el cuadrito de la cámara).
+    Modo Gamer: clip vertical con layout DIVIDIDO (1.16): el
+    RECUADRO de la facecam del streamer (el rectángulo con
+    borde incrustado en la transmisión) va ARRIBA EN GRANDE
+    a todo el ancho, y el juego ocupa el resto de la
+    pantalla. El recuadro se recorta EXACTO: el detectado
+    por detectar_camara() o el de cam_rect; sin detección,
+    la esquina elegida (cam_esquina) con su tamaño
+    (cam_frac). cam_position: "arriba" o "abajo" (de qué
+    lado va la cámara en el clip).
     """
     os.makedirs(out_dir, exist_ok=True)
     total = video_duration_seconds(input_path)
@@ -778,43 +1286,96 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
         else:
             starts = [last_start * i / (clip_count - 1) for i in range(clip_count)]
 
+    # Texto en pantalla con la animación del modo Gamer (1.16);
+    # hasta la 1.15 los clips Gamer no quemaban subtítulos.
+    sub_name, sub_es_ass = _preparar_subs_animados(
+        subtitle_file, out_dir, animacion_sub, "subs_gamer")
     gw, gh, gcrf = _dims(True, calidad)
-    # Recorte de la cámara con seguimiento de rostro si cv2 está
-    # disponible; si no, el recorte de la esquina de siempre.
-    crop_cam = _crop_camara_seguimiento(input_path, starts[0])
-    cam_w = max(180, gw // 3)
+    # El RECUADRO de la facecam (1.16): manda el rectángulo
+    # EXACTO detectado en el video (el recuadro con borde del
+    # streamer). Si la app ya lo detectó, llega en cam_rect;
+    # si no, en Automática se detecta aquí. Sin detección, la
+    # esquina elegida (o arriba a la derecha) con su tamaño.
+    rect = cam_rect
+    if rect is None and cam_esquina == "auto":
+        det = detectar_camara(input_path)
+        if det.get("encontrada"):
+            rect = det["rect"]
+    if rect:
+        rx, ry, rw, rh = [int(v) for v in rect]
+        crop_cam = f"crop={rw}:{rh}:{rx}:{ry}"
+        aspecto_cam = rh / max(1, rw)
+    else:
+        crop_cam = _crop_camara_seguimiento(
+            input_path, starts[0], esquina=cam_esquina,
+            frac=cam_frac)
+        aspecto_cam = 9 / 16
+        try:
+            r = subprocess.run(
+                [FFPROBE, "-v", "error", "-select_streams", "v:0",
+                 "-show_entries", "stream=width,height",
+                 "-of", "csv=p=0", input_path],
+                capture_output=True, text=True,
+                creationflags=_sin_ventana())
+            pw, ph = r.stdout.strip().split(",")
+            aspecto_cam = int(ph) / max(1, int(pw))
+        except Exception:
+            pass
+    # Layout DIVIDIDO (1.16): la cámara va ARRIBA EN GRANDE
+    # a todo el ancho (o abajo, si se eligió) y el juego
+    # ocupa el resto de la pantalla. Antes la cámara era un
+    # cuadrito chiquito pegado sobre el juego a pantalla
+    # completa — y con un recorte equivocado ni se veía.
+    cam_h = int(gw * aspecto_cam)
+    cam_h = max(int(gh * 0.22), min(int(gh * 0.50), cam_h))
+    cam_h -= cam_h % 2
+    game_h = gh - cam_h
     marca_w = _ancho_marca(gw, watermark_frac)
-    y_cam = "30" if cam_position == "arriba" else "H-h-30"
     clips = []
     for i, start in enumerate(starts):
         out_path = os.path.join(out_dir, f"clip_gamer_{i + 1}.mp4")
+        if cam_position == "abajo":
+            orden = "[game][cam]vstack=inputs=2[concam]"
+        else:
+            orden = "[cam][game]vstack=inputs=2[concam]"
         filter_complex = (
-            f"[0:v]scale={gw}:{gh}:force_original_aspect_ratio=increase,"
-            f"crop={gw}:{gh},setsar=1[base];"
-            f"[0:v]{crop_cam},scale={cam_w}:{cam_w},setsar=1[cam];"
-            f"[base][cam]overlay=(W-w)/2:{y_cam}[concam]"
+            f"[0:v]{crop_cam},scale={gw}:{cam_h}:"
+            f"force_original_aspect_ratio=increase,"
+            f"crop={gw}:{cam_h},setsar=1[cam];"
+            f"[0:v]scale={gw}:{game_h}:"
+            f"force_original_aspect_ratio=increase,"
+            f"crop={gw}:{game_h},setsar=1[game];"
+            + orden
         )
+        ultimo = "concam"
+        if sub_name:
+            filter_complex += (
+                f";[concam]{_filtro_subs(sub_name, sub_es_ass)}[consub]")
+            ultimo = "consub"
         if watermark_image:
             filter_complex += (
                 f";[1:v]scale={marca_w}:-1,format=rgba[marca];"
-                "[concam][marca]overlay=(W-w)/2:H-h-40[out]"
+                f"[{ultimo}][marca]overlay=(W-w)/2:H-h-40[out]"
             )
             inputs = ["-i", input_path, "-i", watermark_image]
         else:
-            filter_complex += ";[concam]null[out]"
+            filter_complex += f";[{ultimo}]null[out]"
             inputs = ["-i", input_path]
+        limite = (["-to", str(start + clip_seconds)] if sub_name
+                  else ["-t", str(clip_seconds)])
+        extra_ts = ["-copyts"] if sub_name else []
         cmd = [
             FFMPEG, "-y",
-            "-ss", f"{start:.2f}",
+            "-ss", f"{start:.2f}", *extra_ts,
             *inputs,
-            "-t", str(clip_seconds),
+            *limite,
             "-filter_complex", filter_complex,
             "-map", "[out]", "-map", "0:a?",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", str(gcrf),
+            *args_encoder(gcrf),
             "-c:a", "aac", "-b:a", "160k",
             out_path,
         ]
-        _run(cmd)
+        _run_video(cmd, cwd=out_dir if sub_name else None)
         clips.append(out_path)
         if progress:
             progress(int((i + 1) / max(1, len(starts)) * 100))
@@ -897,7 +1458,8 @@ def find_best_start(input_path, clip_seconds):
 
 def make_styled_video(input_path, out_dir, estilo="caricatura", vertical=True,
                       calidad="maxima", watermark_image=None,
-                      watermark_frac=0.20, progress=None):
+                      watermark_frac=0.20, progress=None,
+                      subtitle_file=None, animacion_sub="completo"):
     """
     Convierte el video completo a un estilo dibujado, solo con FFmpeg:
     - "caricatura": colores suaves y vivos con bordes marcados.
@@ -928,14 +1490,23 @@ def make_styled_video(input_path, out_dir, estilo="caricatura", vertical=True,
             f"[b]{base},format=gray,edgedetect=low=0.1:high=0.3,negate,format=gbrp[borde];"
             "[color][borde]blend=all_mode=multiply,format=yuv420p[estilo]"
         )
+    # Texto en pantalla con la animación del modo (1.16): se
+    # quema DESPUÉS del efecto de estilo, para que las letras se
+    # lean limpias sobre la caricatura/fotonovela.
+    sub_name, sub_es_ass = _preparar_subs_animados(
+        subtitle_file, out_dir, animacion_sub, "subs_estilo")
+    ultimo = "estilo"
+    if sub_name:
+        estilo_fc += f";[estilo]{_filtro_subs(sub_name, sub_es_ass)}[consub]"
+        ultimo = "consub"
     if watermark_image:
         filter_complex = (
             estilo_fc + ";[1:v]scale=" + str(_ancho_marca(w, watermark_frac)) + ":-1,format=rgba[marca];"
-            "[estilo][marca]overlay=(W-w)/2:H-h-40[out]"
+            f"[{ultimo}][marca]overlay=(W-w)/2:H-h-40[out]"
         )
         inputs = ["-i", input_path, "-i", watermark_image]
     else:
-        filter_complex = estilo_fc + ";[estilo]null[out]"
+        filter_complex = estilo_fc + f";[{ultimo}]null[out]"
         inputs = ["-i", input_path]
     out_path = os.path.join(out_dir, f"video_{estilo}.mp4")
     cmd = [
@@ -943,13 +1514,13 @@ def make_styled_video(input_path, out_dir, estilo="caricatura", vertical=True,
         *inputs,
         "-filter_complex", filter_complex,
         "-map", "[out]", "-map", "0:a?",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
+        *args_encoder(crf),
         "-c:a", "aac", "-b:a", "160k",
         out_path,
     ]
     if progress:
         progress(50)
-    _run(cmd)
+    _run_video(cmd, cwd=out_dir if sub_name else None)
     if progress:
         progress(100)
     return out_path
@@ -958,7 +1529,8 @@ def make_styled_video(input_path, out_dir, estilo="caricatura", vertical=True,
 def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                vertical=True, watermark_image=None, watermark_frac=0.20,
                progress=None,
-               calidad="maxima", subtitle_file=None, patrocinio=None):
+               calidad="maxima", subtitle_file=None, patrocinio=None,
+               animacion_sub="completo"):
     """
     Corta el video en clips repartidos por todo el video.
     - vertical=True  -> 1080x1920 (Reels/TikTok), recorte central a pantalla completa
@@ -1007,22 +1579,20 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
         f"crop={w}:{h},setsar=1"
     )
 
-    sub_name = None
-    if subtitle_file and os.path.isfile(subtitle_file):
-        # Se copia el .srt a la carpeta de salida y se quema en cada clip
-        # con -copyts para que los tiempos cuadren con el video original.
-        import shutil
-        sub_name = "subs_clips.srt"
-        shutil.copy(subtitle_file, os.path.join(out_dir, sub_name))
+    # Texto en pantalla con la animación del modo (1.16): se
+    # prepara el .srt tal cual ("completo") o el .ass animado
+    # ("color"/"apareciendo") en la carpeta de salida y se quema
+    # en cada clip con -copyts para que los tiempos cuadren con
+    # el video original.
+    sub_name, sub_es_ass = _preparar_subs_animados(
+        subtitle_file, out_dir, animacion_sub, "subs_clips")
 
     clips = []
     for i, start in enumerate(starts):
         out_path = os.path.join(out_dir, f"clip_{i + 1}.mp4")
         vf_final = vf
         if sub_name:
-            estilo_sub = ("FontSize=20,PrimaryColour=&HFFFFFF,"
-                          "OutlineColour=&H000000,Outline=2,Alignment=2,MarginV=70")
-            vf_final = vf + f",subtitles={sub_name}:force_style='{estilo_sub}'"
+            vf_final = vf + "," + _filtro_subs(sub_name, sub_es_ass)
         extra_ts = ["-copyts"] if sub_name else []
         if watermark_image:
             # La imagen de marca de agua la sube el usuario del programa.
@@ -1040,7 +1610,7 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                 *limite,
                 "-filter_complex", filter_complex,
                 "-map", "[out]", "-map", "0:a?",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
+                *args_encoder(crf),
                 "-c:a", "aac", "-b:a", "160k",
                 out_path,
             ]
@@ -1052,11 +1622,11 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                 "-i", input_path,
                 *limite,
                 "-vf", vf_final,
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
+                *args_encoder(crf),
                 "-c:a", "aac", "-b:a", "160k",
                 out_path,
             ]
-        _run(cmd, cwd=out_dir if sub_name else None)
+        _run_video(cmd, cwd=out_dir if sub_name else None)
         clips.append(out_path)
         if progress:
             progress(30 + int(70 * (i + 1) / len(starts)))
@@ -1388,17 +1958,273 @@ def make_podcast_preview_drawn(out_png, angulo="mitad", size=None,
     return out_png
 
 
-def _crop_camara_seguimiento(input_path, segundo=0.0):
-    """Expresión de crop para el cuadrito de la cámara, con seguimiento
-    de rostro cuando se puede.
+# ---------- Cámara (facecam) de Gamer: detección y zona (1.16) --
+# El dueño probó con SU video real y el programa "no identificó
+# la cámara": el detector viejo miraba UN solo frame y, si
+# fallaba, caía en silencio a la esquina de siempre. Ahora:
+# - detectar_camara() prueba VARIOS frames (10/30/50/70% del
+#   video) y puntúa las CUATRO esquinas por las caras que
+#   encuentra en cada una (con cv2/Haar si está disponible).
+# - Si no la encuentra, NO hay silencio: la app avisa en
+#   pantalla qué pasó y el usuario puede ELEGIR la esquina y
+#   el tamaño a mano; la previsualización real muestra el
+#   recuadro marcado con ESA zona, y la producción usa la
+#   misma zona (antes la previa marcaba una zona y el motor
+#   recortaba otra).
 
-    Si OpenCV (cv2) está disponible, se saca un cuadro del video y se
-    busca la cara con el detector Haar; el recorte se centra en la cara
-    encontrada. Si cv2 no está o no se encuentra cara, se devuelve el
-    recorte de siempre: la esquina de arriba a la derecha, que es donde
-    casi siempre va la cámara en los streams. Nunca lanza error.
+ESQUINAS_CAMARA = {
+    "sup_der": "arriba a la derecha",
+    "sup_izq": "arriba a la izquierda",
+    "inf_der": "abajo a la derecha",
+    "inf_izq": "abajo a la izquierda",
+}
+
+
+def _rect_esquina(W, H, esquina, frac):
+    """(x, y, w, h) de la zona de la cámara en una esquina,
+    con el tamaño `frac` (fracción de cada lado)."""
+    w = max(16, int(W * frac))
+    h = max(16, int(H * frac))
+    x = W - w if esquina.endswith("der") else 0
+    y = H - h if esquina.startswith("inf") else 0
+    return (x, y, w, h)
+
+
+def detectar_camara(input_path):
+    """Busca el RECUADRO de la facecam del streamer dentro
+    del video (1.16, aclaración del dueño): NO es una webcam
+    del usuario ni una cara suelta en el juego — es el
+    rectángulo CON BORDE PROPIO que la transmisión trae
+    incrustado en una esquina, con la persona hablando
+    dentro. El juego está lleno de caras falsas que confunden
+    a un detector de rostros sobre el frame completo; por eso
+    aquí manda el BORDE del recuadro:
+
+    - Se miran varios frames (15/40/65% del video).
+    - Para cada esquina y varios tamaños/aspectos candidatos
+      se mide la fuerza de los bordes INTERNOS del candidato
+      (la línea de abajo y la del lado) en un mapa de bordes.
+    - El puntaje de un candidato es el MÍNIMO entre frames:
+      el borde de la facecam está QUIETO siempre en el mismo
+      sitio; los bordes del juego se mueven y se caen.
+    - Si cv2 está disponible, una cara dentro del recuadro
+      ganador suma confirmación (nunca al revés: una cara
+      fuera de un recuadro no cuenta).
+
+    Devuelve {"encontrada", "esquina", "rect": (x, y, w, h)
+    en píxeles del video fuente o None, "detalle"}.
+    Nunca lanza error."""
+    resultado = {
+        "encontrada": False, "esquina": None, "rect": None,
+        "detalle": "No detecté el recuadro de la cámara en "
+                   "el video."}
+    try:
+        from PIL import Image, ImageFilter, ImageStat
+        total = 0.0
+        try:
+            total = video_duration_seconds(input_path)
+        except Exception:
+            pass
+        momentos = [0.5]
+        if total > 4:
+            momentos = [total * f for f in (0.15, 0.4, 0.65)]
+        import tempfile
+        fd, tmp_png = tempfile.mkstemp(suffix=".png")
+        os.close(fd)
+        AN = 480  # ancho de análisis
+        mapas = []       # (bordes, W, H) por frame
+        W = H = 0
+        try:
+            for segundo in momentos:
+                _run([FFMPEG, "-y", "-v", "error",
+                      "-ss", f"{segundo:.2f}", "-i", input_path,
+                      "-frames:v", "1", tmp_png])
+                with Image.open(tmp_png) as im:
+                    frame = im.convert("L")
+                W0, H0 = frame.size
+                if W0 > AN:
+                    frame = frame.resize(
+                        (AN, max(1, int(H0 * AN / W0))),
+                        Image.LANCZOS)
+                W, H = frame.size
+                mapas.append(frame.filter(ImageFilter.FIND_EDGES))
+        finally:
+            try:
+                os.remove(tmp_png)
+            except OSError:
+                pass
+        if not mapas or W < 60 or H < 60:
+            return resultado
+
+        # Evidencia de borde por frame: el mapa de bordes se
+        # "engorda" ±2 px (máximo con copias desplazadas) y
+        # se binariza. El puntaje de una LÍNEA es su
+        # CONTINUIDAD: qué fracción de la línea tiene borde
+        # fuerte. Un borde de recuadro es una recta continua
+        # de lado a lado (~1.0); el contorno de una cara o del
+        # juego solo cruza la línea a pedazos, y encima se
+        # MUEVE entre frames (el mínimo entre frames lo mata;
+        # el borde del recuadro no se mueve nunca).
+        from PIL import ImageChops
+
+        def desplazar(im, dx, dy):
+            return ImageChops.offset(im, dx, dy)
+
+        def binario(mapa):
+            gordo = mapa
+            for dx, dy in ((2, 0), (-2, 0), (0, 2), (0, -2),
+                           (1, 1), (-1, -1), (1, -1), (-1, 1)):
+                gordo = ImageChops.lighter(
+                    gordo, desplazar(mapa, dx, dy))
+            return gordo.point(lambda v: 255 if v >= 60 else 0)
+
+        binarios = [binario(m) for m in mapas]
+
+        def linea_h(b, x, y, w):
+            x0 = max(0, x); x1 = min(b.width, x + w)
+            y = max(0, min(b.height - 1, y))
+            if x1 <= x0:
+                return 0.0
+            return ImageStat.Stat(
+                b.crop((x0, y, x1, y + 1))).mean[0] / 255
+
+        def linea_v(b, x, y, h):
+            y0 = max(0, y); y1 = min(b.height, y + h)
+            x = max(0, min(b.width - 1, x))
+            if y1 <= y0:
+                return 0.0
+            return ImageStat.Stat(
+                b.crop((x, y0, x + 1, y1))).mean[0] / 255
+
+        def puntaje(x, y, w, h, esquina):
+            # Bordes INTERNOS siempre; los de afuera también
+            # cuando el recuadro está separado de la esquina.
+            valores = []
+            for b in binarios:
+                lineas = []
+                if esquina.endswith("izq"):
+                    lineas.append(linea_v(b, x + w, y, h))
+                    if x >= 4:
+                        lineas.append(linea_v(b, x, y, h))
+                else:
+                    lineas.append(linea_v(b, x, y, h))
+                    if x + w <= b.width - 4:
+                        lineas.append(linea_v(b, x + w, y, h))
+                if esquina.startswith("sup"):
+                    lineas.append(linea_h(b, x, y + h, w))
+                    if y >= 4:
+                        lineas.append(linea_h(b, x, y, w))
+                else:
+                    lineas.append(linea_h(b, x, y, w))
+                    if y + h <= b.height - 4:
+                        lineas.append(linea_h(b, x, y + h, w))
+                valores.append(sum(lineas) / len(lineas))
+            return min(valores) if valores else 0.0
+
+        mejor = None  # (puntaje, esquina, x, y, w, h)
+        for esquina in ESQUINAS_CAMARA:
+            for wfrac in (0.20, 0.24, 0.28, 0.32, 0.36, 0.40,
+                          0.44, 0.48):
+                w = int(W * wfrac)
+                for aspecto in (0.5625, 0.75, 1.0):
+                    h = int(w * aspecto)
+                    if h >= H * 0.95 or w >= W * 0.95:
+                        continue
+                    # El recuadro casi nunca está pegado al
+                    # borde del frame: se prueban márgenes.
+                    for margen in (0, 4, 8, 12, 16, 20):
+                        x = (W - w - margen
+                             if esquina.endswith("der")
+                             else margen)
+                        y = (H - h - margen
+                             if esquina.startswith("inf")
+                             else margen)
+                        p = puntaje(x, y, w, h, esquina)
+                        if mejor is None or p > mejor[0]:
+                            mejor = (p, esquina, x, y, w, h)
+        if mejor is None or mejor[0] < 0.55:
+            return resultado
+        p, esquina, x, y, w, h = mejor
+        # Del tamaño de análisis al tamaño real del video.
+        W0 = H0 = 0
+        try:
+            r = subprocess.run(
+                [FFPROBE, "-v", "error", "-select_streams", "v:0",
+                 "-show_entries", "stream=width,height",
+                 "-of", "csv=p=0", input_path],
+                capture_output=True, text=True,
+                creationflags=_sin_ventana())
+            partes = r.stdout.strip().split(",")
+            W0, H0 = int(partes[0]), int(partes[1])
+        except Exception:
+            W0, H0 = W, H
+        sx, sy = W0 / W, H0 / H
+        rect = (int(x * sx), int(y * sy), int(w * sx),
+                int(h * sy))
+        detalle = (f"Recuadro de la cámara detectado "
+                   f"{ESQUINAS_CAMARA[esquina]} (su borde se "
+                   f"mantiene en varios momentos del video).")
+        # Confirmación extra si hay cv2: una cara DENTRO del
+        # recuadro (fuera de él no cuenta para nada).
+        try:
+            import cv2
+            fd, tmp3 = tempfile.mkstemp(suffix=".png")
+            os.close(fd)
+            try:
+                _run([FFMPEG, "-y", "-v", "error",
+                      "-ss", f"{momentos[len(momentos) // 2]:.2f}",
+                      "-i", input_path, "-frames:v", "1", tmp3])
+                fr = cv2.imread(tmp3)
+                if fr is not None:
+                    gris = cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY)
+                    casc = cv2.CascadeClassifier(
+                        cv2.data.haarcascades
+                        + "haarcascade_frontalface_default.xml")
+                    rx, ry, rw, rh = rect
+                    for (fx, fy, fw, fh) in casc.detectMultiScale(
+                            gris, 1.1, 5, minSize=(40, 40)):
+                        if rx <= fx + fw / 2 <= rx + rw \
+                                and ry <= fy + fh / 2 <= ry + rh:
+                            detalle = (
+                                f"Recuadro de la cámara "
+                                f"detectado "
+                                f"{ESQUINAS_CAMARA[esquina]}, "
+                                f"con la persona dentro.")
+                            break
+            finally:
+                try:
+                    os.remove(tmp3)
+                except OSError:
+                    pass
+        except Exception:
+            pass
+        resultado.update({"encontrada": True,
+                          "esquina": esquina, "rect": rect,
+                          "detalle": detalle})
+        return resultado
+    except Exception:
+        return resultado
+
+
+def _crop_camara_seguimiento(input_path, segundo=0.0,
+                             esquina="auto", frac=0.33):
+    """Expresión de crop para el cuadrito de la cámara.
+
+    - esquina elegida a mano (sup_der/sup_izq/inf_der/inf_izq):
+      se recorta ESA esquina con el tamaño frac, sin adivinar.
+    - "auto": con cv2 se busca la cara en el frame y el
+      recorte se centra en ella (seguimiento); si no hay cv2
+      o no hay cara, se usa la esquina de arriba a la derecha
+      con el tamaño frac (la app avisa de esto en pantalla).
+    Nunca lanza error.
     """
-    defecto = "crop=iw/3:ih/3:iw-iw/3:0"
+    if esquina in ESQUINAS_CAMARA:
+        w = f"iw*{frac:.3f}"
+        h = f"ih*{frac:.3f}"
+        x = f"iw-{w}" if esquina.endswith("der") else "0"
+        y = f"ih-{h}" if esquina.startswith("inf") else "0"
+        return f"crop={w}:{h}:{x}:{y}"
+    defecto = f"crop=iw*{frac:.3f}:ih*{frac:.3f}:iw-iw*{frac:.3f}:0"
     try:
         import cv2
     except Exception:
@@ -1469,7 +2295,8 @@ def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                        angulo="mitad", watermark_image=None,
                        watermark_frac=0.20, progress=None,
                        calidad="maxima", subtitle_file=None,
-                       vertical=False, patrocinio=None):
+                       vertical=False, patrocinio=None,
+                       animacion_sub="completo"):
     """Modo Podcast con ÁNGULO elegible y orientación elegible.
 
     La orientación manda: vertical=True sale en vertical (redes
@@ -1519,11 +2346,8 @@ def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
     inset_h = inset_w * 9 // 16 if not vertical else inset_w * 16 // 9
     inset_h = min(inset_h, h // 3)
 
-    sub_name = None
-    if subtitle_file and os.path.isfile(subtitle_file):
-        import shutil
-        sub_name = "subs_podcast.srt"
-        shutil.copy(subtitle_file, os.path.join(out_dir, sub_name))
+    sub_name, sub_es_ass = _preparar_subs_animados(
+        subtitle_file, out_dir, animacion_sub, "subs_podcast")
 
     clips = []
     for i, start in enumerate(starts):
@@ -1565,11 +2389,7 @@ def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
             )
         ultimo = "comp"
         if sub_name:
-            estilo_sub = ("FontSize=20,PrimaryColour=&HFFFFFF,"
-                          "OutlineColour=&H000000,Outline=2,Alignment=2,"
-                          "MarginV=70")
-            fc += (f";[comp]subtitles={sub_name}:"
-                   f"force_style='{estilo_sub}'[consub]")
+            fc += f";[comp]{_filtro_subs(sub_name, sub_es_ass)}[consub]"
             ultimo = "consub"
         inputs = ["-i", input_path]
         if watermark_image:
@@ -1589,11 +2409,11 @@ def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
             *limite,
             "-filter_complex", fc,
             "-map", "[out]", "-map", "0:a?",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
+            *args_encoder(crf),
             "-c:a", "aac", "-b:a", "160k",
             out_path,
         ]
-        _run(cmd, cwd=out_dir if sub_name else None)
+        _run_video(cmd, cwd=out_dir if sub_name else None)
         clips.append(out_path)
         if progress:
             progress(30 + int(70 * (i + 1) / len(starts)))
@@ -1792,13 +2612,13 @@ def agregar_patrocinio(clip_path, patro):
         "-loop", "1", "-framerate", "30", "-i", logo,
         "-filter_complex", fc,
         "-map", "[out]", "-map", "0:a?",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+        *args_encoder(18),
         "-c:a", "copy",
         "-t", f"{dur:.2f}",
         tmp_path,
     ]
     try:
-        _run(cmd)
+        _run_video(cmd)
         os.replace(tmp_path, clip_path)
     except Exception:
         try:
@@ -1837,13 +2657,19 @@ def extraer_frame(video_path, out_png, segundo=1.0):
     return out_png
 
 
-def rect_zona_camara(src_w, src_h):
-    """Zona de la cámara en el video fuente: la misma que recorta el
-    motor al producir (esquina superior derecha, mitad x mitad)."""
-    return (src_w // 2, 0, src_w // 2, src_h // 2)
+def rect_zona_camara(src_w, src_h, esquina="auto", frac=0.33):
+    """Zona de la cámara en el video fuente: LA MISMA que
+    recorta el motor al producir (1.16): la esquina elegida
+    (o arriba a la derecha en automático) con el tamaño
+    elegido. Antes la previa marcaba una zona y el motor
+    recortaba otra."""
+    if esquina not in ESQUINAS_CAMARA:
+        esquina = "sup_der"
+    return _rect_esquina(src_w, src_h, esquina, frac)
 
 
-def make_real_preview(video_path, out_png):
+def make_real_preview(video_path, out_png, esquina="auto",
+                      frac=0.33, rect=None):
     """Arma la previsualización REAL de Gamer/Podcast, sin muñecos:
 
     ARRIBA: "Previsualización de la cámara" — el recorte de la zona
@@ -1865,7 +2691,13 @@ def make_real_preview(video_path, out_png):
         except OSError:
             pass
     W, H = frame.size
-    fx, fy, fw, fh = rect_zona_camara(W, H)
+    if rect:
+        # El recuadro EXACTO detectado (viene en píxeles del
+        # video completo; el frame de la previa es el video
+        # completo, así que coinciden).
+        fx, fy, fw, fh = [int(v) for v in rect]
+    else:
+        fx, fy, fw, fh = rect_zona_camara(W, H, esquina, frac)
     camara = frame.crop((fx, fy, fx + fw, fy + fh))
     ANCHO = 720
 

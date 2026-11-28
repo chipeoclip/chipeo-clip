@@ -31,7 +31,7 @@ try:
 except Exception:  # si faltara el motor, el resto del programa abre igual
     fruti_engine = None
 
-VERSION = "1.15"
+VERSION = "1.16"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -258,6 +258,20 @@ POSICIONES_PATRO = ("abajo-derecha", "abajo-izquierda",
 # tamaño mínimo que pidió el dueño; "Normal" es el de siempre.
 _MARCA_TAMANOS = {"Muy pequeña": 0.07, "Pequeña": 0.12,
                   "Normal": 0.20, "Grande": 0.30}
+
+# Cámara de Gamer EN el video fuente (1.16): esquina elegible
+# y tamaño del recorte, con su texto en español para la
+# pantalla y su clave para el motor.
+_ESQUINA_TXT_A_CLAVE = {
+    "Automática": "auto",
+    "Arriba a la derecha": "sup_der",
+    "Arriba a la izquierda": "sup_izq",
+    "Abajo a la derecha": "inf_der",
+    "Abajo a la izquierda": "inf_izq",
+}
+_ESQUINA_CLAVE_A_TXT = {v: k for k, v in _ESQUINA_TXT_A_CLAVE.items()}
+_CAM_TAMANOS = {"Chica": 0.25, "Normal": 0.33, "Grande": 0.45}
+_CAM_TAMANO_TXT = {v: k for k, v in _CAM_TAMANOS.items()}
 
 
 def agregar_patrocinador(nombre, enlace, logo="", ruta_patrocinios=None,
@@ -910,6 +924,15 @@ def _estado_modo_nuevo(texto=""):
             "formato": "vertical", "calidad": "maxima",
             "cam_pos": "arriba", "angulo": "mitad", "marca": None,
             "marca_frac": 0.20,
+            # Texto en pantalla por modo (1.16): interruptor y
+            # animación propios de CADA modo.
+            "texto_si": True, "texto_anim": "color",
+            # Cámara de Gamer (1.16): esquina/tamaño del
+            # recorte en el video fuente, último aviso de
+            # detección y resultados con miniaturas (1.16).
+            "cam_esquina": "auto", "cam_frac": 0.33,
+            "cam_info": "", "cam_para": None,
+            "clips_resultado": [],
             "live_tiempo": "", "clips_live": [], "visor": None}
 
 
@@ -1071,12 +1094,25 @@ class VisorVideo:
 
     - Video (archivo local o link ya descargado por el modo): se
       reproduce desde el archivo; el reloj avanza con after() y
-      los botones saltan -30 s, -5 min, -30 min o +30 s.
+      los botones saltan -30 s, -5 min, -30 min. (El botón de
+      +30 s hacia adelante se quitó en la 1.16: el dueño nunca
+      lo pidió.)
     - En vivo: se alimenta del buffer rodante del monitor_live
-      (segmentos en <clips del modo>/_buffer_en_vivo, últimos 35
-      min). Muestra el borde en vivo y los mismos saltos hacia
-      atrás dentro de lo que el buffer haya acumulado; el salto
-      máximo real es el tiempo que el monitor lleva viendo.
+      (segmentos MPEG-TS en <clips del modo>/_buffer_en_vivo,
+      últimos 35 min; el .ts se lee a medio escribir, así la
+      primera imagen llega en segundos, no al minuto). Muestra el
+      borde en vivo y los mismos saltos hacia atrás dentro de lo
+      que el buffer haya acumulado; el salto máximo real es el
+      tiempo que el monitor lleva viendo. Si un salto pide más
+      de lo que el buffer tiene, el visor lo DICE en su barra de
+      estado ("Llevas 0:15 viendo; el salto de 5 min funciona
+      cuando hayan pasado 5:00") en vez de fallar en silencio, y
+      el indicador de posición muestra "Viendo −M:SS del en
+      vivo" cuando se está viendo para atrás, o "En vivo
+      (borde)" cuando se está en el borde. Mientras no hay
+      imagen, la barra de estado cuenta qué está pasando
+      (conectando / esperando la primera imagen / error del
+      monitor, en español).
     - "Crear clip desde aquí" crea el clip desde el punto que se
       está viendo (en archivo, desde 15 s antes del punto; en
       vivo, desde el punto en el buffer).
@@ -1096,9 +1132,20 @@ class VisorVideo:
         s = max(0, int(segundos))
         return f"{s // 3600}:{(s % 3600) // 60:02d}:{s % 60:02d}"
 
-    def __init__(self, app, modo):
+    @staticmethod
+    def _fmt_ms(segundos):
+        """M:SS (0:30, 5:00, 30:00): el formato de los avisos y
+        del indicador "Viendo −M:SS del en vivo"."""
+        s = max(0, int(round(segundos)))
+        return f"{s // 60}:{s % 60:02d}"
+
+    def __init__(self, app, modo, fuente_directa=None):
         self.app = app
         self.modo = modo
+        # fuente_directa (1.16): el visor se abre SOBRE un
+        # archivo concreto (un clip de los resultados con su
+        # botón Ver), no sobre la fuente del modo.
+        self.fuente_directa = fuente_directa
         self.est = app._estado_modo(modo)
         self.cerrado = False
         self.reproduciendo = True
@@ -1112,15 +1159,27 @@ class VisorVideo:
         self.buffer_dir = None
         self._extrayendo = False
         self._foto = None
+        # Reproducción fluida de archivos (1.16): canal de
+        # frames pre-extraídos por UN ffmpeg continuo.
+        self._pipe_dir = None
+        self._pipe_proc = None
+        self._pipe_fps = 12
+        self._pipe_idx = -1
+        self._pipe_disponibles = 0
+        self._pipe_ultima_lista = 0.0
+        self._ultimo_tick = None
         self._hilo_clip = None
         self._tick_id = None
+        self._t_apertura = time.monotonic()
         carpeta = os.path.join(app._carpeta_clips(), modo)
         os.makedirs(carpeta, exist_ok=True)
         self._frame_png = os.path.join(carpeta, "_visor_frame.png")
 
         win = tk.Toplevel(app)
         self.win = win
-        win.title(f"Ver · {self._NOMBRES.get(modo, modo)}")
+        win.title(f"Ver · {self._NOMBRES.get(modo, modo)}"
+                  if not fuente_directa else
+                  f"Ver · {os.path.basename(fuente_directa)}")
         win.configure(bg=BG)
         win.geometry("540x560")
         win.protocol("WM_DELETE_WINDOW", self.cerrar)
@@ -1142,8 +1201,11 @@ class VisorVideo:
             fila, text="⏸ Pausa", bg=PANEL, fg=TEXTO, relief="flat",
             command=self._play_pausa)
         self.btn_play.pack(side="left")
+        # SOLO los saltos que el dueño dictó: para atrás. El de
+        # +30 s hacia adelante se quitó en la 1.16 ("Yo no te
+        # mandé a poner eso").
         for texto, delta in [("⏪ 30 s", -30), ("⏪ 5 min", -300),
-                             ("⏪ 30 min", -1800), ("⏩ 30 s", 30)]:
+                             ("⏪ 30 min", -1800)]:
             tk.Button(fila, text=texto, bg=PANEL, fg=TEXTO,
                       relief="flat",
                       command=lambda d=delta: self._saltar(d)).pack(
@@ -1187,12 +1249,44 @@ class VisorVideo:
         tk.Button(fila2, text="Cerrar", bg=PANEL, fg=TEXTO,
                   relief="flat",
                   command=self.cerrar).pack(side="left", padx=(8, 0))
+        # Marcar tramo (1.16): mientras se VE el video (en
+        # cualquier modo, también con el trabajo de fondo
+        # corriendo), se marca el inicio y el fin del tramo
+        # bueno y se crea el clip EXACTO de ahí a ahí, con el
+        # acabado del modo. Si solo se marca el inicio, el clip
+        # dura lo configurado en el modo desde ese punto.
+        self.marca_inicio = None
+        self.marca_fin = None
+        fila_marca = tk.Frame(win, bg=BG)
+        fila_marca.pack(fill="x", padx=12, pady=(8, 2))
+        tk.Button(fila_marca, text="🚩 Marcar inicio", bg=PANEL,
+                  fg=TEXTO, relief="flat",
+                  command=self._marcar_inicio).pack(side="left")
+        tk.Button(fila_marca, text="🏁 Marcar fin", bg=PANEL,
+                  fg=TEXTO, relief="flat",
+                  command=self._marcar_fin).pack(side="left",
+                                                 padx=(6, 0))
+        self.btn_clip_marcado = tk.Button(
+            fila_marca, text="🎬 Crear clip con lo marcado",
+            bg=AZUL_OSCURO, fg="white", relief="flat",
+            font=("Segoe UI", 10, "bold"),
+            command=self._crear_clip_marcado)
+        self.btn_clip_marcado.pack(side="left", padx=(6, 0))
+        self.lbl_marcas = tk.Label(
+            win, text="Sin marcas todavía: mientras ves, marca "
+                      "el inicio (y el fin, si quieres) del "
+                      "tramo bueno.", bg=BG, fg=SUAVE,
+            font=("Segoe UI", 9))
+        self.lbl_marcas.pack(anchor="w", padx=12)
         self._preparar()
         self._bucle()
 
     # ---------- Preparación según la fuente del modo ----------
     def _preparar(self):
         app = self.app
+        if getattr(self, "fuente_directa", None):
+            self._adoptar_archivo(self.fuente_directa)
+            return
         tipo, fuente = app._fuente_para_visor(self.modo)
         if self.modo == "envivo" and fuente:
             self.es_vivo = True
@@ -1213,56 +1307,222 @@ class VisorVideo:
                          "botones y crea el clip desde ahí.")
             return
         if tipo == "archivo" and fuente:
-            self.fuente = fuente
-
-            def leer_duracion():
-                try:
-                    self.duracion = clip_engine.video_duration_seconds(
-                        fuente)
-                except Exception:
-                    self.duracion = 0.0
-
-            threading.Thread(target=leer_duracion, daemon=True).start()
-            self.lbl_estado.config(
-                text="Viendo el video de este modo. Echa para "
-                     "atrás con los botones y crea el clip desde "
-                     "el momento que quieras.")
+            self._adoptar_archivo(fuente)
             return
         self.reproduciendo = False
         self.btn_play.config(state="disabled")
         self.btn_clip.config(state="disabled")
+        self.btn_clip_marcado.config(state="disabled")
+        hilo = self.est.get("hilo")
+        trabajando = hilo is not None and hilo.is_alive()
         if tipo == "link":
             self.lbl_img.config(text="Sin video todavía")
-            self.lbl_estado.config(
-                text="Este video todavía no está en tu "
-                     "computadora. Dale a CREAR en este modo para "
-                     "bajarlo y después podrás verlo aquí.")
+            if trabajando:
+                # El modo está generando/analizando AHORA: el
+                # visor se queda esperando y adopta el video solo
+                # en cuanto esté en la computadora (ver _bucle),
+                # sin detener el trabajo de fondo.
+                self.lbl_estado.config(
+                    text="Este modo está trabajando ahora: el "
+                         "video se verá aquí en cuanto esté en "
+                         "tu computadora, sin detener el trabajo.")
+            else:
+                self.lbl_estado.config(
+                    text="Este video todavía no está en tu "
+                         "computadora. Dale a CREAR en este modo "
+                         "para bajarlo y después podrás verlo "
+                         "aquí.")
         else:
             self.lbl_img.config(text="Sin video todavía")
             self.lbl_estado.config(
                 text="Primero pega un link o elige un archivo "
                      "en este modo, y después ábrelo aquí con Ver.")
 
+    def _adoptar_archivo(self, fuente):
+        """El visor toma este archivo como su video: lee su
+        duración en un hilo y habilita los controles. Lo usa
+        _preparar y también el bucle cuando el trabajo de fondo
+        del modo termina de bajar el video (el visor lo adopta
+        solo, sin cerrarse ni detener el trabajo)."""
+        self.fuente = fuente
+        self.reproduciendo = True
+        self.btn_play.config(state="normal", text="⏸ Pausa")
+        self.btn_clip.config(state="normal")
+        self.btn_clip_marcado.config(state="normal")
+
+        def leer_duracion():
+            try:
+                self.duracion = clip_engine.video_duration_seconds(
+                    fuente)
+            except Exception:
+                self.duracion = 0.0
+
+        threading.Thread(target=leer_duracion, daemon=True).start()
+        self.lbl_estado.config(
+            text="Viendo el video de este modo. Echa para "
+                 "atrás con los botones y crea el clip desde "
+                 "el momento que quieras.")
+        self._iniciar_pipeline()
+
+    # ---------- Reproducción fluida de archivos (1.16) -------
+    # Antes el visor sacaba UN frame por proceso de ffmpeg
+    # cada ~350 ms: con un video local se veía "pausado", como
+    # fotos sueltas (~2-3 fps). Ahora, al adoptar un archivo,
+    # UN SOLO ffmpeg continuo va dejando los frames ya
+    # extraídos a 12 fps en una carpeta temporal, y el bucle
+    # solo PINTA el frame que toca según el reloj: la
+    # reproducción se ve moviéndose de verdad. La extracción
+    # va por delante de la reproducción (a 480 px, ffmpeg
+    # extrae mucho más rápido que el tiempo real).
+    def _iniciar_pipeline(self):
+        self._detener_pipeline()
+        if not self.fuente or self.es_vivo:
+            return
+        import tempfile
+        try:
+            self._pipe_dir = tempfile.mkdtemp(
+                prefix="chipeo_visor_")
+            patron = os.path.join(self._pipe_dir, "f_%06d.jpg")
+            cmd = [clip_engine.FFMPEG, "-y", "-v", "error",
+                   "-i", self.fuente,
+                   "-vf", f"fps={self._pipe_fps},"
+                          f"scale={self.ANCHO}:-2,setsar=1",
+                   "-q:v", "5", "-t", "1800", patron]
+            self._pipe_proc = subprocess.Popen(
+                cmd, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL)
+            self._pipe_idx = -1
+            self._pipe_disponibles = 0
+        except Exception:
+            self._pipe_dir = None
+            self._pipe_proc = None
+
+    def _detener_pipeline(self):
+        if self._pipe_proc is not None:
+            try:
+                self._pipe_proc.terminate()
+            except Exception:
+                pass
+            self._pipe_proc = None
+        if self._pipe_dir:
+            import shutil
+            shutil.rmtree(self._pipe_dir, ignore_errors=True)
+            self._pipe_dir = None
+
+    def _mostrar_frame_pipeline(self):
+        """Pinta el frame pre-extraído que toca según el
+        reloj. Si el extractor aún no llegó a ese frame,
+        pinta el último que tenga (la imagen se queda un
+        instante y sigue cuando el extractor lo alcanza)."""
+        if not self._pipe_dir:
+            return False
+        ahora = time.monotonic()
+        if ahora - self._pipe_ultima_lista > 0.4:
+            self._pipe_ultima_lista = ahora
+            try:
+                self._pipe_disponibles = len(
+                    os.listdir(self._pipe_dir))
+            except OSError:
+                pass
+        idx = int(self.reloj * self._pipe_fps)
+        if self._pipe_disponibles:
+            idx = min(idx, self._pipe_disponibles - 1)
+        if idx < 0 or idx == self._pipe_idx:
+            return True
+        ruta = os.path.join(self._pipe_dir,
+                            f"f_{idx + 1:06d}.jpg")
+        if not os.path.isfile(ruta):
+            return True
+        try:
+            from PIL import Image, ImageTk
+            with Image.open(ruta) as im:
+                im = im.convert("RGB")
+                im.thumbnail((self.ANCHO, self.ALTO))
+                self._foto = ImageTk.PhotoImage(im)
+            self.lbl_img.config(image=self._foto, text="")
+            self._pipe_idx = idx
+            self.lbl_tiempo.config(
+                text=f"{self._fmt(self.reloj)} / "
+                     f"{self._fmt(self.duracion)}")
+        except Exception:
+            pass
+        return True
+
+    def _reintentar_fuente(self):
+        """Sin video todavía (modo de archivo): cada ~1 s se
+        revisa si el trabajo de fondo ya dejó el video en la
+        carpeta del modo, y si apareció, el visor lo adopta."""
+        self._reintentos = getattr(self, "_reintentos", 0) + 1
+        if self._reintentos % 3:
+            return
+        tipo, fuente = self.app._fuente_para_visor(self.modo)
+        if tipo == "archivo" and fuente:
+            self._adoptar_archivo(fuente)
+
     # ---------- Reproducción por frames ----------
+    def _actualizar_estado_espera(self):
+        """En vivo SIN imagen todavía (1.16): la barra de estado
+        dice QUÉ está pasando, en vivo, en vez de un "Cargando…"
+        eterno: conectando, ya conectado esperando la primera
+        imagen (con los segundos que van), o el error del
+        monitor en español si no se pudo conectar."""
+        error = self.est.get("live_error")
+        if error:
+            self.lbl_img.config(text="No se pudo conectar")
+            self.lbl_estado.config(
+                text=f"No se pudo conectar con ese en vivo: {error}")
+            return
+        crudo = self.est.get("live_estado") or ""
+        van = int(time.monotonic() - self._t_apertura)
+        if crudo.startswith("Viendo"):
+            texto = ("Ya conectado, esperando la primera imagen "
+                     f"(van {van} s)…")
+        elif crudo:
+            texto = crudo if crudo.endswith("…") else crudo + "…"
+        else:
+            texto = "Conectando con el en vivo…"
+        self.lbl_estado.config(text=texto)
+
     def _bucle(self):
         if self.cerrado:
             return
+        # El reloj avanza por TIEMPO REAL transcurrido entre
+        # ticks (1.16), no por un paso fijo: así la velocidad
+        # de reproducción es la del video aunque el tick sea
+        # más rápido para pintar más frames por segundo.
+        ahora = time.monotonic()
+        dt = 0.0 if self._ultimo_tick is None \
+            else min(1.0, ahora - self._ultimo_tick)
+        self._ultimo_tick = ahora
+        if self.es_vivo and self._foto is None:
+            self._actualizar_estado_espera()
+        if not self.es_vivo and not self.fuente:
+            # El trabajo de fondo del modo puede estar bajando
+            # el video: si ya apareció, el visor lo adopta solo.
+            self._reintentar_fuente()
         if self.reproduciendo and (self.es_vivo or self.fuente):
             if not self.es_vivo:
                 if self.duracion > 0:
-                    self.reloj = min(
-                        self.reloj + self.PASO_MS / 1000.0,
-                        self.duracion)
+                    self.reloj = min(self.reloj + dt,
+                                      self.duracion)
                 else:
-                    self.reloj += self.PASO_MS / 1000.0
+                    self.reloj += dt
             elif self.edad > 0:
                 # Viendo algo de atrás: el borde en vivo se va
                 # acercando en tiempo real.
-                self.edad = max(
-                    0.0, self.edad - self.PASO_MS / 1000.0)
-            self._pedir_frame()
+                self.edad = max(0.0, self.edad - dt)
+            if not self.es_vivo and self._pipe_dir:
+                # Archivo con canal de frames: se pinta el
+                # frame pre-extraído (fluido, ~12 fps).
+                self._mostrar_frame_pipeline()
+            else:
+                self._pedir_frame()
+        # Con archivo el tick es corto (más frames pintados
+        # por segundo); en vivo se queda el de siempre.
+        paso = 90 if (not self.es_vivo and self.fuente) \
+            else self.PASO_MS
         try:
-            self._tick_id = self.win.after(self.PASO_MS, self._bucle)
+            self._tick_id = self.win.after(paso, self._bucle)
         except Exception:
             self._tick_id = None
 
@@ -1307,6 +1567,13 @@ class VisorVideo:
         if self.cerrado:
             return
         if error:
+            # En vivo y aún sin primera imagen: el estado de
+            # espera (conectando / esperando / error del monitor)
+            # manda en la barra; no se tapa con el error crudo de
+            # "todavía no hay imágenes".
+            if self.es_vivo and self._foto is None:
+                self._actualizar_estado_espera()
+                return
             self.lbl_estado.config(text=error)
             return
         try:
@@ -1319,16 +1586,17 @@ class VisorVideo:
         except Exception:
             return
         if self.es_vivo:
+            # Indicador de posición (1.16): se VE dónde se está
+            # parado dentro del en vivo.
             if self.edad < 1:
                 self.lbl_tiempo.config(
-                    text=f"🔴 EN VIVO · viendo lo último · "
-                         f"llevas {self._fmt(self.total_buffer)} "
-                         f"en el buffer")
+                    text=f"🔴 En vivo (borde) · buffer acumulado: "
+                         f"{self._fmt_ms(self.total_buffer)}")
             else:
                 self.lbl_tiempo.config(
-                    text=f"⏪ {self._fmt(self.edad)} detrás del en "
-                         f"vivo · buffer de "
-                         f"{self._fmt(self.total_buffer)}")
+                    text=f"⏪ Viendo −{self._fmt_ms(self.edad)} "
+                         f"del en vivo · buffer acumulado: "
+                         f"{self._fmt_ms(self.total_buffer)}")
         else:
             self.lbl_tiempo.config(
                 text=f"{self._fmt(self.reloj)} / "
@@ -1342,13 +1610,44 @@ class VisorVideo:
         if self.reproduciendo:
             self._pedir_frame()
 
+    _NOMBRES_SALTO = {30: "30 s", 300: "5 min", 1800: "30 min"}
+
     def _saltar(self, delta):
         """delta: segundos en la línea de tiempo del video
-        (negativo = para atrás). En vivo se traduce a edad."""
+        (negativo = para atrás). En vivo se traduce a edad.
+
+        1.16: nada de fallos en silencio. Si el salto pide más
+        atrás de lo que el buffer ha acumulado, el visor lo DICE
+        en su barra de estado y se va hasta lo más viejo que
+        haya, para que se note que el botón sí respondió."""
         if self.es_vivo:
-            self.edad = min(
-                max(0.0, self.edad - delta),
-                max(0.0, self.total_buffer - 0.1))
+            try:
+                info = clip_engine.info_buffer_en_vivo(
+                    self.buffer_dir)
+                self.total_buffer = info["total"]
+            except Exception:
+                pass
+            total = self.total_buffer
+            if total <= 0:
+                self.lbl_estado.config(
+                    text="Todavía no hay nada del en vivo "
+                         "guardado: espera unos segundos a que "
+                         "llegue la primera imagen y prueba "
+                         "de nuevo.")
+                return
+            pedida = self.edad - delta
+            if pedida > total:
+                nombre = self._NOMBRES_SALTO.get(
+                    abs(int(delta)), f"{abs(int(delta))} s")
+                self.lbl_estado.config(
+                    text=f"Llevas {self._fmt_ms(total)} viendo; "
+                         f"el salto de {nombre} funciona cuando "
+                         f"hayan pasado "
+                         f"{self._fmt_ms(abs(delta))}. Te muestro "
+                         f"lo más viejo que hay por ahora.")
+                self.edad = max(0.0, total - 0.1)
+            else:
+                self.edad = max(0.0, pedida)
         else:
             tope = self.duracion if self.duracion > 0 else 1e9
             self.reloj = min(max(0.0, self.reloj + delta), tope)
@@ -1369,6 +1668,21 @@ class VisorVideo:
             self.lbl_estado.config(
                 text="El en vivo de este modo no está corriendo.")
 
+    def _subs_del_modo(self):
+        """(ruta_srt, animación) del texto en pantalla del modo
+        dueño de este visor: el .srt que el modo bajó de su
+        video, si su interruptor está en Sí; (None, animación)
+        si no hay subtítulos o el modo lo tiene apagado."""
+        anim = self.est.get("texto_anim", "color")
+        if not self.est.get("texto_si", True):
+            return None, anim
+        try:
+            cand = os.path.join(self.app._carpeta_descargas(),
+                                self.modo, "subs.srt")
+        except Exception:
+            return None, anim
+        return (cand if os.path.isfile(cand) else None), anim
+
     # ---------- Crear el clip desde el punto visto ----------
     def _crear_clip_sync(self):
         """Crea el clip desde el punto actual (síncrono; lo usa
@@ -1384,6 +1698,7 @@ class VisorVideo:
                 watermark_frac=est.get("marca_frac", 0.20),
                 calidad=est["calidad"],
                 patrocinio=patrocinio_activo_para_clips())
+        subs, anim = self._subs_del_modo()
         return clip_engine.make_clip_desde(
             self.fuente, salida, max(0.0, self.reloj - 15),
             clip_seconds=est["duracion"],
@@ -1391,7 +1706,8 @@ class VisorVideo:
             watermark_image=est["marca"],
             watermark_frac=est.get("marca_frac", 0.20),
             calidad=est["calidad"],
-            patrocinio=patrocinio_activo_para_clips())
+            patrocinio=patrocinio_activo_para_clips(),
+            subtitle_file=subs, animacion_sub=anim)
 
     def _clip_ultimos_sync(self, minutos):
         """Arma el clip de los últimos `minutos` minutos del
@@ -1519,10 +1835,183 @@ class VisorVideo:
                                            daemon=True)
         self._hilo_clip.start()
 
+    # ---------- Marcar tramo y crear el clip marcado ----------
+    def _posicion_actual(self):
+        """El punto que se está viendo, en la línea de tiempo
+        que usan los clips: segundos del video (archivo) o
+        posición dentro del buffer (en vivo)."""
+        return self.posicion_buffer if self.es_vivo else self.reloj
+
+    def _pintar_marcas(self):
+        i = ("—" if self.marca_inicio is None
+             else self._fmt(self.marca_inicio))
+        f = "—" if self.marca_fin is None else self._fmt(self.marca_fin)
+        self.lbl_marcas.config(
+            text=f"🚩 Inicio: {i} · 🏁 Fin: {f}")
+
+    def _marcar_inicio(self):
+        if not self.es_vivo and not self.fuente:
+            self.lbl_estado.config(
+                text="Todavía no hay video para marcar: espera "
+                     "a que se vea algo y marca ahí.")
+            return
+        self.marca_inicio = self._posicion_actual()
+        if self.marca_fin is not None \
+                and self.marca_fin <= self.marca_inicio:
+            self.marca_fin = None
+        self._pintar_marcas()
+        self.lbl_estado.config(
+            text=f"🚩 Inicio marcado en "
+                 f"{self._fmt(self.marca_inicio)}. Si quieres, "
+                 f"sigue viendo y marca el fin; si no, crea el "
+                 f"clip con lo marcado y dura lo configurado.")
+
+    def _marcar_fin(self):
+        if not self.es_vivo and not self.fuente:
+            self.lbl_estado.config(
+                text="Todavía no hay video para marcar: espera "
+                     "a que se vea algo y marca ahí.")
+            return
+        fin = self._posicion_actual()
+        if self.marca_inicio is not None and fin <= self.marca_inicio:
+            self.lbl_estado.config(
+                text="El fin tiene que ser DESPUÉS del inicio: "
+                     "deja correr el video un poco más y marca "
+                     "el fin otra vez.")
+            return
+        self.marca_fin = fin
+        self._pintar_marcas()
+        self.lbl_estado.config(
+            text=f"🏁 Fin marcado en {self._fmt(fin)}. Dale a "
+                 f"«Crear clip con lo marcado» y sale el clip "
+                 f"exacto de inicio a fin.")
+
+    def _clip_marcado_sync(self):
+        """Crea el clip del tramo marcado (síncrono; lo usa el
+        hilo del botón y las pruebas). Con inicio y fin: el clip
+        dura fin − inicio. Solo con inicio: dura lo configurado
+        en el modo desde ahí. El acabado es el del modo (formato,
+        marca, patrocinio); en Caricatura/Fotonovela el tramo se
+        convierte con el estilo del modo."""
+        est = self.est
+        salida = os.path.join(self.app._carpeta_clips(), self.modo)
+        inicio = self.marca_inicio
+        if inicio is None:
+            raise RuntimeError(
+                "Primero marca el inicio con «🚩 Marcar inicio» "
+                "mientras ves el video.")
+        if self.marca_fin is not None and self.marca_fin > inicio:
+            duracion = max(1, int(round(self.marca_fin - inicio)))
+        else:
+            duracion = max(1, int(est["duracion"]))
+        comun = dict(
+            vertical=est["formato"] == "vertical",
+            watermark_image=est["marca"],
+            watermark_frac=est.get("marca_frac", 0.20),
+            calidad=est["calidad"],
+            patrocinio=patrocinio_activo_para_clips())
+        if self.es_vivo:
+            return clip_engine.clip_desde_buffer(
+                self.buffer_dir, inicio, clip_seconds=duracion,
+                out_dir=salida, **comun)
+        if self.modo in ("caricatura", "fotonovela"):
+            # El motor de estilo convierte videos completos: se
+            # recorta el tramo marcado SIN acabado y se le aplica
+            # el estilo del modo solo a ese tramo.
+            tramo = clip_engine.make_clip_desde(
+                self.fuente, salida, inicio,
+                clip_seconds=duracion,
+                vertical=comun["vertical"], watermark_image=None,
+                calidad=comun["calidad"], patrocinio=None,
+                nombre="_marcado_tramo")
+            # El texto en pantalla también va en el tramo con
+            # estilo: el .srt del modo se desplaza al inicio del
+            # tramo (el tramo empieza en 0).
+            subs, anim = self._subs_del_modo()
+            subs_tramo = None
+            if subs:
+                candidato = os.path.join(salida, "_subs_tramo.srt")
+                subs_tramo = clip_engine._srt_desplazado(
+                    subs, candidato, inicio)
+            try:
+                return clip_engine.make_styled_video(
+                    tramo, salida, estilo=self.modo,
+                    vertical=comun["vertical"],
+                    calidad=comun["calidad"],
+                    watermark_image=est["marca"],
+                    watermark_frac=comun["watermark_frac"],
+                    subtitle_file=subs_tramo, animacion_sub=anim)
+            finally:
+                for _r in (tramo, subs_tramo):
+                    if _r:
+                        try:
+                            os.remove(_r)
+                        except OSError:
+                            pass
+        subs, anim = self._subs_del_modo()
+        return clip_engine.make_clip_desde(
+            self.fuente, salida, inicio, clip_seconds=duracion,
+            subtitle_file=subs, animacion_sub=anim, **comun)
+
+    def _crear_clip_marcado(self):
+        if self._hilo_clip is not None and self._hilo_clip.is_alive():
+            return
+        if self.marca_inicio is None:
+            self.lbl_estado.config(
+                text="Primero marca el inicio con «🚩 Marcar "
+                     "inicio» mientras ves el video.")
+            return
+        puede, info = puede_crear_video_hoy(self.app.config_datos)
+        if not puede:
+            self.lbl_estado.config(
+                text="Llegaste al límite de hoy: la versión "
+                     "gratis deja crear hasta "
+                     f"{info['limite']} videos por día. Vuelve "
+                     "mañana o activa tu licencia.")
+            return
+        self.btn_clip_marcado.config(state="disabled")
+
+        def trabajo():
+            try:
+                ruta = self._clip_marcado_sync()
+            except Exception as e:
+                if not self.cerrado:
+                    try:
+                        self.win.after(0, lambda: (
+                            self.lbl_estado.config(
+                                text=f"No se pudo crear el clip "
+                                     f"marcado: {e}"),
+                            self.btn_clip_marcado.config(
+                                state="normal")))
+                    except Exception:
+                        pass
+                return
+            registrar_evento("clip_creado", ruta)
+            registrar_video_creado_hoy()
+            self.app._set_resultado_modo(
+                self.modo,
+                "Clip creado con el tramo marcado del visor:\n"
+                + ruta)
+            if not self.cerrado:
+                try:
+                    self.win.after(0, lambda: (
+                        self.lbl_estado.config(
+                            text="✅ Clip con lo marcado creado: "
+                                 + os.path.basename(ruta)),
+                        self.btn_clip_marcado.config(
+                            state="normal")))
+                except Exception:
+                    pass
+
+        self._hilo_clip = threading.Thread(target=trabajo,
+                                           daemon=True)
+        self._hilo_clip.start()
+
     def cerrar(self):
         """Cierra el visor. NO detiene el monitor del en vivo:
         el en vivo sigue mirando y sacando clips por su cuenta."""
         self.cerrado = True
+        self._detener_pipeline()
         if self._tick_id is not None:
             try:
                 self.win.after_cancel(self._tick_id)
@@ -1592,35 +2081,16 @@ class App(tk.Tk):
             self.after(300, self.iconify)
 
     def _build_ui(self):
-        # ---------- Menu izquierdo ----------
+        # ---------- Menu izquierdo (CON SU PROPIO SCROLL, 1.16) --
+        # La columna del menú tiene su propia barra de subir y
+        # bajar (Canvas + Scrollbar + rueda del ratón sobre la
+        # columna): con la ventana pequeña, las opciones de abajo
+        # (Clientes, Configuración…) se alcanzan sin maximizar.
+        # El panel de Licencia queda FIJO abajo, fuera del scroll.
+        # En la foto de referencia del dueño es la columna de la
+        # izquierda del dashboard.
         side = tk.Frame(self, bg=PANEL, width=200)
-        self._side = side
         side.pack(side="left", fill="y")
-        self._logo_img = self._cargar_logo()
-        if self._logo_img is not None:
-            tk.Label(side, image=self._logo_img, bg=PANEL).pack(anchor="w", padx=14, pady=(12, 8))
-        self.modo = "normal"
-        self.botones_modo = {}
-        for item, modo in [("Cortar", "normal"), ("En vivo", "envivo"),
-                           ("🎮 Gamer", "gamer"), ("🎙 Podcast", "podcast"),
-                           ("🎨 Caricatura", "caricatura"), ("📖 Fotonovela", "fotonovela"),
-                           ("Descargar", "descargar"), ("Mis clips", "misclips"),
-                           ("Carátula", "caratula"), ("Subtítulos", "subtitulos"),
-                           ("Marca de agua", "marca"), ("Publicar", "publicar"),
-                           ("🍓 Fruti Novela", "frutinovela"),
-                           ("📜 Historial", "historial"),
-                           ("🤝 Patrocinios", "patrocinios"),
-                           ("🔄 Update", "update"), ("⚙ Configuración", "config")]:
-            b = tk.Button(side, text=item, bg=PANEL, fg=SUAVE, anchor="w",
-                          font=("Segoe UI", 11), padx=16, pady=4, relief="flat",
-                          activebackground=AZUL, activeforeground="white",
-                          command=lambda m=modo: self._cambiar_modo(m))
-            b.pack(anchor="w", fill="x")
-            self.botones_modo[modo] = b
-        # El botón de Clientes va al FINAL del menú, justo encima del
-        # panel de Licencia, y SOLO existe para el dueño.
-        self.boton_clientes = None
-        self._refrescar_boton_clientes()
         lic = tk.Frame(side, bg=LIC_BG)
         lic.pack(side="bottom", fill="x", padx=10, pady=12)
         tk.Label(lic, text="Licencia", bg=LIC_BG, fg=AZUL,
@@ -1651,6 +2121,58 @@ class App(tk.Tk):
                  font=("Segoe UI", 9)).pack(side="left", padx=(10, 0))
         tk.Label(fila_social, text="· Pronto", bg=LIC_BG, fg=SUAVE,
                  font=("Segoe UI", 8)).pack(side="left", padx=(6, 0))
+        # Contenedor con scroll de la columna: ocupa el espacio
+        # que queda encima del panel de Licencia.
+        cont_menu = tk.Frame(side, bg=PANEL)
+        cont_menu.pack(side="top", fill="both", expand=True)
+        canvas_menu = tk.Canvas(cont_menu, bg=PANEL,
+                                highlightthickness=0, width=182)
+        barra_menu = tk.Scrollbar(cont_menu, orient="vertical",
+                                  command=canvas_menu.yview,
+                                  bg="#16265c", troughcolor=PANEL,
+                                  activebackground=AZUL)
+        canvas_menu.configure(yscrollcommand=barra_menu.set)
+        barra_menu.pack(side="right", fill="y")
+        canvas_menu.pack(side="left", fill="both", expand=True)
+        menu = tk.Frame(canvas_menu, bg=PANEL)
+        ventana_menu = canvas_menu.create_window((0, 0), window=menu,
+                                                 anchor="nw")
+        menu.bind("<Configure>", lambda e: canvas_menu.configure(
+            scrollregion=canvas_menu.bbox("all")))
+        canvas_menu.bind("<Configure>", lambda e: canvas_menu.
+                         itemconfigure(ventana_menu, width=e.width))
+        self._canvas_menu = canvas_menu
+        self._frame_menu = menu
+        # _side apunta al frame QUE SE DESPLAZA: ahí viven el logo
+        # y los botones (también el de Clientes, que se crea con
+        # _refrescar_boton_clientes usando self._side).
+        self._side = menu
+        self._logo_img = self._cargar_logo()
+        if self._logo_img is not None:
+            tk.Label(menu, image=self._logo_img, bg=PANEL).pack(anchor="w", padx=14, pady=(12, 8))
+        self.modo = "normal"
+        self.botones_modo = {}
+        for item, modo in [("Cortar", "normal"), ("En vivo", "envivo"),
+                           ("🎮 Gamer", "gamer"), ("🎙 Podcast", "podcast"),
+                           ("🎨 Caricatura", "caricatura"), ("📖 Fotonovela", "fotonovela"),
+                           ("Descargar", "descargar"), ("Mis clips", "misclips"),
+                           ("Carátula", "caratula"), ("Subtítulos", "subtitulos"),
+                           ("Marca de agua", "marca"), ("Publicar", "publicar"),
+                           ("🍓 Fruti Novela", "frutinovela"),
+                           ("📜 Historial", "historial"),
+                           ("🤝 Patrocinios", "patrocinios"),
+                           ("🔄 Update", "update"), ("⚙ Configuración", "config")]:
+            b = tk.Button(menu, text=item, bg=PANEL, fg=SUAVE, anchor="w",
+                          font=("Segoe UI", 11), padx=16, pady=4, relief="flat",
+                          activebackground=AZUL, activeforeground="white",
+                          command=lambda m=modo: self._cambiar_modo(m))
+            b.pack(anchor="w", fill="x")
+            self.botones_modo[modo] = b
+        # El botón de Clientes va al FINAL del menú (dentro del
+        # scroll, justo encima del panel de Licencia) y SOLO
+        # existe para el dueño.
+        self.boton_clientes = None
+        self._refrescar_boton_clientes()
 
         # ---------- Area principal (CON SCROLL, 1.15) ----------
         # Pedido del dueño: el contenido de cada modo (Gamer,
@@ -1681,25 +2203,35 @@ class App(tk.Tk):
         self._frame_main = main
 
         def _rueda_main(event):
-            # La rueda solo mueve el área principal cuando el
-            # ratón está sobre ella; no le roba la rueda a las
-            # demás ventanas (visor, diálogos...).
+            # La rueda mueve el área que esté bajo el ratón: el
+            # área principal O la columna izquierda del menú
+            # (cada una con su propio scroll, 1.15/1.16); no le
+            # roba la rueda a las demás ventanas (visor,
+            # diálogos...).
             try:
                 w = self.winfo_containing(event.x_root, event.y_root)
             except Exception:
                 w = None
+            canvas_menu = getattr(self, "_canvas_menu", None)
+            frame_menu = getattr(self, "_frame_menu", None)
             while w is not None:
+                destino = None
                 if w is main or w is canvas_main:
+                    destino = canvas_main
+                elif canvas_menu is not None and (
+                        w is frame_menu or w is canvas_menu):
+                    destino = canvas_menu
+                if destino is not None:
                     delta = getattr(event, "delta", 0)
                     if delta:
                         pasos = -int(delta / 120)
                         if pasos == 0:
                             pasos = -1 if delta > 0 else 1
-                        canvas_main.yview_scroll(pasos, "units")
+                        destino.yview_scroll(pasos, "units")
                     elif getattr(event, "num", 0) == 4:
-                        canvas_main.yview_scroll(-1, "units")
+                        destino.yview_scroll(-1, "units")
                     elif getattr(event, "num", 0) == 5:
-                        canvas_main.yview_scroll(1, "units")
+                        destino.yview_scroll(1, "units")
                     return
                 w = getattr(w, "master", None)
 
@@ -1728,6 +2260,52 @@ class App(tk.Tk):
         tk.Button(self.banner_update, text="Actualizar ahora", bg=AZUL, fg=SOBRE_AZUL,
                   relief="flat", font=("Segoe UI", 10, "bold"),
                   command=self._actualizar).pack(side="left", pady=4)
+
+        # ---------- Fila DASHBOARD (1.16, foto de referencia) ----
+        # Como en la foto que mandó el dueño: fila de tarjetas de
+        # estadísticas arriba y la tarjeta de la DONA "Carga del
+        # día" a la DERECHA, visible en la vista principal (la
+        # dona existía en la página pero nunca había entrado al
+        # programa). Debajo va el panel central de trabajo de
+        # siempre (link, opciones, estado, barra y botón grande).
+        fila_dash = tk.Frame(main, bg=BG)
+        fila_dash.pack(fill="x", pady=(0, 10))
+        tarjetas = tk.Frame(fila_dash, bg=BG)
+        tarjetas.pack(side="left", fill="both", expand=True)
+
+        def _tarjeta(titulo):
+            t = tk.Frame(tarjetas, bg="#12204a")
+            t.pack(side="left", fill="both", expand=True, padx=(0, 8))
+            tk.Label(t, text=titulo, bg="#12204a", fg="#38bdf8",
+                     font=("Segoe UI", 8, "bold")).pack(
+                         anchor="w", padx=10, pady=(8, 0))
+            v = tk.Label(t, text="—", bg="#12204a", fg=TEXTO,
+                         font=("Segoe UI", 16, "bold"))
+            v.pack(anchor="w", padx=10, pady=(0, 8))
+            return v
+
+        self._card_videos_hoy = _tarjeta("VIDEOS HOY")
+        self._card_envivo = _tarjeta("EN VIVO · VIENDO")
+        self._card_licencia = _tarjeta("LICENCIA")
+        # Tarjeta de la dona, a la derecha como en la foto.
+        tarjeta_dona = tk.Frame(fila_dash, bg="#12204a")
+        tarjeta_dona.pack(side="right")
+        tk.Label(tarjeta_dona, text="Carga del día", bg="#12204a",
+                 fg="#38bdf8", font=("Segoe UI", 9, "bold")).pack(
+                     anchor="w", padx=10, pady=(8, 0))
+        cuerpo_dona = tk.Frame(tarjeta_dona, bg="#12204a")
+        cuerpo_dona.pack(padx=6, pady=(0, 4))
+        self._canvas_dona = tk.Canvas(cuerpo_dona, width=104,
+                                      height=104, bg="#12204a",
+                                      highlightthickness=0)
+        self._canvas_dona.pack(side="left")
+        self._dona_detalle = tk.Label(
+            cuerpo_dona, text="", bg="#12204a", fg=SUAVE,
+            font=("Segoe UI", 9), justify="left", wraplength=110)
+        self._dona_detalle.pack(side="left", anchor="n", pady=6)
+        self._dona_color = "#38bdf8"
+        self._dona_arco = None
+        self._refrescar_panel_dia()
 
         tk.Label(main, text="Paso 1 · Pega el link del video o de la transmisión en vivo "
                             "(Kick, TikTok, YouTube) o sube un archivo",
@@ -1789,6 +2367,38 @@ class App(tk.Tk):
                   relief="flat", command=self._ver_preview_gamer).pack(side="left", padx=10)
         self.preview_label = tk.Label(main, bg=BG)
 
+        # Cámara EN EL VIDEO fuente (1.16): en qué esquina está
+        # la facecam dentro del video original y de qué tamaño
+        # se recorta. "Automática" la busca por el rostro en
+        # varios momentos; si no la encuentra, el programa
+        # AVISA y usa arriba a la derecha — y aquí mismo se
+        # puede elegir la esquina y el tamaño a mano, viendo
+        # el recuadro marcado en la previsualización.
+        self.fila_gamer2 = tk.Frame(main, bg=BG)
+        tk.Label(self.fila_gamer2,
+                 text="¿Dónde está la cámara en tu video?:",
+                 bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 11)).pack(side="left")
+        self.cam_esquina_txt = tk.StringVar(value="Automática")
+        combo_esq = ttk.Combobox(
+            self.fila_gamer2, textvariable=self.cam_esquina_txt,
+            state="readonly", width=19,
+            values=["Automática", "Arriba a la derecha",
+                    "Arriba a la izquierda", "Abajo a la derecha",
+                    "Abajo a la izquierda"])
+        combo_esq.pack(side="left", padx=4)
+        tk.Label(self.fila_gamer2, text="Tamaño:", bg=BG,
+                 fg=SUAVE, font=("Segoe UI", 11)).pack(side="left")
+        self.cam_tam_txt = tk.StringVar(value="Normal")
+        combo_tam = ttk.Combobox(
+            self.fila_gamer2, textvariable=self.cam_tam_txt,
+            state="readonly", width=8,
+            values=["Chica", "Normal", "Grande"])
+        combo_tam.pack(side="left", padx=4)
+        self.cam_info_lbl = tk.Label(
+            main, text="", bg=BG, fg="#facc15",
+            font=("Segoe UI", 10), wraplength=760, justify="left")
+
         self.fila_podcast = tk.Frame(main, bg=BG)
         tk.Label(self.fila_podcast, text="Modo Podcast · Ángulo:", bg=BG,
                  fg=SUAVE, font=("Segoe UI", 11)).pack(side="left")
@@ -1843,6 +2453,36 @@ class App(tk.Tk):
                                       font=("Segoe UI", 10))
         self.carpeta_label.pack(side="left")
 
+        # ---- Texto en pantalla por modo (1.16) ----
+        # En cada modo de trabajo: interruptor Sí/No para poner
+        # lo que se habla en pantalla, y la animación del texto.
+        # Cada modo guarda los suyos en su estado.
+        self.texto_si = tk.BooleanVar(value=True)
+        self.texto_anim = tk.StringVar(value="color")
+        self.fila_texto = tk.Frame(main, bg=BG)
+        tk.Label(self.fila_texto, text="Texto en pantalla:",
+                 bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 11)).pack(side="left")
+        tk.Checkbutton(
+            self.fila_texto, text="Poner lo que se habla",
+            variable=self.texto_si, bg=BG, fg=TEXTO,
+            selectcolor=PANEL, activebackground=BG,
+            activeforeground=TEXTO,
+            font=("Segoe UI", 11)).pack(side="left", padx=(2, 10))
+        tk.Label(self.fila_texto, text="Animación:", bg=BG,
+                 fg=SUAVE, font=("Segoe UI", 11)).pack(side="left")
+        for _valor, _etiqueta in (
+                ("completo", "Completo"),
+                ("color", "Cambiando de color"),
+                ("apareciendo", "Apareciendo")):
+            tk.Radiobutton(
+                self.fila_texto, text=_etiqueta,
+                variable=self.texto_anim, value=_valor,
+                bg=BG, fg=TEXTO, selectcolor=PANEL,
+                activebackground=BG, activeforeground=TEXTO,
+                font=("Segoe UI", 10)).pack(side="left", padx=2)
+        self.fila_texto.pack_forget()
+
         self.estado = tk.Label(main, text="Analizando en vivo · Buscando momentos buenos",
                                bg=BG, fg=AZUL, font=("Segoe UI", 11, "bold"))
         self.estado.pack(anchor="w", pady=(10, 2))
@@ -1855,6 +2495,15 @@ class App(tk.Tk):
         self.resultado = tk.Label(main, text="", bg=BG, fg=SUAVE,
                                   font=("Segoe UI", 10), justify="left")
         self.resultado.pack(anchor="w", pady=6)
+
+        # Resultados con MINIATURAS (1.16): cada clip creado se
+        # muestra con un frame real suyo y su botón «👁 Ver»
+        # para verlo moviéndose en el visor, sin salir a buscar
+        # archivos. Se repinta por modo (cada modo guarda sus
+        # resultados en su estado).
+        self.panel_resultados = tk.Frame(main, bg=BG)
+        self.panel_resultados.pack(fill="x", pady=(0, 6))
+        self._thumbs_refs = []
 
         fila_crear = tk.Frame(main, bg=BG)
         fila_crear.pack(fill="x", pady=10)
@@ -1872,13 +2521,94 @@ class App(tk.Tk):
         # vivo moviéndose DENTRO del programa, saltar para atrás
         # (-30 s, -5 min, -30 min) y crear el clip desde el punto
         # que se está viendo.
-        tk.Button(fila_crear, text="👁 VER", bg=AZUL_OSCURO,
-                  fg="white", font=("Segoe UI", 14, "bold"),
-                  relief="flat",
-                  command=self._abrir_visor).pack(side="left", padx=(8, 0),
-                                                  ipady=8, ipadx=10)
+        self.btn_ver = tk.Button(fila_crear, text="👁 VER",
+                                 bg=AZUL_OSCURO, fg="white",
+                                 font=("Segoe UI", 14, "bold"),
+                                 relief="flat",
+                                 command=self._abrir_visor)
+        self.btn_ver.pack(side="left", padx=(8, 0), ipady=8, ipadx=10)
+        # Botón CHIQUITO de En vivo (1.16): crear/detener los
+        # clips automáticos del monitor sin abrir el visor. Solo
+        # se muestra en modo En vivo, donde el botón GRANDE es
+        # VER EN VIVO (ver _cambiar_modo). Su comando es _crear,
+        # que en En vivo arranca el monitor o lo detiene si ya
+        # está corriendo, como siempre.
+        self.btn_clips_auto = tk.Button(
+            fila_crear, text="🎬 Crear clips automáticos",
+            bg=PANEL, fg=TEXTO, font=("Segoe UI", 10),
+            relief="flat", command=self._crear)
 
     # ---------- Acciones ----------
+    def _refrescar_panel_dia(self):
+        """Repinta la fila dashboard (1.16): tarjetas de arriba y
+        la DONA "Carga del día", con los datos reales del día.
+
+        La dona muestra los videos hechos hoy contra el límite
+        diario (versión gratis). Para dueño/licencia paga (sin
+        tope) la referencia es abierta: el mayor entre el límite
+        configurado y lo que ya lleva hoy, y el detalle lo dice
+        ("sin tope"); el centro siempre dice el % y al lado va el
+        conteo de hoy. Colores como en la página y en la foto:
+        celeste #38bdf8 si va <60%, amarillo #facc15 60–85%,
+        rojo #f87171 >85%. Se llama al abrir y cada vez que un
+        trabajo termina (progreso 100 / resultado nuevo)."""
+        if not hasattr(self, "_canvas_dona"):
+            return
+        try:
+            datos = cargar_config_datos()
+        except Exception:
+            datos = getattr(self, "config_datos", {}) or {}
+        try:
+            _, info = puede_crear_video_hoy(datos)
+        except Exception:
+            info = {"tipo": "free",
+                    "limite": _limite_dia_valido(
+                        datos.get("limite_videos_dia_free")),
+                    "usados": uso_videos_hoy(datos)}
+        usados = int(info.get("usados", 0))
+        limite = int(info.get("limite", 3))
+        tipo = info.get("tipo", "free")
+        if tipo == "free":
+            referencia = max(1, limite)
+            detalle = f"{usados} de {limite}\nvideos hoy"
+        else:
+            referencia = max(limite, usados, 1)
+            detalle = f"{usados} videos hoy\n· sin tope"
+        pct = usados / referencia if referencia else 0.0
+        pct = min(1.0, max(0.0, pct))
+        color = "#f87171" if pct > 0.85 else (
+            "#facc15" if pct >= 0.60 else "#38bdf8")
+        self._dona_color = color
+        c = self._canvas_dona
+        c.delete("all")
+        caja = (10, 10, 94, 94)
+        c.create_arc(caja, start=90, extent=-359.9, style="arc",
+                     outline="#1e3468", width=13)
+        self._dona_arco = None
+        if pct > 0.004:
+            self._dona_arco = c.create_arc(
+                caja, start=90, extent=-pct * 360, style="arc",
+                outline=color, width=13)
+        c.create_text(52, 45, text=f"{int(round(pct * 100))}%",
+                      fill=TEXTO, font=("Segoe UI", 15, "bold"))
+        c.create_text(52, 63, text="de hoy", fill=SUAVE,
+                      font=("Segoe UI", 8))
+        try:
+            self._dona_detalle.config(text=detalle)
+            self._card_videos_hoy.config(text=str(usados))
+            est_vivo = self._estado_modo("envivo")
+            hilo_vivo = est_vivo.get("hilo")
+            if hilo_vivo is not None and hilo_vivo.is_alive():
+                self._card_envivo.config(
+                    text=est_vivo.get("live_tiempo") or "viendo…")
+            else:
+                self._card_envivo.config(text="—")
+            self._card_licencia.config(
+                text={"dueno": "Dueño", "paga": "Paga",
+                      "free": "Gratis"}.get(tipo, str(tipo)))
+        except Exception:
+            pass
+
     def _cargar_logo(self):
         base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
         ruta_png = os.path.join(base, "logo.png")
@@ -1907,6 +2637,14 @@ class App(tk.Tk):
             return
         if modo == "subtitulos":
             self.con_subtitulos = not self.con_subtitulos
+            # El botón del menú y el interruptor "Texto en
+            # pantalla" del modo actual quedan sincronizados
+            # (1.16): el que manda en el trabajo es el del modo.
+            try:
+                self.texto_si.set(self.con_subtitulos)
+                self._guardar_estado_modo(self.modo)
+            except Exception:
+                pass
             b = self.botones_modo["subtitulos"]
             b.config(bg=AZUL if self.con_subtitulos else PANEL,
                      fg=SOBRE_AZUL if self.con_subtitulos else SUAVE)
@@ -1963,22 +2701,34 @@ class App(tk.Tk):
                          fg=SOBRE_AZUL if m == modo else SUAVE)
         if modo == "gamer":
             self.fila_gamer.pack(fill="x", pady=6, before=self.estado)
+            self.fila_gamer2.pack(fill="x", pady=(0, 2),
+                                  before=self.estado)
+            self.cam_info_lbl.pack(fill="x", pady=(0, 4),
+                                   before=self.estado)
             self.estado.config(
                 text="Modo Gamer: el juego grande y tu cámara en un cuadrito, sin estirarse.")
         else:
             self.fila_gamer.pack_forget()
+            self.fila_gamer2.pack_forget()
+            self.cam_info_lbl.pack_forget()
         if modo == "podcast":
             self.fila_podcast.pack(fill="x", pady=6, before=self.estado)
         else:
             self.fila_podcast.pack_forget()
+        # La sección Texto en pantalla va en TODOS los modos de
+        # trabajo (cada uno con su interruptor y su animación).
+        if modo in MODOS_TRABAJO:
+            self.fila_texto.pack(fill="x", pady=6, before=self.estado)
+        else:
+            self.fila_texto.pack_forget()
         if modo not in ("gamer", "podcast"):
             self.preview_label.pack_forget()
         if modo == "envivo":
             self.estado.config(
                 text="Modo En vivo: pega el link de la transmisión y dale VER EN VIVO. "
                      "Se VE en vivo sin bajarlo completo y va sacando clips sobre la "
-                     "marcha, dure lo que dure. Para detenerlo, usa el botón Detener "
-                     "dentro del visor.")
+                     "marcha, dure lo que dure. Con el botón chiquito de al lado "
+                     "creas (o detienes) los clips automáticos sin abrir el visor.")
         elif modo == "podcast":
             # La orientación NO se fuerza: manda la que el usuario
             # eligió (Vertical · Redes sociales / Horizontal · YouTube)
@@ -1988,6 +2738,11 @@ class App(tk.Tk):
                 # entrar a _cambiar_modo (eso pisaba el modo y el menú).
                 self.con_subtitulos = True
                 self.botones_modo["subtitulos"].config(bg=AZUL, fg=SOBRE_AZUL)
+            # El texto en pantalla del Podcast nace prendido.
+            try:
+                self.texto_si.set(True)
+            except Exception:
+                pass
             self.estado.config(
                 text="Modo Podcast: elige el ángulo y la orientación "
                      "(Vertical · Redes sociales o Horizontal · YouTube); "
@@ -2016,11 +2771,48 @@ class App(tk.Tk):
         # En vivo el botón grande ABRE EL VISOR (y el visor
         # arranca el monitor si no está corriendo); en los demás
         # modos crea, como siempre.
+        # Jerarquía visual (1.16): en En vivo, VER EN VIVO va EN
+        # GRANDE (es EL botón del modo, protagonista) y el de
+        # crear clips automáticos va CHIQUITO al lado; el botón
+        # 👁 VER sobra ahí (el grande ya abre el visor) y se
+        # esconde. En los demás modos todo vuelve a su tamaño
+        # normal y el chiquito se esconde.
         if hasattr(self, "btn_crear_principal"):
             self.btn_crear_principal.config(
                 text=_ETIQUETA_BOTON_MODO.get(modo, "CREAR MIS CLIPS"),
                 command=self._abrir_visor if modo == "envivo"
                 else self._crear)
+            if modo == "envivo":
+                self.btn_crear_principal.config(
+                    font=("Segoe UI", 18, "bold"))
+                self.btn_crear_principal.pack_configure(ipady=16)
+                self.btn_ver.pack_forget()
+                self.btn_clips_auto.pack(side="left", padx=(8, 0),
+                                         ipady=2)
+                self._refrescar_btn_clips_auto()
+            else:
+                self.btn_crear_principal.config(
+                    font=("Segoe UI", 14, "bold"))
+                self.btn_crear_principal.pack_configure(ipady=8)
+                self.btn_clips_auto.pack_forget()
+                self.btn_ver.pack(side="left", padx=(8, 0), ipady=8,
+                                  ipadx=10)
+
+    def _refrescar_btn_clips_auto(self):
+        """El botón chiquito de En vivo dice lo que va a hacer:
+        crear los clips automáticos, o detenerlos si el monitor
+        de ese modo ya está corriendo."""
+        if not hasattr(self, "btn_clips_auto"):
+            return
+        est = self._estado_modo("envivo")
+        hilo = est.get("hilo")
+        corriendo = hilo is not None and hilo.is_alive()
+        try:
+            self.btn_clips_auto.config(
+                text="⏹ Detener clips automáticos" if corriendo
+                else "🎬 Crear clips automáticos")
+        except Exception:
+            pass
 
     def _abrir_carpeta_clips(self):
         carpeta = self._carpeta_clips()
@@ -2116,6 +2908,60 @@ class App(tk.Tk):
         ruta = self.link.get().strip()
         return ruta if ruta and os.path.isfile(ruta) else None
 
+    def _mensaje_camara(self, det, esquina_clave):
+        """El aviso EN PANTALLA de qué pasó con la cámara
+        (1.16): detectada dónde, o no detectada y qué se está
+        usando en su lugar. Nada de fallos en silencio."""
+        nombres = clip_engine.ESQUINAS_CAMARA
+        if esquina_clave in nombres:
+            manual = _ESQUINA_CLAVE_A_TXT[esquina_clave]
+            if det and det.get("encontrada") \
+                    and det.get("esquina") != esquina_clave:
+                return (f"Detecté la cámara "
+                        f"{nombres[det['esquina']]} en tu "
+                        f"video, pero elegiste «{manual}»: uso "
+                        f"la tuya. El recuadro de la previa "
+                        f"marca la zona que va a salir.")
+            return (f"Uso la cámara {manual}, como elegiste. "
+                    f"El recuadro de la previa marca la zona "
+                    f"que va a salir en el clip.")
+        if det and det.get("encontrada"):
+            return (f"✅ {det['detalle']} El recuadro de la "
+                    f"previa marca esa zona.")
+        return ("⚠ No detecté el recuadro de la cámara en "
+                "tu video (busqué el recuadro con borde en "
+                "las cuatro esquinas y en varios momentos). "
+                "Uso arriba a la derecha, que es lo más "
+                "común: si la cámara de la transmisión va en "
+                "otra esquina, elígela en «¿Dónde está la "
+                "cámara en tu video?» y vuelve a ver la "
+                "previa: el recuadro marca la zona que va a "
+                "salir arriba en grande en tu clip.")
+
+    def _detectar_camara_modo(self, fuente, modo):
+        """Corre la detección de la facecam para la fuente
+        dada (solo en Automática; con esquina manual no hace
+        falta) y deja el aviso guardado en el estado del
+        modo y pintado si ese modo se está viendo. Devuelve
+        el texto del aviso."""
+        est = self._estado_modo(modo)
+        esquina = est.get("cam_esquina", "auto")
+        det = None
+        if esquina == "auto":
+            if est.get("cam_para") == fuente \
+                    and est.get("cam_det"):
+                det = est["cam_det"]
+            else:
+                det = clip_engine.detectar_camara(fuente)
+                est["cam_det"] = det
+                est["cam_para"] = fuente
+        mensaje = self._mensaje_camara(det, esquina)
+        est["cam_info"] = mensaje
+        if self.modo == modo:
+            self.after(0, lambda: self.cam_info_lbl.config(
+                text=mensaje))
+        return mensaje
+
     def _ver_preview_real(self, modo):
         """Previsualización REAL, sin muñecos: ARRIBA la cámara de la
         persona que transmite (el recorte de su facecam del video
@@ -2137,7 +2983,33 @@ class App(tk.Tk):
         def trabajo():
             try:
                 os.makedirs(os.path.dirname(destino), exist_ok=True)
-                clip_engine.make_real_preview(fuente, destino)
+                if modo == "gamer":
+                    # La previa de Gamer marca la zona de la
+                    # cámara ELEGIDA (o la automática) y de una
+                    # vez se corre la detección con su aviso.
+                    est_g = self._estado_modo("gamer")
+                    esquina = est_g.get("cam_esquina", "auto")
+                    frac = est_g.get("cam_frac", 0.33)
+                    zona = esquina if esquina != "auto" \
+                        else "sup_der"
+                    det = clip_engine.detectar_camara(fuente) \
+                        if esquina == "auto" else None
+                    if det is not None:
+                        est_g["cam_det"] = det
+                        est_g["cam_para"] = fuente
+                        if det.get("encontrada"):
+                            zona = det["esquina"]
+                    mensaje = self._mensaje_camara(det, esquina)
+                    est_g["cam_info"] = mensaje
+                    clip_engine.make_real_preview(
+                        fuente, destino, esquina=zona, frac=frac,
+                        rect=(det or {}).get("rect")
+                        if det and det.get("encontrada") else None)
+                    self.after(
+                        0, lambda: self.cam_info_lbl.config(
+                            text=mensaje))
+                else:
+                    clip_engine.make_real_preview(fuente, destino)
                 self.after(0, lambda: self._mostrar_preview(
                     destino,
                     "Previsualización real: arriba la cámara de la "
@@ -3135,13 +4007,30 @@ class App(tk.Tk):
             self.after(0, lambda: messagebox.showinfo(
                 "Update", f"Ya tienes la última versión ({VERSION})."))
 
+    def _texto_descarga(self, texto):
+        """Pinta el avance de la actualización en el banner (y
+        en la línea de estado, que siempre se ve). Se llama solo
+        desde el hilo principal (vía after)."""
+        try:
+            self.banner_label.config(text=texto)
+        except Exception:
+            pass
+        try:
+            self.estado.config(text=texto)
+        except Exception:
+            pass
+
     def _actualizar(self):
         if not getattr(sys, "frozen", False):
             messagebox.showinfo("Actualizar", "Estás corriendo el programa en modo "
                                               "prueba; la actualización automática "
                                               "funciona en el .exe instalado.")
             return
-        self.banner_label.config(text="Descargando la actualización… no cierres el programa.")
+        self._texto_descarga(
+            "Descargando actualización… 0% · no cierres el programa.")
+
+        def reportar(texto):
+            self.after(0, lambda: self._texto_descarga(texto))
 
         def trabajo():
             try:
@@ -3151,13 +4040,44 @@ class App(tk.Tk):
                 # COMPLETO antes de reemplazar el programa. Si la descarga
                 # se corta, no se toca el exe bueno (eso causaba el error
                 # "Failed to load Python DLL" de la 1.7).
+                # 1.16: la descarga reporta su avance EN VIVO (antes
+                # el banner se quedaba en un texto fijo y el dueño lo
+                # veía "en cero", sin saber si iba por 10% o 90%).
                 req = urllib.request.Request(
                     URL_EXE_NUEVO, headers={"User-Agent": "ChipeoClip"})
                 with urllib.request.urlopen(req, timeout=120) as r:
                     esperado = r.headers.get("Content-Length")
                     esperado = int(esperado) if esperado else 0
+                    bajados = 0
+                    ultimo_pct = -1
+                    ultimo_mb = -1
                     with open(destino_tmp, "wb") as f:
-                        shutil.copyfileobj(r, f, 1024 * 256)
+                        while True:
+                            bloque = r.read(1024 * 256)
+                            if not bloque:
+                                break
+                            f.write(bloque)
+                            bajados += len(bloque)
+                            if esperado:
+                                pct = int(bajados * 100 / esperado)
+                                if pct != ultimo_pct:
+                                    ultimo_pct = pct
+                                    reportar(
+                                        f"Descargando actualización… "
+                                        f"{pct}% "
+                                        f"({bajados // 1048576} de "
+                                        f"{esperado // 1048576} MB) "
+                                        f"· no cierres el programa.")
+                            else:
+                                # Sin Content-Length no hay %:
+                                # se avisan los MB bajados.
+                                mb = bajados // 1048576
+                                if mb != ultimo_mb:
+                                    ultimo_mb = mb
+                                    reportar(
+                                        f"Descargando actualización… "
+                                        f"{mb} MB bajados · no "
+                                        f"cierres el programa.")
                 real = os.path.getsize(destino_tmp)
                 if esperado and real != esperado:
                     raise IOError(
@@ -3230,8 +4150,13 @@ class App(tk.Tk):
                 ]
                 with open(bat, "w", encoding="utf-8", newline="") as f:
                     f.write("\r\n".join(lineas))
+                # La descarga ya bajó completa y verificada: ahora
+                # toca instalar (el .bat hace el reemplazo).
+                reportar("Instalando la actualización…")
                 subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000)
-                self.after(0, self.destroy)
+                # Un respiro para que el texto "Instalando…" se
+                # alcance a ver antes de que el programa se cierre.
+                self.after(600, self.destroy)
             except Exception as e:
                 mensaje = f"No se pudo descargar la actualización: {e}"
                 self.after(0, lambda: messagebox.showerror(
@@ -3535,6 +4460,12 @@ class App(tk.Tk):
             est["calidad"] = self.calidad.get()
             est["cam_pos"] = self.cam_pos.get()
             est["angulo"] = self.angulo_podcast.get()
+            est["texto_si"] = bool(self.texto_si.get())
+            est["texto_anim"] = self.texto_anim.get()
+            est["cam_esquina"] = _ESQUINA_TXT_A_CLAVE.get(
+                self.cam_esquina_txt.get(), "auto")
+            est["cam_frac"] = _CAM_TAMANOS.get(
+                self.cam_tam_txt.get(), 0.33)
             est["marca"] = self.marca_path
             var_tam = getattr(self, "marca_tamano", None)
             est["marca_frac"] = _MARCA_TAMANOS.get(
@@ -3559,11 +4490,22 @@ class App(tk.Tk):
         self.calidad.set(est["calidad"])
         self.cam_pos.set(est["cam_pos"])
         self.angulo_podcast.set(est["angulo"])
+        self.texto_si.set(est.get("texto_si", True))
+        self.texto_anim.set(est.get("texto_anim", "color"))
+        self.cam_esquina_txt.set(_ESQUINA_CLAVE_A_TXT.get(
+            est.get("cam_esquina", "auto"), "Automática"))
+        self.cam_tam_txt.set(_CAM_TAMANO_TXT.get(
+            est.get("cam_frac", 0.33), "Normal"))
+        try:
+            self.cam_info_lbl.config(text=est.get("cam_info", ""))
+        except Exception:
+            pass
         self.marca_path = est["marca"]
         self.marca_label.config(
             text=os.path.basename(est["marca"]) if est["marca"]
             else "Sin imagen todavía")
         self.resultado.config(text=est["resultado"])
+        self._pintar_resultados()
         hilo = est.get("hilo")
         en_vivo_activo = (modo == "envivo" and hilo is not None
                           and hilo.is_alive())
@@ -3602,6 +4544,10 @@ class App(tk.Tk):
     def _progreso_ui_modo(self, modo, valor):
         if self.modo == modo:
             self._progreso_ui(valor)
+        if valor >= 100:
+            # Un trabajo terminó: la dona y las tarjetas del día
+            # se actualizan con el conteo nuevo.
+            self._refrescar_panel_dia()
 
     def _set_estado_modo(self, modo, texto):
         self._estado_modo(modo)["estado"] = texto
@@ -3618,6 +4564,101 @@ class App(tk.Tk):
     def _resultado_ui_modo(self, modo, texto):
         if self.modo == modo:
             self.resultado.config(text=texto)
+            self._pintar_resultados()
+        # Un resultado nuevo suele ser un clip/video terminado:
+        # el panel del día (dona y tarjetas) se refresca también.
+        self._refrescar_panel_dia()
+
+    # ---------- Resultados con miniaturas y botón Ver (1.16) --
+    def _registrar_resultados_modo(self, modo, rutas, anexar=False):
+        """Guarda los clips recién creados en el estado del
+        modo y, si ese modo se está viendo, pinta sus filas
+        con miniatura y botón Ver."""
+        est = self._estado_modo(modo)
+        if anexar:
+            est["clips_resultado"] = \
+                (est.get("clips_resultado") or []) + list(rutas)
+        else:
+            est["clips_resultado"] = list(rutas)
+        if self.modo == modo:
+            self.after(0, self._pintar_resultados)
+
+    def _pintar_resultados(self):
+        """Repinta el panel de resultados del modo ACTUAL:
+        una fila por clip, con su miniatura (un frame real
+        del clip) y su botón «👁 Ver»."""
+        if not hasattr(self, "panel_resultados"):
+            return
+        for w in self.panel_resultados.winfo_children():
+            w.destroy()
+        self._thumbs_refs = []
+        est = self._estado_modo(self.modo)
+        rutas = [r for r in (est.get("clips_resultado") or [])
+                 if r and os.path.isfile(r)]
+        if not rutas:
+            return
+        tk.Label(self.panel_resultados,
+                 text="Tus clips — dale a «Ver» para verlos "
+                      "moviéndose aquí mismo:",
+                 bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 10, "bold")).pack(
+                     anchor="w", pady=(2, 4))
+        for ruta in rutas:
+            fila = tk.Frame(self.panel_resultados, bg="#12204a")
+            fila.pack(fill="x", pady=2)
+            lbl = tk.Label(fila, text="…", bg="#12204a",
+                           fg=SUAVE, width=20)
+            lbl.pack(side="left", padx=4, pady=3)
+            tk.Label(fila, text=os.path.basename(ruta),
+                     bg="#12204a", fg=TEXTO,
+                     font=("Segoe UI", 10)).pack(side="left")
+            tk.Button(fila, text="👁 Ver", bg=AZUL,
+                      fg=SOBRE_AZUL, relief="flat",
+                      font=("Segoe UI", 10, "bold"),
+                      command=lambda r=ruta: self._ver_clip(r)
+                      ).pack(side="right", padx=4, pady=3)
+            self._cargar_thumb(ruta, lbl)
+
+    def _cargar_thumb(self, ruta, lbl):
+        """Saca un frame real del clip en un hilo y lo pone
+        como miniatura de su fila cuando esté listo."""
+        def trabajo():
+            try:
+                carpeta = os.path.join(
+                    self._carpeta_clips(), self.modo)
+                os.makedirs(carpeta, exist_ok=True)
+                png = os.path.join(
+                    carpeta,
+                    "_thumb_" + str(abs(hash(ruta)) % 999999)
+                    + ".png")
+                dur = clip_engine.video_duration_seconds(ruta)
+                clip_engine.extraer_frame_visor(
+                    ruta, min(1.0, max(0.1, dur / 2)), png,
+                    ancho=160)
+
+                def poner():
+                    try:
+                        from PIL import Image, ImageTk
+                        with Image.open(png) as im:
+                            im = im.convert("RGB")
+                            im.thumbnail((144, 81))
+                            foto = ImageTk.PhotoImage(im)
+                        self._thumbs_refs.append(foto)
+                        lbl.config(image=foto, text="")
+                    except Exception:
+                        pass
+                self.after(0, poner)
+            except Exception:
+                pass
+        threading.Thread(target=trabajo, daemon=True).start()
+
+    def _ver_clip(self, ruta):
+        """Abre el visor SOBRE ese clip: se ve moviéndose
+        ahí mismo, sin salir del programa."""
+        v = VisorVideo(self, self.modo, fuente_directa=ruta)
+        self._visores_resultados = getattr(
+            self, "_visores_resultados", [])
+        self._visores_resultados.append(v)
 
     def _mostrar_error_modo(self, modo, mensaje):
         registrar_evento("error", mensaje)
@@ -3676,7 +4717,7 @@ class App(tk.Tk):
         marcha. Corre en el hilo de ESTE modo; su progreso es
         estado (tiempo viendo + clips), no un porcentaje total.
         El buffer rodante guarda los últimos 35 minutos en
-        <salida del modo>/_buffer_en_vivo (segmentos seg_*.mp4):
+        <salida del modo>/_buffer_en_vivo (segmentos seg_*.ts):
         el VISOR (1.15, botón Ver) se alimenta de ese buffer para
         mostrar el en vivo moviéndose y saltar hasta 30 minutos
         para atrás sin parar el monitoreo."""
@@ -3686,6 +4727,11 @@ class App(tk.Tk):
         stop_event = _th.Event()
         est["stop_event"] = stop_event
         est["clips_live"] = []
+        # Estado crudo del monitor para el VISOR (1.16): el visor
+        # lo muestra mientras no hay imagen (conectando /
+        # esperando / error), en vez de un "Cargando…" eterno.
+        est["live_error"] = None
+        est["live_estado"] = "Conectando con el en vivo…"
         salida = datos["salida"]
 
         def _fmt(segundos):
@@ -3696,12 +4742,17 @@ class App(tk.Tk):
             texto = (f"Viendo en vivo · {_fmt(info['viendo_segundos'])}"
                      f" viendo · {info['clips']} clip(s) sacados")
             est["live_tiempo"] = _fmt(info["viendo_segundos"])
+            est["live_estado"] = info.get("estado", "")
             self._set_estado_modo(modo, texto)
             if self.modo == modo:
                 self.after(0, lambda: self._live_ui_tick(est))
 
         def on_clip(ruta):
             est["clips_live"].append(ruta)
+            # El clip del en vivo también sale con su
+            # miniatura y su botón Ver en los resultados.
+            self._registrar_resultados_modo(
+                modo, [ruta], anexar=True)
             registrar_evento("clip_creado", ruta)
             registrar_video_creado_hoy()
             self._set_resultado_modo(
@@ -3712,7 +4763,7 @@ class App(tk.Tk):
         try:
             res = clip_engine.monitor_live(
                 fuente, salida, on_status=on_status, on_clip=on_clip,
-                stop_event=stop_event, segment_seconds=60,
+                stop_event=stop_event, segment_seconds=10,
                 buffer_minutes=35, clip_seconds=datos["duracion"],
                 vertical=datos["vertical"], calidad=datos["calidad"],
                 watermark_image=datos["marca"],
@@ -3738,10 +4789,15 @@ class App(tk.Tk):
                     "trabajo_sin_clip",
                     "En vivo terminó sin momentos sobre el umbral.")
         except Exception as e:
+            # El error también queda en el estado del modo para
+            # que el VISOR lo muestre en su barra (1.16): nada de
+            # cargar para siempre sin decir por qué.
+            est["live_error"] = str(e)
             registrar_evento("trabajo_sin_clip", str(e))
             self._mostrar_error_modo(modo, str(e))
         finally:
             est["stop_event"] = None
+            self.after(0, self._refrescar_btn_clips_auto)
             if self.modo == modo:
                 self.after(0, self._barra_determinada)
 
@@ -3755,6 +4811,10 @@ class App(tk.Tk):
                 text=est.get("live_tiempo") or "Viendo en vivo…")
         except Exception:
             pass
+        # La tarjeta "EN VIVO · VIENDO" del dashboard se mueve
+        # con el reloj del monitor.
+        self._refrescar_panel_dia()
+        self._refrescar_btn_clips_auto()
 
     def _crear(self):
         # Independencia por modo: si ESTE modo ya está trabajando,
@@ -3809,7 +4869,16 @@ class App(tk.Tk):
             "marca": self.marca_path,
             "marca_frac": _MARCA_TAMANOS.get(
                 self.marca_tamano.get(), 0.20),
-            "con_subs": self.con_subtitulos,
+            # Texto en pantalla (1.16): manda el interruptor y
+            # la animación DEL MODO actual, no un ajuste global.
+            "con_subs": bool(self.texto_si.get()),
+            "anim_texto": self.texto_anim.get(),
+            # Cámara de Gamer (1.16) y motor de render (1.16).
+            "cam_esquina": _ESQUINA_TXT_A_CLAVE.get(
+                self.cam_esquina_txt.get(), "auto"),
+            "cam_frac": _CAM_TAMANOS.get(
+                self.cam_tam_txt.get(), 0.33),
+            "encoder_txt": clip_engine.encoder_video()[1],
             # Carpeta PROPIA por modo (1.14): dos modos a la vez no
             # se pisan descargas, subtítulos ni clips entre sí.
             "salida": os.path.join(self._carpeta_clips(), self.modo),
@@ -3830,6 +4899,11 @@ class App(tk.Tk):
             registrar_evento(
                 "trabajo_inicio",
                 f"modo {datos['modo']} · {tipo}: {fuente}")
+            # Rendimiento (1.16): se VE qué está trabajando,
+            # la tarjeta gráfica o el procesador.
+            set_estado(f"Usando {datos['encoder_txt']} "
+                       f"para trabajar…")
+            registrar_evento("encoder", datos["encoder_txt"])
             try:
                 salida = datos["salida"]
                 if tipo == "link":
@@ -3861,10 +4935,14 @@ class App(tk.Tk):
                         calidad=datos["calidad"],
                         watermark_image=datos["marca"],
                         watermark_frac=datos.get("marca_frac", 0.20),
-                        progress=prog)
+                        progress=prog,
+                        subtitle_file=subs,
+                        animacion_sub=datos["anim_texto"])
                     prog(100)
                     set_estado("¡Listo! Tu video convertido está hecho.")
                     set_resultado("Video creado en:\n" + salida_video)
+                    self._registrar_resultados_modo(
+                        modo_trabajo, [salida_video])
                     if datos["patrocinio"]:
                         try:
                             clip_engine.agregar_patrocinio(
@@ -3893,8 +4971,23 @@ class App(tk.Tk):
                         calidad=datos["calidad"],
                         subtitle_file=subs,
                         vertical=datos["vertical"],
-                        patrocinio=datos["patrocinio"])
+                        patrocinio=datos["patrocinio"],
+                        animacion_sub=datos["anim_texto"])
                 elif datos["modo"] == "gamer":
+                    # Cámara (1.16): antes de cortar, se busca
+                    # el RECUADRO de la facecam y se AVISA en
+                    # el estado qué se encontró o qué esquina
+                    # se va a usar. El rectángulo detectado
+                    # viaja al motor para recortarlo EXACTO.
+                    rect_cam = None
+                    if os.path.isfile(entrada):
+                        aviso_cam = self._detectar_camara_modo(
+                            entrada, "gamer")
+                        set_estado(aviso_cam)
+                        det_g = self._estado_modo("gamer").get(
+                            "cam_det") or {}
+                        if det_g.get("encontrada"):
+                            rect_cam = det_g.get("rect")
                     set_estado("Cortando tus clips en modo Gamer…")
                     clips = clip_engine.make_gamer_clips(
                         entrada, salida,
@@ -3905,7 +4998,12 @@ class App(tk.Tk):
                         watermark_frac=datos.get("marca_frac", 0.20),
                         progress=prog,
                         calidad=datos["calidad"],
-                        patrocinio=datos["patrocinio"])
+                        patrocinio=datos["patrocinio"],
+                        subtitle_file=subs,
+                        animacion_sub=datos["anim_texto"],
+                        cam_esquina=datos["cam_esquina"],
+                        cam_frac=datos["cam_frac"],
+                        cam_rect=rect_cam)
                 else:
                     set_estado("Cortando tus clips…")
                     clips = clip_engine.make_clips(
@@ -3918,12 +5016,16 @@ class App(tk.Tk):
                         progress=prog,
                         calidad=datos["calidad"],
                         subtitle_file=subs,
-                        patrocinio=datos["patrocinio"])
+                        patrocinio=datos["patrocinio"],
+                        animacion_sub=datos["anim_texto"])
                 prog(100)
                 set_estado("¡Listo! Tus clips están hechos.")
                 set_resultado(
                     "Clips creados en " + salida + ":\n" +
                     "\n".join(os.path.basename(c) for c in clips))
+                # Resultados CON miniatura y botón Ver (1.16):
+                # nada de terminar en una lista de letras.
+                self._registrar_resultados_modo(modo_trabajo, clips)
                 if clips:
                     for ruta_clip in clips:
                         registrar_evento("clip_creado", ruta_clip)
