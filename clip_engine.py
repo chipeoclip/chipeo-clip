@@ -41,21 +41,24 @@ def download_video(url, out_dir, progress=None):
     """
     os.makedirs(out_dir, exist_ok=True)
     out_template = os.path.join(out_dir, "video_completo.%(ext)s")
-    cmd = [
-        sys.executable, "-m", "yt_dlp",
-        "-f", "bv*+ba/b",
-        "--merge-output-format", "mp4",
-        "-o", out_template,
-        url,
-    ]
     if progress:
         progress(5)
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0:
-        raise RuntimeError(
-            "No se pudo descargar el video. Revisa el link o instala yt-dlp "
-            "(pip install yt-dlp).\n" + (result.stderr[-800:] if result.stderr else "")
-        )
+    try:
+        import yt_dlp
+    except ImportError:
+        raise RuntimeError("Falta yt-dlp. Instálalo con: pip install yt-dlp")
+    opciones = {
+        "format": "bv*+ba/b",
+        "merge_output_format": "mp4",
+        "outtmpl": out_template,
+        "quiet": True,
+        "no_warnings": True,
+    }
+    try:
+        with yt_dlp.YoutubeDL(opciones) as ydl:
+            ydl.download([url])
+    except Exception as e:
+        raise RuntimeError("No se pudo descargar el video. Revisa el link.\n" + str(e))
     for name in os.listdir(out_dir):
         if name.startswith("video_completo."):
             if progress:
