@@ -20,7 +20,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import clip_engine
 
-VERSION = "1.1"
+VERSION = "1.2"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -87,6 +87,7 @@ class App(tk.Tk):
         self.geometry("980x640")
         self.configure(bg=BG)
         self.archivo_local = None
+        self.con_subtitulos = False
         self.carpeta_base = CARPETA_DEFECTO
         self._build_ui()
         self._cargar_licencia()
@@ -106,9 +107,11 @@ class App(tk.Tk):
         self.botones_modo = {}
         for item, modo in [("Cortar", "normal"), ("En vivo", "envivo"),
                            ("🎮 Gamer", "gamer"), ("🎙 Podcast", "podcast"),
+                           ("🎨 Caricatura", "caricatura"), ("📖 Fotonovela", "fotonovela"),
                            ("Descargar", "descargar"), ("Mis clips", "misclips"),
                            ("Carátula", "caratula"), ("Subtítulos", "subtitulos"),
-                           ("Marca de agua", "marca"), ("Publicar", "publicar")]:
+                           ("Marca de agua", "marca"), ("Publicar", "publicar"),
+                           ("⚙ Configuración", "config")]:
             b = tk.Button(side, text=item, bg=PANEL, fg=SUAVE, anchor="w",
                           font=("Segoe UI", 11), padx=16, pady=4, relief="flat",
                           activebackground=AZUL, activeforeground="white",
@@ -197,6 +200,9 @@ class App(tk.Tk):
         tk.Radiobutton(self.fila_gamer, text="Abajo", variable=self.cam_pos, value="abajo",
                        bg=BG, fg=TEXTO, selectcolor=PANEL,
                        activebackground=BG).pack(side="left")
+        tk.Button(self.fila_gamer, text="Ver cómo queda", bg=AZUL_OSCURO, fg="white",
+                  relief="flat", command=self._ver_preview_gamer).pack(side="left", padx=10)
+        self.preview_label = tk.Label(main, bg=BG)
 
         fila3 = tk.Frame(main, bg=BG)
         fila3.pack(fill="x", pady=6)
@@ -257,6 +263,31 @@ class App(tk.Tk):
         return None
 
     def _cambiar_modo(self, modo):
+        if modo == "config":
+            self._abrir_config()
+            return
+        if modo == "marca":
+            self._elegir_marca()
+            return
+        if modo == "subtitulos":
+            self.con_subtitulos = not self.con_subtitulos
+            b = self.botones_modo["subtitulos"]
+            b.config(bg=AZUL if self.con_subtitulos else PANEL,
+                     fg="white" if self.con_subtitulos else SUAVE)
+            self.estado.config(
+                text="Subtítulos activados: se buscan los del video y se queman "
+                     "en los clips." if self.con_subtitulos else
+                     "Subtítulos desactivados.")
+            return
+        if modo == "publicar":
+            self._abrir_publicar()
+            return
+        if modo == "descargar":
+            self._descargar_completo()
+            return
+        if modo == "misclips":
+            self._abrir_carpeta_clips()
+            return
         self.modo = modo
         for m, b in self.botones_modo.items():
             b.config(bg=AZUL if m == modo else PANEL,
@@ -267,6 +298,7 @@ class App(tk.Tk):
                 text="Modo Gamer: el juego grande y tu cámara en un cuadrito, sin estirarse.")
         else:
             self.fila_gamer.pack_forget()
+            self.preview_label.pack_forget()
         if modo == "envivo":
             self.estado.config(
                 text="Modo En vivo: pega el link de la transmisión y dale CREAR MIS CLIPS. "
@@ -277,10 +309,119 @@ class App(tk.Tk):
                      "palabra vienen en la siguiente fase.")
         elif modo == "normal":
             self.estado.config(text="Analizando en vivo · Buscando momentos buenos")
+        elif modo in ("caricatura", "fotonovela"):
+            self.estado.config(
+                text=f"Modo {modo.capitalize()}: pega el link o elige el video y dale "
+                     "al botón grande; se convierte el video completo a ese estilo.")
         elif modo not in ("gamer",):
             self.estado.config(
                 text="Esa parte se conecta en la siguiente fase. Por ahora usa Cortar, "
-                     "En vivo o Gamer.")
+                     "En vivo, Gamer, Caricatura o Fotonovela.")
+
+    def _abrir_carpeta_clips(self):
+        carpeta = self._carpeta_clips()
+        os.makedirs(carpeta, exist_ok=True)
+        try:
+            os.startfile(carpeta)  # Windows
+        except Exception:
+            messagebox.showinfo("Mis clips", f"Tus clips están en:\n{carpeta}")
+
+    def _abrir_publicar(self):
+        import webbrowser
+        win = tk.Toplevel(self)
+        win.title("Publicar")
+        win.configure(bg=BG)
+        win.geometry("440x340")
+        tk.Label(win, text="Publicar tu clip", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16, pady=12)
+        tk.Label(win, text="Elige la red: se abre su página oficial de subir "
+                           "videos. Ahí entras con tu cuenta una sola vez y "
+                           "subes el clip que hiciste.",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 10), wraplength=400,
+                 justify="left").pack(anchor="w", padx=16)
+        for nombre, url in [
+            ("YouTube", "https://www.youtube.com/upload"),
+            ("TikTok", "https://www.tiktok.com/upload"),
+            ("Facebook (Reels)", "https://www.facebook.com/reel/create"),
+            ("Instagram", "https://www.instagram.com/"),
+        ]:
+            tk.Button(win, text=nombre, bg=PANEL, fg=TEXTO, relief="flat",
+                      font=("Segoe UI", 11),
+                      command=lambda u=url: webbrowser.open(u)).pack(
+                          fill="x", padx=16, pady=4, ipady=4)
+        tk.Button(win, text="Cerrar", bg=AZUL, fg="#0e1420", relief="flat",
+                  font=("Segoe UI", 10, "bold"),
+                  command=win.destroy).pack(pady=12, ipadx=20)
+
+    def _ver_preview_gamer(self):
+        tipo, fuente = self._fuente()
+        entrada = None
+        if tipo == "archivo":
+            entrada = fuente
+        elif tipo == "link":
+            carpeta = self._carpeta_descargas()
+            if os.path.isdir(carpeta):
+                for nombre in os.listdir(carpeta):
+                    if nombre.startswith("video_completo."):
+                        entrada = os.path.join(carpeta, nombre)
+                        break
+            if not entrada:
+                messagebox.showinfo("Modo Gamer", "Primero dale a CREAR MIS CLIPS "
+                                                  "para bajar el video, y después "
+                                                  "ves cómo queda la cámara.")
+                return
+        if not entrada:
+            messagebox.showinfo("Modo Gamer", "Pega un link o elige un archivo primero.")
+            return
+
+        def trabajo():
+            try:
+                destino = os.path.join(self._carpeta_clips(), "preview_gamer.png")
+                os.makedirs(self._carpeta_clips(), exist_ok=True)
+                clip_engine.make_gamer_preview(entrada, destino,
+                                               cam_position=self.cam_pos.get())
+                img = tk.PhotoImage(file=destino)
+                img = img.subsample(2)
+                self._preview_img = img
+                self.after(0, lambda: [
+                    self.preview_label.config(image=img),
+                    self.preview_label.pack(anchor="w", pady=4),
+                    self.estado.config(
+                        text="Así queda tu cámara en el modo Gamer: el cuadrito "
+                             "chiquito es la cámara, sin estirarse."),
+                ])
+            except Exception as e:
+                self.after(0, lambda: messagebox.showerror("ChipeoClip", str(e)))
+
+        threading.Thread(target=trabajo, daemon=True).start()
+
+    def _abrir_config(self):
+        win = tk.Toplevel(self)
+        win.title("Configuración")
+        win.configure(bg=BG)
+        win.geometry("460x300")
+        tk.Label(win, text="⚙ Configuración", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16, pady=12)
+        tk.Label(win, text="Carpeta donde se guardan las descargas y los clips:",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 10)).pack(anchor="w", padx=16)
+        fila = tk.Frame(win, bg=BG)
+        fila.pack(fill="x", padx=16, pady=4)
+        tk.Button(fila, text="Elegir carpeta", bg=PANEL, fg=TEXTO, relief="flat",
+                  command=lambda: [self._elegir_carpeta(),
+                                   win.after(300, lambda: lbl.config(text=self.carpeta_base))]
+                  ).pack(side="left")
+        lbl = tk.Label(fila, text=self.carpeta_base, bg=BG, fg=SUAVE,
+                       font=("Segoe UI", 9))
+        lbl.pack(side="left", padx=8)
+        tk.Label(win, text=f"Versión del programa: {VERSION}", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 10)).pack(anchor="w", padx=16, pady=(14, 2))
+        tk.Label(win, text="El programa se actualiza solo: si hay una versión "
+                           "nueva, te avisa arriba con un botón para actualizar.",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 10), wraplength=420,
+                 justify="left").pack(anchor="w", padx=16)
+        tk.Button(win, text="Cerrar", bg=AZUL, fg="#0e1420", relief="flat",
+                  font=("Segoe UI", 10, "bold"),
+                  command=win.destroy).pack(pady=16, ipadx=20)
 
     def _elegir_archivo(self):
         path = filedialog.askopenfilename(
@@ -444,6 +585,28 @@ class App(tk.Tk):
                 else:
                     entrada = fuente
                     self._progreso(30)
+                subs = None
+                if tipo == "link" and self.con_subtitulos:
+                    self.estado.config(text="Buscando los subtítulos del video…")
+                    subs = clip_engine.download_subtitles(
+                        fuente, self._carpeta_descargas())
+                    if not subs:
+                        self.estado.config(
+                            text="Ese video no traía subtítulos; sigo sin ellos.")
+                if self.modo in ("caricatura", "fotonovela"):
+                    self.estado.config(text=f"Convirtiendo el video a {self.modo}…")
+                    salida_video = clip_engine.make_styled_video(
+                        entrada, salida,
+                        estilo=self.modo,
+                        vertical=(self.formato.get() == "vertical"),
+                        calidad=self.calidad.get(),
+                        watermark_image=self.marca_path,
+                        progress=self._progreso)
+                    self._progreso(100)
+                    self.estado.config(text="¡Listo! Tu video convertido está hecho.")
+                    self.resultado.config(
+                        text="Video creado en:\n" + salida_video)
+                    return
                 if self.modo == "gamer":
                     self.estado.config(text="Cortando tus clips en modo Gamer…")
                     clips = clip_engine.make_gamer_clips(
@@ -463,7 +626,8 @@ class App(tk.Tk):
                         vertical=(self.formato.get() == "vertical"),
                         watermark_image=self.marca_path,
                         progress=self._progreso,
-                        calidad=self.calidad.get())
+                        calidad=self.calidad.get(),
+                        subtitle_file=subs)
                 self._progreso(100)
                 self.estado.config(text="¡Listo! Tus clips están hechos.")
                 self.resultado.config(

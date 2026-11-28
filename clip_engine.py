@@ -12,14 +12,76 @@ import subprocess
 import sys
 
 
-def _run(cmd, progress=None, progress_value=None):
+def _run(cmd, progress=None, progress_value=None, cwd=None):
     """Ejecuta un comando y lanza error si falla."""
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
     if result.returncode != 0:
         raise RuntimeError(result.stderr[-1500:] if result.stderr else "Error desconocido")
     if progress and progress_value is not None:
         progress(progress_value)
     return result
+
+
+def download_subtitles(url, out_dir):
+    """
+    Baja los subtítulos del video (los que trae YouTube, automáticos o
+    manuales, en español si hay) y los deja como subs.srt en out_dir.
+    Devuelve la ruta del .srt o None si el video no tiene subtítulos.
+    """
+    os.makedirs(out_dir, exist_ok=True)
+    try:
+        import yt_dlp
+    except ImportError:
+        return None
+    opciones = {
+        "skip_download": True,
+        "writesubtitles": True,
+        "writeautomaticsub": True,
+        "subtitleslangs": ["es.*", "es", "en.*", "en"],
+        "subtitlesformat": "srt/best",
+        "outtmpl": os.path.join(out_dir, "subs.%(ext)s"),
+        "quiet": True,
+        "no_warnings": True,
+    }
+    try:
+        with yt_dlp.YoutubeDL(opciones) as ydl:
+            ydl.download([url])
+    except Exception:
+        return None
+    for nombre in sorted(os.listdir(out_dir)):
+        if nombre.startswith("subs") and nombre.endswith(".srt"):
+            destino = os.path.join(out_dir, "subs.srt")
+            origen = os.path.join(out_dir, nombre)
+            if origen != destino:
+                os.replace(origen, destino)
+            return destino
+    return None
+
+
+def make_gamer_preview(input_path, out_png, cam_position="arriba"):
+    """
+    Hace una foto de ejemplo de cómo queda el modo Gamer: el juego grande
+    y el cuadrito de la cámara arriba o abajo, igual que en el clip final.
+    """
+    start = find_best_start(input_path, 10)
+    y_cam = "12" if cam_position == "arriba" else "H-h-12"
+    filter_complex = (
+        "[0:v]scale=270:480:force_original_aspect_ratio=increase,"
+        "crop=270:480,setsar=1[base];"
+        "[0:v]crop=iw/3:ih/3:iw-iw/3:0,scale=90:90,setsar=1[cam];"
+        f"[base][cam]overlay=(W-w)/2:{y_cam}[out]"
+    )
+    cmd = [
+        "ffmpeg", "-y", "-v", "error",
+        "-ss", f"{start:.2f}",
+        "-i", input_path,
+        "-filter_complex", filter_complex,
+        "-map", "[out]",
+        "-frames:v", "1",
+        out_png,
+    ]
+    _run(cmd)
+    return out_png
 
 
 def video_duration_seconds(path):
@@ -196,9 +258,68 @@ def find_best_start(input_path, clip_seconds):
             pass
 
 
+def make_styled_video(input_path, out_dir, estilo="caricatura", vertical=True,
+                      calidad="maxima", watermark_image=None, progress=None):
+    """
+    Convierte el video completo a un estilo dibujado, solo con FFmpeg:
+    - "caricatura": colores suaves y vivos con bordes marcados.
+    - "fotonovela": colores planos y fuertes, bordes más gruesos, tono
+      cálido, como las fotonovelas de antes.
+    Devuelve la ruta del video convertido.
+    """
+    os.makedirs(out_dir, exist_ok=True)
+    w, h, crf = _dims(vertical, calidad)
+    base = (
+        f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+        f"crop={w}:{h},setsar=1"
+    )
+    if estilo == "fotonovela":
+        estilo_fc = (
+            "[0:v]split[a][b];"
+            f"[a]{base},smartblur=lr=2.0:ls=-1.0,"
+            "eq=saturation=1.9:contrast=1.25:brightness=0.03,"
+            "colorbalance=rs=0.15:gs=0.03:bs=-0.12,format=gbrp[color];"
+            f"[b]{base},format=gray,edgedetect=low=0.08:high=0.25,negate,format=gbrp[borde];"
+            "[color][borde]blend=all_mode=multiply,format=yuv420p[estilo]"
+        )
+    else:  # caricatura
+        estilo_fc = (
+            "[0:v]split[a][b];"
+            f"[a]{base},smartblur=lr=1.5:ls=-0.9,"
+            "eq=saturation=1.6:contrast=1.1,format=gbrp[color];"
+            f"[b]{base},format=gray,edgedetect=low=0.1:high=0.3,negate,format=gbrp[borde];"
+            "[color][borde]blend=all_mode=multiply,format=yuv420p[estilo]"
+        )
+    if watermark_image:
+        filter_complex = (
+            estilo_fc + ";[1:v]scale=" + str(max(120, w // 5)) + ":-1,format=rgba[marca];"
+            "[estilo][marca]overlay=(W-w)/2:H-h-40[out]"
+        )
+        inputs = ["-i", input_path, "-i", watermark_image]
+    else:
+        filter_complex = estilo_fc + ";[estilo]null[out]"
+        inputs = ["-i", input_path]
+    out_path = os.path.join(out_dir, f"video_{estilo}.mp4")
+    cmd = [
+        "ffmpeg", "-y",
+        *inputs,
+        "-filter_complex", filter_complex,
+        "-map", "[out]", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
+        "-c:a", "aac", "-b:a", "160k",
+        out_path,
+    ]
+    if progress:
+        progress(50)
+    _run(cmd)
+    if progress:
+        progress(100)
+    return out_path
+
+
 def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                vertical=True, watermark_image=None, progress=None,
-               calidad="maxima"):
+               calidad="maxima", subtitle_file=None):
     """
     Corta el video en clips repartidos por todo el video.
     - vertical=True  -> 1080x1920 (Reels/TikTok), recorte central a pantalla completa
@@ -237,22 +358,37 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
         f"crop={w}:{h},setsar=1"
     )
 
+    sub_name = None
+    if subtitle_file and os.path.isfile(subtitle_file):
+        # Se copia el .srt a la carpeta de salida y se quema en cada clip
+        # con -copyts para que los tiempos cuadren con el video original.
+        import shutil
+        sub_name = "subs_clips.srt"
+        shutil.copy(subtitle_file, os.path.join(out_dir, sub_name))
+
     clips = []
     for i, start in enumerate(starts):
         out_path = os.path.join(out_dir, f"clip_{i + 1}.mp4")
+        vf_final = vf
+        if sub_name:
+            estilo_sub = ("FontSize=20,PrimaryColour=&HFFFFFF,"
+                          "OutlineColour=&H000000,Outline=2,Alignment=2,MarginV=70")
+            vf_final = vf + f",subtitles={sub_name}:force_style='{estilo_sub}'"
+        extra_ts = ["-copyts"] if sub_name else []
         if watermark_image:
             # La imagen de marca de agua la sube el usuario del programa.
             filter_complex = (
-                f"[0:v]{vf}[base];"
+                f"[0:v]{vf_final}[base];"
                 f"[1:v]scale={max(120, w // 5)}:-1,format=rgba[marca];"
                 "[base][marca]overlay=(W-w)/2:H-h-40[out]"
             )
+            limite = ["-to", str(start + clip_seconds)] if sub_name else ["-t", str(clip_seconds)]
             cmd = [
                 "ffmpeg", "-y",
-                "-ss", f"{start:.2f}",
+                "-ss", f"{start:.2f}", *extra_ts,
                 "-i", input_path,
                 "-i", watermark_image,
-                "-t", str(clip_seconds),
+                *limite,
                 "-filter_complex", filter_complex,
                 "-map", "[out]", "-map", "0:a?",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
@@ -260,17 +396,18 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                 out_path,
             ]
         else:
+            limite = ["-to", str(start + clip_seconds)] if sub_name else ["-t", str(clip_seconds)]
             cmd = [
                 "ffmpeg", "-y",
-                "-ss", f"{start:.2f}",
+                "-ss", f"{start:.2f}", *extra_ts,
                 "-i", input_path,
-                "-t", str(clip_seconds),
-                "-vf", vf,
+                *limite,
+                "-vf", vf_final,
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
                 "-c:a", "aac", "-b:a", "160k",
                 out_path,
             ]
-        _run(cmd)
+        _run(cmd, cwd=out_dir if sub_name else None)
         clips.append(out_path)
         if progress:
             progress(30 + int(70 * (i + 1) / len(starts)))
