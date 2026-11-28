@@ -20,7 +20,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import clip_engine
 
-VERSION = "1.4"
+VERSION = "1.5"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -104,9 +104,7 @@ class App(tk.Tk):
         side.pack(side="left", fill="y")
         self._logo_img = self._cargar_logo()
         if self._logo_img is not None:
-            tk.Label(side, image=self._logo_img, bg=PANEL).pack(anchor="w", padx=14, pady=(12, 2))
-        tk.Label(side, text="⬢ ChipeoClip", bg=PANEL, fg=TEXTO,
-                 font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=14, pady=6)
+            tk.Label(side, image=self._logo_img, bg=PANEL).pack(anchor="w", padx=14, pady=(12, 8))
         self.modo = "normal"
         self.botones_modo = {}
         for item, modo in [("Cortar", "normal"), ("En vivo", "envivo"),
