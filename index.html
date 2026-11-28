@@ -26,7 +26,7 @@
   .screen{height:170px;position:relative;background:linear-gradient(160deg,#22364f,#20362a)}
   .badge{position:absolute;font-size:9px;border-radius:6px;padding:3px 7px;font-weight:800}
   .badge-live{top:10px;right:10px;background:#7f1d1d;color:#fff}
-  .badge-ia{top:10px;left:10px;background:#14532d;color:#d1fae5}
+  .badge-auto{top:10px;left:10px;background:#14532d;color:#d1fae5}
   .play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
   .play span{width:48px;height:48px;border-radius:50%;background:#00000088;display:flex;align-items:center;justify-content:center;font-size:19px}
   .cap{position:absolute;bottom:28px;left:0;right:0;font-size:12px;font-weight:700;text-align:center}
@@ -37,8 +37,8 @@
   .mark{position:absolute;top:-3px;width:5px;height:13px;border-radius:3px;background:#e8c33a}
   .mark-hot{background:#f87171}
   .tnote{font-size:10.5px;color:#a9b7c6;margin-top:6px}
-  .ia-box{margin-top:11px;background:#16251c;border:1px solid #276749;border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.8}
-  .ia-box b{color:#a9e5c3}
+  .auto-box{margin-top:11px;background:#16251c;border:1px solid #276749;border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.8}
+  .auto-box b{color:#a9e5c3}
   .pull{text-align:center;margin-top:12px}
   .pull-btn{display:inline-block;background:#e8c33a;color:#191204;font-weight:900;padding:11px 18px;border-radius:12px;font-size:15px}
   .pull-opts{margin-top:8px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap;font-size:12px}
@@ -90,19 +90,19 @@
 
       <div class="player">
         <div class="screen">
-          <span class="badge badge-ia">Analizando en vivo · Buscando momentos buenos</span>
+          <span class="badge badge-auto">Analizando en vivo · Buscando momentos buenos</span>
           <span class="badge badge-live">● EN VIVO</span>
           <div class="play"><span>▶</span></div>
           <div class="cap"><b>Mira</b> este momento</div>
         </div>
         <div class="timeline">
           <div class="track"><div class="fill"></div><span class="mark" style="left:18%"></span><span class="mark" style="left:37%"></span><span class="mark mark-hot" style="left:52%"></span></div>
-          <div class="tnote">El video se ve aquí, dentro del programa. Las rayitas son momentos emocionantes que la IA marcó sola. Cámara pequeña, bien encuadrada, sin estirar, arriba o abajo a tu elección (modo gamer).</div>
+          <div class="tnote">El video se ve aquí, dentro del programa. Las rayitas son momentos emocionantes que se marcaron solos. Cámara pequeña, bien encuadrada, sin estirar, arriba o abajo a tu elección (modo gamer).</div>
         </div>
       </div>
 
-      <div class="ia-box">
-        <b>✦ Momentos que la IA agarró sola de este en vivo</b><br>
+      <div class="auto-box">
+        <b>✦ Momentos que se agarraron solos de este en vivo</b><br>
         ⭐ La risa grande · ⭐ Conversación interesante · 🔥 ¡El momento más emocionante!
       </div>
 

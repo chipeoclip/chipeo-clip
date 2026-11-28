@@ -22,9 +22,9 @@ Programa descargable para Windows, simple de usar pero con muchas opciones. Dise
 - La cámara va pequeña y bien encuadrada en su ángulo, sin verse estirada ni aplastada, bonita.
 - Abajo (o arriba) va la transmisión / el juego, un poco más acercado (zoom), estilo TikTok.
 
-## En vivo con IA
+## En vivo, analizando solo
 
-- Mientras el en vivo se está viendo en el programa, la IA lo va mirando y agarra automáticamente cualquier evento emocionante o destacado de cada momento, sin que tengas que tocar nada.
+- Mientras el en vivo se está viendo en el programa, el programa lo va analizando y agarra automáticamente cualquier evento emocionante o destacado de cada momento, sin que tengas que tocar nada.
 - Botón **Jalar los últimos minutos**: mientras el en vivo sigue, el botón jala hacia atrás los últimos **5 minutos** (también **2 minutos** o **1 minuto**) y de ahí saca **varios clips**.
 - Tú eliges cuál o cuáles clips quieres, y ya que eliges, la aplicación los completa: subtítulos, marca de agua, carátula, descripción y publicación.
 
