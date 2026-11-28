@@ -12,6 +12,7 @@ Necesita: Python, FFmpeg instalado y yt-dlp (pip install yt-dlp).
 import hashlib
 import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
@@ -45,7 +46,7 @@ try:
 except Exception:  # sin el módulo, se cae al comportamiento 1.17
     seguridad_pc = None
 
-VERSION = "1.19"
+VERSION = "1.20"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -1212,6 +1213,16 @@ def avisar_clip_listo(ruta_clip, modo="", carpeta_avisos=None):
         with open(ARCHIVO_ULTIMO_CLIP, "w", encoding="utf-8") as f:
             json.dump(aviso, f, ensure_ascii=False, indent=2)
         registrar_evento("clip_listo_aviso", aviso["ruta_clip"])
+        # 1.20: el clip listo también es un EVENTO más del
+        # registro general de avisos (ultimo_evento.json).
+        _escribir_ultimo_evento({
+            "evento": "clip_creado",
+            "fecha": aviso["fecha"],
+            "detalle": "Clip listo: " + aviso["nombre"],
+            "ruta_archivo": aviso["ruta_clip"],
+            "nombre": aviso["nombre"],
+            "modo": aviso["modo"],
+        })
         return ruta_aviso
     except Exception:
         return None
@@ -1220,6 +1231,88 @@ def avisar_clip_listo(ruta_clip, modo="", carpeta_avisos=None):
 def leer_ultimo_clip_listo(ruta=None):
     """El último aviso de clip listo (dict) o None si no hay."""
     ruta = ruta or ARCHIVO_ULTIMO_CLIP
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = json.load(f)
+        return datos if isinstance(datos, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+# ---------- Avisos de TODO lo que hace el programa (1.20) ----------
+# Ampliación pedida por el dueño: no solo el clip listo —
+# TODO lo que haga el programa tiene que avisar: descarga
+# terminada, clip creado, trabajo completado, error en
+# cualquier trabajo, retransmisión conectada y detenida.
+# Mismo mecanismo verificable de la 1.18: un archivo JSON
+# por evento en ~/ChipeoClip/avisos/ y el último evento
+# siempre en ~/ChipeoClip/avisos/ultimo_evento.json, que es
+# el archivo que Muse vigila para enterarse solo y avisarle
+# al dueño. Cada evento trae: tipo ("evento"), fecha,
+# detalle en español simple y la ruta del archivo cuando
+# aplica. Y cada uno queda también en el historial.
+
+ARCHIVO_ULTIMO_EVENTO = os.path.expanduser(
+    "~/ChipeoClip/avisos/ultimo_evento.json")
+CARPETA_AVISOS = os.path.expanduser("~/ChipeoClip/avisos")
+
+
+def _escribir_ultimo_evento(aviso):
+    """Deja `aviso` (dict) como el último evento en
+    ultimo_evento.json. Nunca lanza."""
+    try:
+        os.makedirs(CARPETA_AVISOS, exist_ok=True)
+        with open(ARCHIVO_ULTIMO_EVENTO, "w",
+                  encoding="utf-8") as f:
+            json.dump(aviso, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def avisar_evento(tipo, detalle="", ruta_archivo=None, modo="",
+                  carpeta_avisos=None):
+    """Registra un evento del programa con el mecanismo de
+    avisos: escribe avisos/evento_<tipo>_<fecha>.json, lo
+    deja como ultimo_evento.json y lo anota en el historial.
+
+    Tipos usados: descarga_terminada, clip_creado (ese lo
+    escribe avisar_clip_listo), trabajo_completado,
+    trabajo_sin_clip, error, retransmision_conectada,
+    retransmision_detenida, limpieza. Devuelve la ruta del
+    aviso o None. Nunca lanza: un fallo del aviso no puede
+    tumbar el trabajo que lo originó."""
+    import datetime
+    try:
+        ahora = datetime.datetime.now()
+        aviso = {
+            "evento": str(tipo or ""),
+            "fecha": ahora.isoformat(timespec="seconds"),
+            "detalle": str(detalle or ""),
+            "ruta_archivo": (os.path.abspath(ruta_archivo)
+                             if ruta_archivo else ""),
+            "nombre": (os.path.basename(ruta_archivo)
+                       if ruta_archivo else ""),
+            "modo": str(modo or ""),
+        }
+        base = carpeta_avisos or CARPETA_AVISOS
+        os.makedirs(base, exist_ok=True)
+        nombre = (f"evento_{aviso['evento']}_" +
+                  ahora.strftime("%Y%m%d_%H%M%S_%f")[:21] +
+                  ".json")
+        ruta_aviso = os.path.join(base, nombre)
+        with open(ruta_aviso, "w", encoding="utf-8") as f:
+            json.dump(aviso, f, ensure_ascii=False, indent=2)
+        _escribir_ultimo_evento(aviso)
+        registrar_evento("aviso_" + aviso["evento"],
+                         aviso["detalle"] or aviso["ruta_archivo"])
+        return ruta_aviso
+    except Exception:
+        return None
+
+
+def leer_ultimo_evento(ruta=None):
+    """El último evento avisado (dict) o None si no hay."""
+    ruta = ruta or ARCHIVO_ULTIMO_EVENTO
     try:
         with open(ruta, encoding="utf-8") as f:
             datos = json.load(f)
@@ -1594,6 +1687,19 @@ class VisorVideo:
         self.buffer_dir = None
         self._extrayendo = False
         self._foto = None
+        # Entrega hilo→pantalla por COLA (1.20). Causa raíz
+        # del «Cargando…» eterno de la 1.19: los hilos del
+        # visor llamaban win.after() desde fuera del hilo
+        # principal, y Tk NO es seguro entre hilos: la
+        # llamada se bloqueaba para siempre, el frame se
+        # extraía pero nunca se pintaba. Ahora los hilos
+        # SOLO dejan el resultado en esta cola y el bucle
+        # principal (que sí corre en el hilo de la ventana)
+        # lo recoge y lo pinta.
+        self._cola_ui = queue.Queue()
+        self._frame_gen = 0        # generación del pedido actual
+        self._frame_inicio = None  # cuándo salió el pedido actual
+        self._ultimo_frame_ok = None
         # Reproducción fluida de archivos (1.16): canal de
         # frames pre-extraídos por UN ffmpeg continuo.
         self._pipe_dir = None
@@ -1792,14 +1898,13 @@ class VisorVideo:
             self.app._carpeta_descargas(), self.modo)
 
         def progreso(v):
-            if self.cerrado:
-                return
-            try:
-                self.win.after(0, lambda: self.lbl_estado.config(
-                    text=f"Bajando el video para verlo aquí… "
-                         f"{int(v)}%"))
-            except Exception:
-                pass
+            # 1.20: el progreso va por la cola; el hilo de la
+            # descarga NUNCA toca la ventana directamente.
+            if not self.cerrado:
+                self._cola_ui.put(
+                    ("descarga_progreso",
+                     f"Bajando el video para verlo aquí… "
+                     f"{int(v)}%"))
 
         def trabajo():
             try:
@@ -1808,23 +1913,14 @@ class VisorVideo:
             except Exception as e:
                 self._descargando_para_ver = False
                 registrar_evento("error", f"Visor, descarga: {e}")
-                mensaje = error_amable(e, "descarga")
                 if not self.cerrado:
-                    try:
-                        self.win.after(0, lambda: (
-                            self.lbl_img.config(
-                                text="No se pudo bajar"),
-                            self.lbl_estado.config(text=mensaje)))
-                    except Exception:
-                        pass
+                    self._cola_ui.put(
+                        ("descarga_error",
+                         error_amable(e, "descarga")))
                 return
             self._descargando_para_ver = False
             if not self.cerrado:
-                try:
-                    self.win.after(
-                        0, lambda: self._adoptar_archivo(ruta))
-                except Exception:
-                    pass
+                self._cola_ui.put(("descarga_ok", ruta))
 
         threading.Thread(target=trabajo, daemon=True).start()
 
@@ -1887,7 +1983,7 @@ class VisorVideo:
                    "-vf", f"fps={self._pipe_fps},"
                           f"scale={self.ANCHO}:-2,setsar=1",
                    "-q:v", "5", "-t", "1800", patron]
-            self._pipe_proc = subprocess.Popen(
+            self._pipe_proc = clip_engine._popen_registrado(
                 cmd, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL)
             self._pipe_idx = -1
@@ -1900,8 +1996,12 @@ class VisorVideo:
         if self._pipe_proc is not None:
             try:
                 self._pipe_proc.terminate()
+                self._pipe_proc.wait(timeout=2)
             except Exception:
-                pass
+                try:
+                    self._pipe_proc.kill()
+                except Exception:
+                    pass
             self._pipe_proc = None
         if self._pipe_dir:
             import shutil
@@ -1973,6 +2073,32 @@ class VisorVideo:
             return
         crudo = self.est.get("live_estado") or ""
         van = int(time.monotonic() - self._t_apertura)
+        if van >= 25:
+            # Espera LARGA (1.20): nada de «Cargando…» eterno
+            # sin explicación. Se dice el motivo que se puede
+            # saber (la señal no ha llegado / llegó pero la
+            # imagen no sale) y que se sigue intentando solo.
+            self.lbl_img.config(text="Sin imagen todavía")
+            try:
+                info = clip_engine.info_buffer_en_vivo(
+                    self.buffer_dir)
+                total = info.get("total", 0)
+            except Exception:
+                total = 0
+            if total and total > 0:
+                detalle = ("El en vivo está llegando (ya van "
+                           f"{self._fmt_ms(total)} guardados), "
+                           "pero la primera imagen está tardando "
+                           "en salir.")
+            else:
+                detalle = ("La señal del en vivo está tardando "
+                           "en llegar.")
+            self.lbl_estado.config(
+                text=detalle + " Sigo intentando solo; si el "
+                       "en vivo es de YouTube, revisa que el "
+                       "link sea del en vivo que está al aire "
+                       "ahora.")
+            return
         if crudo.startswith("Viendo"):
             texto = ("Ya conectado, esperando la primera imagen "
                      f"(van {van} s)…")
@@ -1982,9 +2108,65 @@ class VisorVideo:
             texto = "Conectando con el en vivo…"
         self.lbl_estado.config(text=texto)
 
+    def _drenar_cola_ui(self):
+        """Recoge lo que los hilos dejaron en la cola y lo
+        aplica EN EL HILO DE LA VENTANA (1.20): frames,
+        progreso y fin de la descarga para ver, avisos de
+        clip creado. Sin esto, los hilos se bloqueaban al
+        tocar la ventana y el visor no pintaba nunca."""
+        while True:
+            try:
+                evento = self._cola_ui.get_nowait()
+            except queue.Empty:
+                return
+            tipo = evento[0]
+            try:
+                if tipo == "frame":
+                    _t, gen, error = evento
+                    if gen == self._frame_gen:
+                        self._mostrar_frame(error)
+                elif tipo == "descarga_progreso":
+                    self.lbl_estado.config(text=evento[1])
+                elif tipo == "descarga_ok":
+                    # Aviso de todo (1.20): la descarga del
+                    # visor también deja su evento.
+                    avisar_evento(
+                        "descarga_terminada",
+                        "Descarga terminada: "
+                        + os.path.basename(evento[1]),
+                        evento[1], self.modo)
+                    self._adoptar_archivo(evento[1])
+                elif tipo == "descarga_error":
+                    self.lbl_img.config(text="No se pudo bajar")
+                    self.lbl_estado.config(text=evento[1])
+                elif tipo == "aviso_clip":
+                    _t, texto, cual = evento
+                    self.lbl_estado.config(text=texto)
+                    if cual == "ult":
+                        for b in self.btns_clip_ult:
+                            b.config(state="normal")
+                    elif cual == "clip":
+                        self.btn_clip.config(state="normal")
+                    elif cual == "marcado":
+                        self.btn_clip_marcado.config(
+                            state="normal")
+            except Exception:
+                pass
+
     def _bucle(self):
         if self.cerrado:
             return
+        self._drenar_cola_ui()
+        # Vigilante anti-cuelgue (1.20): si un pedido de
+        # frame lleva más de 20 s sin volver (un proceso
+        # pegado), se da por perdido y se pide otro; el
+        # resultado viejo, si llega, se ignora por su
+        # número de generación.
+        if (self._extrayendo and self._frame_inicio is not None
+                and time.monotonic() - self._frame_inicio > 20):
+            self._extrayendo = False
+            self._frame_gen += 1
+            self._frame_inicio = None
         # El reloj avanza por TIEMPO REAL transcurrido entre
         # ticks (1.16), no por un paso fijo: así la velocidad
         # de reproducción es la del video aunque el tick sea
@@ -2051,6 +2233,9 @@ class VisorVideo:
         if self._extrayendo or self.cerrado:
             return
         self._extrayendo = True
+        self._frame_gen += 1
+        gen = self._frame_gen
+        self._frame_inicio = time.monotonic()
 
         def trabajo():
             error = None
@@ -2059,12 +2244,12 @@ class VisorVideo:
             except Exception as e:
                 error = str(e)
             self._extrayendo = False
+            # 1.20: el resultado va a la COLA; lo pinta el
+            # hilo de la ventana en el próximo tick. Llamar
+            # win.after() desde aquí bloqueaba el visor en
+            # «Cargando…» para siempre.
             if not self.cerrado:
-                try:
-                    self.win.after(
-                        0, lambda: self._mostrar_frame(error))
-                except Exception:
-                    pass
+                self._cola_ui.put(("frame", gen, error))
 
         threading.Thread(target=trabajo, daemon=True).start()
 
@@ -2089,6 +2274,7 @@ class VisorVideo:
                 im.thumbnail((self.ANCHO, self.ALTO))
                 self._foto = ImageTk.PhotoImage(im)
             self.lbl_img.config(image=self._foto, text="")
+            self._ultimo_frame_ok = time.monotonic()
         except Exception:
             return
         if self.es_vivo:
@@ -2260,14 +2446,10 @@ class VisorVideo:
                 ruta, reales = self._clip_ultimos_sync(minutos)
             except Exception as e:
                 if not self.cerrado:
-                    try:
-                        self.win.after(0, lambda: (
-                            self.lbl_estado.config(
-                                text=f"No se pudo crear el clip: {error_amable(e)}"),
-                            [b.config(state="normal")
-                             for b in self.btns_clip_ult]))
-                    except Exception:
-                        pass
+                    self._cola_ui.put((
+                        "aviso_clip",
+                        f"No se pudo crear el clip: "
+                        f"{error_amable(e)}", "ult"))
                 return
             registrar_evento("clip_creado", ruta)
             avisar_clip_listo(ruta, self.modo)
@@ -2285,13 +2467,7 @@ class VisorVideo:
                 aviso = (f"✅ Clip de los últimos {minutos} min "
                          f"creado: " + os.path.basename(ruta))
             if not self.cerrado:
-                try:
-                    self.win.after(0, lambda: (
-                        self.lbl_estado.config(text=aviso),
-                        [b.config(state="normal")
-                         for b in self.btns_clip_ult]))
-                except Exception:
-                    pass
+                self._cola_ui.put(("aviso_clip", aviso, "ult"))
 
         self._hilo_clip = threading.Thread(target=trabajo,
                                            daemon=True)
@@ -2315,13 +2491,10 @@ class VisorVideo:
                 ruta = self._crear_clip_sync()
             except Exception as e:
                 if not self.cerrado:
-                    try:
-                        self.win.after(0, lambda: (
-                            self.lbl_estado.config(
-                                text=f"No se pudo crear el clip: {error_amable(e)}"),
-                            self.btn_clip.config(state="normal")))
-                    except Exception:
-                        pass
+                    self._cola_ui.put((
+                        "aviso_clip",
+                        f"No se pudo crear el clip: "
+                        f"{error_amable(e)}", "clip"))
                 return
             registrar_evento("clip_creado", ruta)
             avisar_clip_listo(ruta, self.modo)
@@ -2330,14 +2503,10 @@ class VisorVideo:
                 self.modo,
                 "Clip creado desde el visor:\n" + ruta)
             if not self.cerrado:
-                try:
-                    self.win.after(0, lambda: (
-                        self.lbl_estado.config(
-                            text="✅ Clip creado desde aquí: "
-                                 + os.path.basename(ruta)),
-                        self.btn_clip.config(state="normal")))
-                except Exception:
-                    pass
+                self._cola_ui.put((
+                    "aviso_clip",
+                    "✅ Clip creado desde aquí: "
+                    + os.path.basename(ruta), "clip"))
 
         self._hilo_clip = threading.Thread(target=trabajo,
                                            daemon=True)
@@ -2484,15 +2653,10 @@ class VisorVideo:
                 ruta = self._clip_marcado_sync()
             except Exception as e:
                 if not self.cerrado:
-                    try:
-                        self.win.after(0, lambda: (
-                            self.lbl_estado.config(
-                                text=f"No se pudo crear el clip "
-                                     f"marcado: {error_amable(e)}"),
-                            self.btn_clip_marcado.config(
-                                state="normal")))
-                    except Exception:
-                        pass
+                    self._cola_ui.put((
+                        "aviso_clip",
+                        f"No se pudo crear el clip marcado: "
+                        f"{error_amable(e)}", "marcado"))
                 return
             registrar_evento("clip_creado", ruta)
             avisar_clip_listo(ruta, self.modo)
@@ -2502,15 +2666,10 @@ class VisorVideo:
                 "Clip creado con el tramo marcado del visor:\n"
                 + ruta)
             if not self.cerrado:
-                try:
-                    self.win.after(0, lambda: (
-                        self.lbl_estado.config(
-                            text="✅ Clip con lo marcado creado: "
-                                 + os.path.basename(ruta)),
-                        self.btn_clip_marcado.config(
-                            state="normal")))
-                except Exception:
-                    pass
+                self._cola_ui.put((
+                    "aviso_clip",
+                    "✅ Clip con lo marcado creado: "
+                    + os.path.basename(ruta), "marcado"))
 
         self._hilo_clip = threading.Thread(target=trabajo,
                                            daemon=True)
@@ -2580,6 +2739,21 @@ class App(tk.Tk):
         self._rt_hilo = None
         self._rt_activa = False
         self._rt_ui = {}
+        # Avisos de todo (1.20): cola de textos para la
+        # franja «🔔 Último aviso» del panel. Los hilos de
+        # trabajo dejan el texto aquí y el reloj de la vista
+        # previa (hilo de la ventana) lo pinta: nada de
+        # tocar widgets desde los hilos.
+        self._avisos_cola = queue.Queue()
+        # «Limpiar» (1.20): base de la dona de la SESIÓN. En
+        # None la dona muestra el conteo real del día, como
+        # siempre; al limpiar, se anota cuántos videos iban
+        # hoy y la dona de la sesión vuelve a cero y cuenta
+        # desde ahí. El registro por huella que pone el
+        # límite de la versión gratis NO se toca: ese conteo
+        # es la seguridad anti-abuso y ni reinstalando se
+        # reinicia (regla del dueño desde la 1.18).
+        self._dona_base_sesion = None
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self._al_cerrar)
         self._cargar_licencia()
@@ -2704,6 +2878,7 @@ class App(tk.Tk):
                           ("🤝 Patrocinios", "patrocinios")]),
             ("MÁS", [("🍓 Fruti Novela", "frutinovela"),
                      ("📜 Historial", "historial"),
+                     ("🧹 Limpiar", "limpiar"),
                      ("🔄 Update", "update"),
                      ("⚙ Configuración", "config")]),
         ]
@@ -2866,6 +3041,16 @@ class App(tk.Tk):
         self._dona_color = "#38bdf8"
         self._dona_arco = None
         self._refrescar_panel_dia()
+
+        # Franja de AVISOS (1.20): todo lo que hace el
+        # programa se anuncia aquí dentro, en el momento:
+        # descargas, clips, trabajos, errores, retransmisión.
+        self._lbl_aviso = tk.Label(
+            main, text="🔔 Avisos: aquí se anuncia todo lo "
+                       "que haga el programa.",
+            bg="#12204a", fg=SUAVE, font=("Segoe UI", 10),
+            justify="left", wraplength=760)
+        self._lbl_aviso.pack(fill="x", pady=(0, 8))
 
         self._lbl_paso1 = tk.Label(
             main, text="Paso 1 · Pega el link del video o de la transmisión en vivo "
@@ -3195,6 +3380,12 @@ class App(tk.Tk):
             "ultimo": None, "extrayendo": False, "foto": None,
             "png": os.path.join(self.carpeta_base, "_vista.png"),
         }
+        # Cola hilo→pantalla de la vista previa (1.20): el
+        # hilo que extrae el frame NO llama self.after (eso
+        # se bloqueaba igual que en el visor y la previa se
+        # quedaba en «Cargando…»); deja el resultado aquí y
+        # _vista_tick lo pinta en el hilo de la ventana.
+        self._vista_cola = queue.Queue()
         self._vista_ancho = 480
         self.after(300, self._vista_tick)
 
@@ -3211,6 +3402,36 @@ class App(tk.Tk):
         """Reloj del panel incrustado: avanza el video del
         modo activo y pide el frame que toca. Todo con try:
         este reloj jamás puede tumbar la app."""
+        # Primero se pintan los frames que los hilos dejaron
+        # en la cola (1.20): este tick corre en el hilo de la
+        # ventana, que es el único que puede tocar widgets.
+        while True:
+            try:
+                error_vista = self._vista_cola.get_nowait()
+            except queue.Empty:
+                break
+            except Exception:
+                break
+            try:
+                self._vista_mostrar(error_vista)
+            except Exception:
+                pass
+        # Y los avisos de eventos (1.20): la franja «🔔
+        # Último aviso» muestra el más reciente.
+        ultimo_aviso = None
+        while True:
+            try:
+                ultimo_aviso = self._avisos_cola.get_nowait()
+            except queue.Empty:
+                break
+            except Exception:
+                break
+        if ultimo_aviso is not None and \
+                getattr(self, "_lbl_aviso", None) is not None:
+            try:
+                self._lbl_aviso.config(text=ultimo_aviso)
+            except Exception:
+                pass
         try:
             if self.panel_vista.winfo_ismapped():
                 self._vista_avanzar()
@@ -3301,10 +3522,8 @@ class App(tk.Tk):
             except Exception as e:
                 error = str(e)
             v["extrayendo"] = False
-            try:
-                self.after(0, lambda: self._vista_mostrar(error))
-            except Exception:
-                pass
+            # 1.20: por la cola, nunca after() desde el hilo.
+            self._vista_cola.put(error)
 
         threading.Thread(target=trabajo, daemon=True).start()
 
@@ -3498,6 +3717,13 @@ class App(tk.Tk):
                         datos.get("limite_videos_dia_free")),
                     "usados": uso_videos_hoy(datos)}
         usados = int(info.get("usados", 0))
+        if getattr(self, "_dona_base_sesion", None):
+            # Dona de la SESIÓN (1.20, tras «Limpiar»): el
+            # conteo que se ve vuelve a cero y cuenta lo de
+            # esta sesión. Solo cambia lo que se MUESTRA; el
+            # límite de la versión gratis se sigue contando
+            # contra el registro por huella, intacto.
+            usados = max(0, usados - int(self._dona_base_sesion))
         limite = int(info.get("limite", 3))
         tipo = info.get("tipo", "free")
         if tipo == "free":
@@ -3569,6 +3795,9 @@ class App(tk.Tk):
         return None
 
     def _cambiar_modo(self, modo):
+        if modo == "limpiar":
+            self._limpiar_todo()
+            return
         if modo == "config":
             self._abrir_config()
             return
@@ -3865,6 +4094,12 @@ class App(tk.Tk):
             registrar_evento("retransmision", mensaje)
         except Exception:
             pass
+        # Aviso de todo (1.20): la retransmisión se detuvo
+        # (a mano, porque el en vivo terminó o porque se
+        # cortó) — queda su archivo de evento y su aviso
+        # visible, como todo lo demás que hace el programa.
+        self._notificar("retransmision_detenida", mensaje,
+                        modo="retransmitir")
 
     def _abrir_retransmitir(self):
         # Si la ventana ya está abierta, se trae al frente.
@@ -4063,8 +4298,22 @@ class App(tk.Tk):
             registrar_evento("retransmision",
                              "Conectando retransmisión a Facebook")
 
+            avisada = {"conectada": False}
+
             def on_status(info):
-                self._rt_poner_estado("rt", info.get("estado", ""))
+                texto_rt = info.get("estado", "")
+                self._rt_poner_estado("rt", texto_rt)
+                # Aviso de todo (1.20): la primera vez que el
+                # motor confirma que ya está retransmitiendo,
+                # queda el evento «retransmision_conectada».
+                if texto_rt.startswith("🔴") and \
+                        not avisada["conectada"]:
+                    avisada["conectada"] = True
+                    self._notificar(
+                        "retransmision_conectada",
+                        "Retransmisión conectada: ya se está "
+                        "enviando el en vivo a Facebook",
+                        modo="retransmitir")
 
             def trabajo():
                 try:
@@ -5708,8 +5957,11 @@ class App(tk.Tk):
                 reportar("Instalando la actualización…")
                 subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000)
                 # Un respiro para que el texto "Instalando…" se
-                # alcance a ver antes de que el programa se cierre.
-                self.after(600, self.destroy)
+                # alcance a ver antes de que el programa se
+                # cierre; el cierre es el LIMPIO (1.20): mata
+                # los procesos hijos antes de morir, para que
+                # el .bat pueda reemplazar el .exe sin trabarse.
+                self.after(600, self._cerrar_y_destruir)
             except _DescargaIncompleta as e:
                 # 1.17: NO se instaló nada (el reemplazo nunca se
                 # intentó): el programa sigue como estaba y el
@@ -5998,9 +6250,90 @@ class App(tk.Tk):
         self.barra["value"] = valor
         self.porcentaje.config(text=f"{valor}%")
 
-    def _al_cerrar(self):
-        """Al cerrar la ventana se detienen limpio los monitores
-        en vivo de cualquier modo (su ffmpeg se cierra solo)."""
+    def _limpiar_todo(self):
+        """Botón «🧹 Limpiar» (1.20, pedido del dueño):
+        empezar de cero sin cerrar el programa. Pide
+        confirmación en español simple y, si acepta:
+        1) para TODO lo que esté corriendo (monitor de en
+        vivo, descargas, renders, retransmisión) reusando
+        la parada completa de _cerrar_todo — eventos de
+        parada, visores cerrados, hilos esperados y todos
+        los procesos hijos muertos, sin huérfanos;
+        2) borra el buffer de segmentos del en vivo;
+        3) reinicia el estado de cada modo (link, progreso,
+        resultados, clips en pantalla) como recién abierto;
+        4) la dona «Carga del día» de la SESIÓN vuelve a
+        cero (solo lo que se ve: el registro por huella
+        que limita la versión gratis queda intacto, es la
+        seguridad anti-abuso del dueño);
+        5) repinta el modo actual limpio.
+        NO toca la licencia ni la configuración guardada:
+        eso es del usuario y queda como estaba."""
+        if not messagebox.askyesno(
+                "Limpiar",
+                "¿Seguro? Se detiene todo y se empieza de "
+                "cero.\n\n"
+                "Se paran el en vivo, las descargas y los "
+                "trabajos que estén corriendo, y se limpian "
+                "las listas y los contadores de la sesión.\n\n"
+                "Tu licencia y tu configuración NO se borran."):
+            return
+        # 1) Parada completa (la misma del cierre limpio).
+        self._cerrar_todo()
+        self._rt_activa = False
+        # 2) Buffer de segmentos del en vivo fuera.
+        try:
+            buffer = os.path.join(
+                self._carpeta_clips(), "envivo",
+                "_buffer_en_vivo")
+            shutil.rmtree(buffer, ignore_errors=True)
+        except Exception:
+            pass
+        # 3) Estados por modo como recién abiertos.
+        for modo in list(self.modos_estado.keys()):
+            self.modos_estado[modo] = _estado_modo_nuevo()
+        # 4) Dona de la sesión desde cero.
+        try:
+            self._dona_base_sesion = uso_videos_hoy()
+        except Exception:
+            self._dona_base_sesion = None
+        # 5) Pantalla del modo actual, limpia.
+        try:
+            if self.modo in MODOS_TRABAJO:
+                self._aplicar_estado_modo_ui(self.modo)
+            self._barra_determinada()
+            self._progreso_ui(0)
+            self._pintar_resultados()
+            self.estado.config(
+                text="Listo: todo limpio, como recién "
+                     "abierto. Pega un link o elige un "
+                     "archivo para empezar.")
+            self._refrescar_panel_dia()
+        except Exception:
+            pass
+        registrar_evento(
+            "limpieza",
+            "Botón Limpiar: se detuvo todo y la sesión "
+            "empezó de cero.")
+        self._notificar(
+            "limpieza",
+            "Se limpió todo: la sesión empezó de cero.")
+
+    def _cerrar_todo(self):
+        """Cierre limpio de TODO el trabajo (1.20). Falla real
+        reportada por el dueño con la 1.19: cerraba el programa
+        y «se quedaba abierto», a veces sin responder, con los
+        ffmpeg del en vivo, la retransmisión y los renders
+        vivos detrás. Ahora, antes de destruir la ventana:
+        1) se avisa parar a todos los modos y a la
+        retransmisión, 2) se cierran los visores abiertos,
+        3) se espera un respiro corto a los hilos del en vivo
+        y la retransmisión, y 4) se matan TODOS los procesos
+        hijos registrados en el motor (monitor, retransmisión,
+        canal del visor) para que no quede ni un huérfano.
+        Ningún proceso reabre el programa: el único que lo
+        reabre es el .bat de una actualización pedida, y solo
+        después de reemplazar el .exe con éxito."""
         for est in self.modos_estado.values():
             ev = est.get("stop_event")
             if ev is not None:
@@ -6008,7 +6341,49 @@ class App(tk.Tk):
                     ev.set()
                 except Exception:
                     pass
+            visor = est.get("visor")
+            if visor is not None:
+                try:
+                    visor.cerrar()
+                except Exception:
+                    pass
+        if getattr(self, "_rt_stop", None) is not None:
+            try:
+                self._rt_stop.set()
+            except Exception:
+                pass
+        limite = time.monotonic() + 2.5
+        for est in self.modos_estado.values():
+            hilo = est.get("hilo")
+            if hilo is not None and hilo.is_alive():
+                try:
+                    hilo.join(timeout=max(
+                        0.0, limite - time.monotonic()))
+                except Exception:
+                    pass
+        hilo_rt = getattr(self, "_rt_hilo", None)
+        if hilo_rt is not None and hilo_rt.is_alive():
+            try:
+                hilo_rt.join(timeout=max(
+                    0.0, limite - time.monotonic()))
+            except Exception:
+                pass
+        try:
+            clip_engine.matar_procesos_hijos()
+        except Exception:
+            pass
+
+    def _cerrar_y_destruir(self):
+        """La limpieza completa y después destruir la ventana:
+        lo usa el cierre normal y el cierre por actualización
+        (el .bat espera a que ESTE proceso muera para poder
+        reemplazar el .exe; con los hijos muertos primero, el
+        reemplazo no se traba)."""
+        self._cerrar_todo()
         self.destroy()
+
+    def _al_cerrar(self):
+        self._cerrar_y_destruir()
 
     # ---------- Estado independiente por modo (1.14) ----------
     def _estado_modo(self, modo):
@@ -6234,8 +6609,38 @@ class App(tk.Tk):
             self, "_visores_resultados", [])
         self._visores_resultados.append(v)
 
+    def _notificar(self, tipo, detalle="", ruta_archivo=None,
+                   modo="", con_archivo=True):
+        """Aviso completo de un evento del programa (1.20):
+        el dueño pidió que TODO lo que haga el programa
+        avise. Tres salidas con el mismo evento:
+        1) archivo de aviso en ~/ChipeoClip/avisos/ y
+        ultimo_evento.json (avisar_evento), que es lo que
+        Muse vigila para enterarse solo y avisarle;
+        2) el historial del programa;
+        3) la franja «🔔 Último aviso» del panel, visible
+        dentro del programa (por la cola: seguro llamarlo
+        desde cualquier hilo de trabajo).
+        Con con_archivo=False solo sale el aviso visible
+        (para eventos cuyo archivo ya escribió otro camino,
+        como el clip listo de avisar_clip_listo)."""
+        if con_archivo:
+            avisar_evento(tipo, detalle, ruta_archivo, modo)
+        else:
+            try:
+                registrar_evento("aviso_" + str(tipo), detalle)
+            except Exception:
+                pass
+        try:
+            self._avisos_cola.put("🔔 " + (detalle or str(tipo)))
+        except Exception:
+            pass
+
     def _mostrar_error_modo(self, modo, mensaje):
         registrar_evento("error", mensaje)
+        # 1.20: el error de cualquier trabajo también avisa
+        # (archivo + franja), no solo se muestra en el modo.
+        self._notificar("error", mensaje, modo=modo)
         self._set_estado_modo(modo, "Hubo un problema en este modo.")
         self._set_resultado_modo(modo, mensaje)
         if self.modo == modo:
@@ -6253,6 +6658,7 @@ class App(tk.Tk):
     def _mostrar_error(self, mensaje):
         registrar_evento("error", mensaje)
         amable = error_amable(mensaje)
+        self._notificar("error", amable)
         self.after(0, lambda: messagebox.showerror(
             "ChipeoClip", amable))
 
@@ -6282,6 +6688,10 @@ class App(tk.Tk):
                 self._progreso(100)
                 self._set_resultado(f"Video completo guardado en:\n{ruta}")
                 registrar_evento("descarga_completa", ruta)
+                self._notificar(
+                    "descarga_terminada",
+                    "Descarga terminada: "
+                    + os.path.basename(ruta), ruta)
             except Exception as e:
                 self._mostrar_error(str(e))
 
@@ -6332,6 +6742,13 @@ class App(tk.Tk):
             registrar_evento("clip_creado", ruta)
             avisar_clip_listo(ruta, modo)
             registrar_video_creado_hoy()
+            # Aviso visible del clip del en vivo (1.20); el
+            # archivo del evento ya lo dejó avisar_clip_listo.
+            self._notificar(
+                "clip_creado",
+                "Clip del en vivo listo: "
+                + os.path.basename(ruta), ruta, modo,
+                con_archivo=False)
             self._set_resultado_modo(
                 modo, "Clips del en vivo en " + salida + ":\n" +
                 "\n".join(os.path.basename(c) for c in est["clips_live"]))
@@ -6367,10 +6784,33 @@ class App(tk.Tk):
                 registrar_evento(
                     "trabajo_con_clip",
                     f"En vivo: {len(clips)} clip(s) en {salida}")
+                self._notificar(
+                    "trabajo_completado",
+                    f"En vivo terminado: {len(clips)} "
+                    f"clip(s) creados", None, "envivo")
+                # Rendimiento del trabajo (1.20): qué
+                # codificador usaron los clips del en vivo
+                # (gráfica o procesador) queda en el
+                # historial, igual que en los demás modos;
+                # si la gráfica falló, también su motivo.
+                _rend = clip_engine.ultimo_render() or {}
+                registrar_evento(
+                    "rendimiento",
+                    f"En vivo · Encoder: "
+                    f"{_rend.get('codec', '?')} · camino: "
+                    f"{_rend.get('camino', '?')}")
+                _err_gpu = clip_engine.ultimo_error_gpu()
+                if _err_gpu:
+                    registrar_evento(
+                        "rendimiento_gpu_fallo", _err_gpu)
             else:
                 registrar_evento(
                     "trabajo_sin_clip",
                     "En vivo terminó sin momentos sobre el umbral.")
+                self._notificar(
+                    "trabajo_sin_clip",
+                    "El en vivo terminó sin clips nuevos",
+                    None, "envivo")
         except Exception as e:
             # El error también queda en el estado del modo para
             # que el VISOR lo muestre en su barra (1.16): nada de
@@ -6513,6 +6953,11 @@ class App(tk.Tk):
                         fuente, datos["descargas"],
                         progress=lambda v: prog(max(5, int(v * 0.3))),
                         live_from_start=False)
+                    self._notificar(
+                        "descarga_terminada",
+                        "Descarga terminada: "
+                        + os.path.basename(entrada), entrada,
+                        datos["modo"])
                 else:
                     entrada = fuente
                     prog(30)
@@ -6579,6 +7024,17 @@ class App(tk.Tk):
                     registrar_evento("clip_creado", salida_video)
                     avisar_clip_listo(salida_video, modo_trabajo)
                     registrar_video_creado_hoy()
+                    self._notificar(
+                        "clip_creado",
+                        "Video listo: "
+                        + os.path.basename(salida_video),
+                        salida_video, modo_trabajo,
+                        con_archivo=False)
+                    self._notificar(
+                        "trabajo_completado",
+                        f"Trabajo terminado: video convertido "
+                        f"({datos['modo']})", salida_video,
+                        modo_trabajo)
                     registrar_evento(
                         "trabajo_con_clip",
                         f"Video convertido ({datos['modo']}): "
@@ -6670,6 +7126,19 @@ class App(tk.Tk):
                         registrar_evento("clip_creado", ruta_clip)
                         avisar_clip_listo(ruta_clip, modo_trabajo)
                         registrar_video_creado_hoy()
+                    # Avisos de todo (1.20): el clip creado ya
+                    # dejó su archivo por avisar_clip_listo;
+                    # aquí va el aviso visible y el de trabajo
+                    # completado con su archivo de evento.
+                    self._notificar(
+                        "clip_creado",
+                        "Clip listo: "
+                        + os.path.basename(clips[-1]),
+                        clips[-1], modo_trabajo, con_archivo=False)
+                    self._notificar(
+                        "trabajo_completado",
+                        f"Trabajo terminado: {len(clips)} "
+                        f"clip(s) creados", None, modo_trabajo)
                     registrar_evento(
                         "trabajo_con_clip",
                         f"{len(clips)} clip(s) creados en {salida}")
@@ -6684,10 +7153,23 @@ class App(tk.Tk):
                         f"camino: {_rend.get('camino', '?')} · "
                         f"clips en paralelo: "
                         f"{datos.get('paralelo', 1)}")
+                    # 1.20: si la gráfica se intentó y falló,
+                    # el motivo queda en el historial (antes
+                    # el respaldo al procesador era silencioso
+                    # y parecía que la gráfica «no se usaba»
+                    # sin explicación).
+                    _err_gpu = clip_engine.ultimo_error_gpu()
+                    if _err_gpu:
+                        registrar_evento(
+                            "rendimiento_gpu_fallo", _err_gpu)
                 else:
                     registrar_evento(
                         "trabajo_sin_clip",
                         "El motor terminó pero no devolvió ningún clip.")
+                    self._notificar(
+                        "trabajo_sin_clip",
+                        "El trabajo terminó, pero no se creó "
+                        "ningún clip", None, modo_trabajo)
             except Exception as e:
                 registrar_evento("trabajo_sin_clip", str(e))
                 self._mostrar_error_modo(modo_trabajo, str(e))

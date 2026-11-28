@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -112,15 +113,111 @@ def _sin_ventana():
     return subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 
-def _run(cmd, progress=None, progress_value=None, cwd=None):
-    """Ejecuta un comando y lanza error si falla."""
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd,
-                            creationflags=_sin_ventana())
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr[-1500:] if result.stderr else "Error desconocido")
+def _run(cmd, progress=None, progress_value=None, cwd=None,
+         timeout=None):
+    """Ejecuta un comando y lanza error si falla. Con
+    timeout (segundos), un ffmpeg/ffprobe colgado NO se
+    queda para siempre: se mata y se lanza error (1.20 —
+    antes las llamadas del visor no tenían límite y un
+    proceso pegado dejaba el visor en «Cargando…» eterno).
+
+    1.20: el proceso nace por _popen_registrado, igual que
+    los de larga duración: así el cierre del programa y el
+    botón «Limpiar» también pueden detener un render o una
+    unión de descarga que esté en curso, en vez de que el
+    ffmpeg siga trabajando por su cuenta."""
+    proc = _popen_registrado(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, cwd=cwd, creationflags=_sin_ventana())
+    try:
+        _salida, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+        raise RuntimeError(
+            "Una parte del programa tardó demasiado y se "
+            "detuvo para no quedarse pegada.")
+    if proc.returncode != 0:
+        raise RuntimeError(err[-1500:] if err else "Error desconocido")
     if progress and progress_value is not None:
         progress(progress_value)
-    return result
+    return proc
+
+
+# ---------- Registro de procesos hijos (1.20) ----------
+# Todo ffmpeg de LARGA duración (monitor de en vivo,
+# retransmisión, canal de frames del visor) nace por
+# _popen_registrado y queda anotado aquí. Al cerrar el
+# programa, la app llama matar_procesos_hijos() y ninguno
+# queda huérfano trabajando con la ventana ya cerrada
+# (falla real reportada por el dueño: cerraba el programa
+# y «se quedaba abierto», con procesos vivos detrás).
+_PROCESOS_VIVOS = set()
+_PROCESOS_CANDADO = threading.Lock()
+
+
+def _popen_registrado(cmd, **kwargs):
+    """subprocess.Popen anotado en el registro de procesos
+    vivos; se desanota solo cuando el proceso termina."""
+    proc = subprocess.Popen(cmd, **kwargs)
+    with _PROCESOS_CANDADO:
+        _PROCESOS_VIVOS.add(proc)
+
+    def _vigilar():
+        try:
+            proc.wait()
+        except Exception:
+            pass
+        with _PROCESOS_CANDADO:
+            _PROCESOS_VIVOS.discard(proc)
+
+    threading.Thread(target=_vigilar, daemon=True).start()
+    return proc
+
+
+def procesos_hijos_vivos():
+    """Los procesos hijos que siguen vivos ahora mismo."""
+    with _PROCESOS_CANDADO:
+        vivos = [p for p in _PROCESOS_VIVOS if p.poll() is None]
+        _PROCESOS_VIVOS.intersection_update(vivos)
+    return vivos
+
+
+def matar_procesos_hijos(espera=3.0):
+    """Termina TODOS los procesos hijos registrados
+    (primero suave, después a la fuerza) y espera a que
+    mueran. Devuelve cuántos había vivos. Lo usa la app
+    al cerrar: ningún ffmpeg queda huérfano."""
+    vivos = procesos_hijos_vivos()
+    for proc in vivos:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    limite = time.monotonic() + max(0.0, espera)
+    for proc in vivos:
+        try:
+            proc.wait(timeout=max(0.0, limite - time.monotonic()))
+        except Exception:
+            pass
+    for proc in vivos:
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    for proc in vivos:
+        try:
+            proc.wait(timeout=2)
+        except Exception:
+            pass
+    return len(vivos)
 
 
 def download_subtitles(url, out_dir):
@@ -506,8 +603,14 @@ def video_duration_seconds(path):
         FFPROBE, "-v", "error", "-show_entries", "format=duration",
         "-of", "default=noprint_wrappers=1:nokey=1", path,
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True,
-                            creationflags=_sin_ventana())
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True,
+                                timeout=20,
+                                creationflags=_sin_ventana())
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(
+            "No se pudo leer el video: tardó demasiado en "
+            "responder.")
     if result.returncode != 0:
         raise RuntimeError("No se pudo leer el video. Revisa que FFmpeg este instalado.")
     try:
@@ -824,9 +927,10 @@ def retransmitir_live(url, clave_fb, on_status=None, stop_event=None,
         # recodifica el video y la computadora no se forza.
         cmd += ["-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
                 "-f", "flv", destino]
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL,
-                                creationflags=_sin_ventana())
+        proc = _popen_registrado(
+            cmd, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=_sin_ventana())
         estado("🔴 Retransmitiendo en vivo a Facebook. "
                "Recuerda darle a «Go live» en el Live Producer "
                "de tu página.")
@@ -1124,9 +1228,10 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                 "-segment_format", "mpegts", "-reset_timestamps", "1",
                 "-segment_start_number", str(siguiente_numero),
                 patron]
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL,
-                                creationflags=_sin_ventana())
+        proc = _popen_registrado(
+            cmd, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=_sin_ventana())
         estado("Viendo en vivo")
         ultimo_aviso = 0.0
         sesion_inicio = time.monotonic()
@@ -1180,6 +1285,10 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
         finally:
             if proc.poll() is None:
                 proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
         # El stream se detuvo o terminó: se procesa lo que quede,
         # incluido el último segmento, que ya quedó cerrado.
         for nombre in listar_segmentos():
@@ -1385,6 +1494,25 @@ def ultimo_render():
     return REGISTRO_RENDER[-1] if REGISTRO_RENDER else None
 
 
+# Registro de fallos de la GPU (1.20): si la tarjeta gráfica
+# se intentó y falló, aquí queda EL MOTIVO (recortado). Antes
+# el respaldo a CPU era silencioso y no había forma de saber
+# por qué una PC con gráfica renderizaba con el procesador:
+# ahora la app lo deja escrito en el historial por trabajo.
+ERRORES_GPU = []
+
+
+def ultimo_error_gpu():
+    """El motivo del último fallo de la vía GPU, o None."""
+    return ERRORES_GPU[-1] if ERRORES_GPU else None
+
+
+def _registrar_error_gpu(motivo):
+    ERRORES_GPU.append(str(motivo)[-300:])
+    if len(ERRORES_GPU) > 20:
+        del ERRORES_GPU[:-20]
+
+
 def _registrar_render(camino, codec):
     REGISTRO_RENDER.append({"camino": camino, "codec": codec})
     if len(REGISTRO_RENDER) > 50:
@@ -1512,6 +1640,11 @@ def _run_video(cmd, **kwargs):
             return r
         except Exception as e:
             ultimo_error = e
+            if variante is not None:
+                # 1.20: la vía GPU falló — queda el motivo
+                # registrado para el historial (antes el
+                # respaldo a CPU era invisible).
+                _registrar_error_gpu(f"{camino}: {e}")
     raise ultimo_error
 
 
@@ -1635,7 +1768,7 @@ def extraer_frame_visor(video_path, segundo, out_png, ancho=480):
            "-frames:v", "1",
            "-vf", f"scale={int(ancho)}:-2,setsar=1",
            out_png]
-    _run(cmd)
+    _run(cmd, timeout=25)
     if not os.path.isfile(out_png):
         raise RuntimeError("No se pudo sacar la imagen de ese momento.")
     return out_png
