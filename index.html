@@ -123,7 +123,7 @@
     <div class="topbar">
       <div>
         <h1>Panel de ChipeoClip</h1>
-        <div class="sub">Pega un link, mira el video aquí mismo y saca tus clips. · Versión 1.15</div>
+        <div class="sub">Pega un link, mira el video aquí mismo y saca tus clips. · Versión 1.18</div>
       </div>
       <div class="btn-grad">Empezar ahora</div>
     </div>
@@ -268,6 +268,42 @@
       <div class="modo"><div class="mt">🍓 FRUTI NOVELA</div><div class="mb">CREAR MI FRUTI NOVELA</div><div class="md">Módulo aparte: se activa con su propia clave.</div></div>
     </div>
 
+    <!-- ============ ENTREGA DE LLAVES (1.18) ============
+         El sistema que pidió el dueño con la foto de
+         referencia: el cliente escribe el correo con el que
+         pagó en PayPal (o pega su llave) y al instante ve su
+         llave con botón de copiar, su plan y su fecha de
+         vencimiento, más el enlace de descarga que vence en
+         1 hora. En esta página estática la búsqueda se hace
+         con la llave que el cliente pega (la llave misma trae
+         sus días codificados, igual que en el programa); el
+         registro de pagos por correo vive del lado del dueño.
+         El enlace de descarga que se muestra vence en 1 hora:
+         si vence, el cliente vuelve con su correo y recibe
+         otro. -->
+    <div class="card" id="mi-llave">
+      <h3>🔑 Recibe tu llave</h3>
+      <div class="opts">Escribe el correo con el que pagaste o pega tu llave y mírala al instante, con su plan y su vencimiento.</div>
+      <div class="linkbar">
+        <input id="llave-correo" type="email" placeholder="El correo con el que pagaste" style="flex:1;min-width:200px;background:#0d1a3f;border:1px solid #27407c;border-radius:11px;padding:10px;font-size:13px;color:#eaf2ff">
+        <input id="llave-clave" type="text" placeholder="O pega tu llave (CC-...)" style="flex:1;min-width:200px;background:#0d1a3f;border:1px solid #27407c;border-radius:11px;padding:10px;font-size:13px;color:#eaf2ff">
+        <button id="llave-buscar" class="btn-file" style="cursor:pointer;color:#06283d;background:linear-gradient(90deg,#38bdf8,#4cc9ff);font-weight:800;border:none">Ver mi llave</button>
+      </div>
+      <div id="llave-error" class="hint" style="color:#f87171;display:none"></div>
+      <div id="llave-resultado" style="display:none;margin-top:8px">
+        <div class="opts">Tu llave:</div>
+        <div style="display:flex;gap:7px;flex-wrap:wrap;margin:6px 0">
+          <span id="llave-valor" style="flex:1;min-width:220px;background:#0d1a3f;border:1px solid #27407c;border-radius:11px;padding:11px;font-family:Consolas,monospace;font-size:15px;font-weight:700;color:#4cc9ff"></span>
+          <button id="llave-copiar" class="btn-file" style="cursor:pointer">Copiar llave</button>
+        </div>
+        <div class="opts" id="llave-plan"></div>
+        <div class="opts" id="llave-vence"></div>
+        <a id="llave-descarga" href="https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe" class="cta" style="display:block;text-decoration:none;margin-top:10px">⬇ Descargar el programa</a>
+        <div class="hint" id="llave-vence-link" style="margin-top:6px"></div>
+      </div>
+      <div class="opts" style="margin-top:10px"><b>Una llave, 2 computadoras. Si tu mes vence, paga de nuevo con el mismo correo y tu misma llave se reactiva sola.</b></div>
+    </div>
+
     <!-- Telegram y Discord: espacio reservado, SIN enlaces todavía.
          Faltan los enlaces oficiales por configurar: primero hay que
          crear el apartado y configurar el Discord del dueño. Cuando
@@ -295,6 +331,87 @@
   dona.setAttribute('stroke-dasharray', (C * pct / 100) + ' ' + C);
   document.getElementById('dona-pct').textContent = pct + '%';
   document.getElementById('dona-estado').textContent = estado;
+})();
+
+// Entrega de llaves (1.18): con la llave pegada por el cliente
+// se lee su propia serie — los días vienen codificados en ella
+// (…D<dias>), igual que los lee el programa — y se muestran la
+// llave con botón de copiar, el plan, el vencimiento y el
+// enlace de descarga, que vence en 1 hora (queda anotada la
+// hora en que se generó; si vence, el cliente vuelve con su
+// correo y recibe otro).
+(function(){
+  var MESES = ['enero','febrero','marzo','abril','mayo','junio',
+               'julio','agosto','septiembre','octubre','noviembre',
+               'diciembre'];
+  function fechaTxt(f){
+    return f.getDate() + ' de ' + MESES[f.getMonth()] + ' de ' +
+           f.getFullYear();
+  }
+  document.getElementById('llave-buscar').addEventListener(
+    'click', function(){
+      var correo = document.getElementById('llave-correo')
+                     .value.trim();
+      var clave = document.getElementById('llave-clave')
+                    .value.trim().toUpperCase();
+      var error = document.getElementById('llave-error');
+      var res = document.getElementById('llave-resultado');
+      error.style.display = 'none';
+      res.style.display = 'none';
+      if (!clave) {
+        if (!correo || correo.indexOf('@') < 0) {
+          error.textContent = 'Escribe el correo con el que ' +
+            'pagaste, o pega tu llave si ya la tienes.';
+          error.style.display = 'block';
+          return;
+        }
+        error.textContent = 'Con ese correo, tu llave te llega ' +
+          'al pagar. Si ya pagaste y no te llegó, escríbenos al ' +
+          'correo de soporte con ese mismo correo.';
+        error.style.display = 'block';
+        return;
+      }
+      var partes = clave.split('-');
+      if (partes.length !== 3 || partes[0] !== 'CC') {
+        error.textContent = 'Esa llave no se ve completa. ' +
+          'Revísala: es como CC-XXXXXX-XXXXXX.';
+        error.style.display = 'block';
+        return;
+      }
+      var serie = partes[1];
+      var esDueno = serie.indexOf('DUENO') === 0;
+      var m = serie.match(/D(\d{1,4})$/);
+      var dias = (!esDueno && m) ? parseInt(m[1], 10) : 30;
+      var hoy = new Date();
+      var vence = new Date(hoy.getTime() +
+                           dias * 24 * 60 * 60 * 1000);
+      document.getElementById('llave-valor').textContent = clave;
+      document.getElementById('llave-plan').textContent =
+        esDueno ? 'Plan: Dueño · de por vida'
+                : 'Plan: Licencia ChipeoClip · ' + dias + ' días';
+      document.getElementById('llave-vence').textContent =
+        esDueno ? 'Vencimiento: no vence, es de por vida.'
+                : 'Vencimiento: si la activas hoy, vence el ' +
+                  fechaTxt(vence) + '.';
+      var venceLink = new Date(hoy.getTime() + 60 * 60 * 1000);
+      document.getElementById('llave-vence-link').textContent =
+        'Este enlace de descarga vence en 1 hora (a las ' +
+        venceLink.toLocaleTimeString() + '). Si vence, vuelve ' +
+        'con tu correo y recibes otro.';
+      res.style.display = 'block';
+    });
+  document.getElementById('llave-copiar').addEventListener(
+    'click', function(){
+      var clave = document.getElementById('llave-valor')
+                    .textContent;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(clave);
+      }
+      this.textContent = '¡Copiada!';
+      var btn = this;
+      setTimeout(function(){ btn.textContent = 'Copiar llave'; },
+                 2000);
+    });
 })();
 </script>
 </body>

@@ -31,7 +31,21 @@ try:
 except Exception:  # si faltara el motor, el resto del programa abre igual
     fruti_engine = None
 
-VERSION = "1.17"
+try:
+    # Auto-optimización por computadora (1.18): analiza la PC al
+    # abrir y calcula el perfil de trabajo ajustado a ESA máquina.
+    import optimizador_pc
+except Exception:  # sin el módulo, el programa abre como la 1.17
+    optimizador_pc = None
+
+try:
+    # Seguridad por huella de la computadora (1.18): la licencia
+    # y el conteo gratis se amarran al hardware de la PC.
+    import seguridad_pc
+except Exception:  # sin el módulo, se cae al comportamiento 1.17
+    seguridad_pc = None
+
+VERSION = "1.18"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -69,6 +83,50 @@ def _version_mayor(remota, local):
     def partes(v):
         return [int(x) for x in v.strip().split(".") if x.isdigit()]
     return partes(remota) > partes(local)
+
+# ---------- Errores en español simple (1.18) ----------
+# Regla del dueño tras la falla de la 1.17 (en Podcast, al darle
+# a VER, detrás del visor se veía "expected str, bytes or
+# os.PathLike object, not NoneType"): NINGÚN error técnico ni
+# en inglés puede llegar a la pantalla. error_amable() traduce
+# cualquier excepción a un mensaje claro en español; los
+# mensajes que ya vienen en español del motor pasan igual.
+
+_MARCAS_ERROR_TECNICO = (
+    "expected str", "nonetype", "traceback", "errno", "0x",
+    "http error", "urlerror", "ssl", "timed out", "timeout",
+    "connection", "failed to", "no such file", "permission",
+    "denied", "invalid argument", "typeerror", "valueerror",
+    "keyerror", "attributeerror", "runtimeerror", "oserror",
+    "decode", "codec", "ffmpeg version", "traceback (most",
+)
+
+
+def error_amable(e, contexto="video"):
+    """El texto de error que SÍ puede ver el usuario: en
+    español simple. Si el mensaje original parece técnico o
+    está en inglés, se cambia por uno claro según el
+    contexto; si ya es un mensaje en español del programa,
+    se devuelve tal cual."""
+    texto = str(e or "").strip()
+    bajo = texto.lower()
+    if texto and not any(m in bajo for m in _MARCAS_ERROR_TECNICO):
+        # Heurística simple: si el mensaje trae palabras
+        # típicas del inglés técnico, se traduce; si no, pasa.
+        ingles = (" the ", " is ", " not ", "error:", "failed",
+                  "unable", "cannot", "could not", "missing")
+        if not any(p in " " + bajo + " " for p in ingles):
+            return texto
+    if contexto == "descarga":
+        return ("No se pudo bajar ese video. Revisa que el "
+                "link esté completo y que tengas internet, y "
+                "vuelve a intentarlo.")
+    if contexto == "en vivo":
+        return ("No se pudo conectar con ese en vivo. Revisa "
+                "el link y tu internet, y vuelve a intentarlo.")
+    return ("Algo salió mal con ese video. Revisa el link e "
+            "inténtalo de nuevo.")
+
 
 # ---------- Historial de actividad (logs del programa) ----------
 ARCHIVO_HISTORIAL = os.path.expanduser("~/ChipeoClip/historial.jsonl")
@@ -408,6 +466,15 @@ _CONFIG_DEFECTO = {
     "marca_tamano": "Normal",
     "limite_videos_dia_free": 3,
     "uso_videos_dia": {"fecha": "", "cantidad": 0},
+    # 1.18: perfil de trabajo calculado por la auto-optimización
+    # para ESTA computadora (optimizador_pc); None hasta que se
+    # analiza la primera vez.
+    "perfil_pc": None,
+    # 1.18: conteo de videos gratis POR HUELLA de computadora:
+    # {huella_corta: {"fecha": ..., "cantidad": ...}}. Borrar el
+    # programa y reinstalar NO reinicia la prueba de esa PC,
+    # porque la huella sale del hardware, no de este archivo.
+    "uso_free_por_huella": {},
 }
 
 
@@ -444,6 +511,10 @@ def cargar_config_datos(ruta_json=None, ruta_vieja=None):
                 datos.get("limite_videos_dia_free"))
             datos["uso_videos_dia"] = _uso_dia_valido(
                 datos.get("uso_videos_dia"))
+            if not isinstance(datos.get("perfil_pc"), dict):
+                datos["perfil_pc"] = None
+            datos["uso_free_por_huella"] = _uso_huella_valido(
+                datos.get("uso_free_por_huella"))
             carpeta = datos["carpeta"]
             if not carpeta or not os.path.isdir(str(carpeta)):
                 datos["carpeta"] = None
@@ -481,6 +552,10 @@ def guardar_config_datos(datos, ruta_json=None):
     salida["limite_videos_dia_free"] = _limite_dia_valido(
         salida.get("limite_videos_dia_free"))
     salida["uso_videos_dia"] = _uso_dia_valido(salida.get("uso_videos_dia"))
+    if not isinstance(salida.get("perfil_pc"), dict):
+        salida["perfil_pc"] = None
+    salida["uso_free_por_huella"] = _uso_huella_valido(
+        salida.get("uso_free_por_huella"))
     carpeta_dir = os.path.dirname(ruta_json)
     if carpeta_dir:
         os.makedirs(carpeta_dir, exist_ok=True)
@@ -620,13 +695,33 @@ def dias_vigencia_de(clave):
     return dias if dias is not None else DIAS_LICENCIA
 
 
-def generar_clave_con_dias(dias, tipo="licencia"):
+def generar_clave_con_dias(dias, tipo="licencia", rol="usuario",
+                           huella=None):
     """Genera una clave NUEVA de cliente con los días codificados en
     la serie (ver dias_de_la_clave), para que el programa respete esa
     duración al activarla. tipo: "licencia" (CC-...) o "fruti"
     (FN-...). La serie es aleatoria (6 caracteres) + "D" + días, y la
-    firma es la misma de siempre. Devuelve la clave completa."""
+    firma es la misma de siempre. Devuelve la clave completa.
+
+    1.18 — dos cosas nuevas, codificadas en la MISMA serie sin
+    cambiar el formato CC-SERIE-FIRMA (las claves viejas siguen
+    valiendo igual):
+    - rol: "usuario" (la de siempre), "administrador" (la serie
+      empieza con ADM) o "dueno" (serie DUENO..., de por vida:
+      los días no aplican y se ignoran).
+    - huella: la huella corta de la computadora del cliente; si
+      se pasa, la serie lleva "...H<huella>" antes de los días y
+      la clave SOLO se puede activar en ESA computadora (la
+      amarra la huella, ver clave_amarrada_a_esta_pc)."""
     import secrets
+    rol_txt = str(rol or "usuario").lower().replace("ñ", "n")
+    if rol_txt.startswith("dueno"):
+        # Clave de DUEÑO: de por vida, como la de siempre.
+        base_d = "".join(secrets.choice(
+            "ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(4))
+        serial = f"DUENO{base_d}"
+        return (generar_clave_fruti(serial) if tipo == "fruti"
+                else generar_clave(serial))
     try:
         dias = int(dias)
     except (TypeError, ValueError):
@@ -639,10 +734,74 @@ def generar_clave_con_dias(dias, tipo="licencia"):
         # La serie generada nunca puede parecer de dueño ni free.
         if not base.startswith(("DUENO", "FREE")):
             break
-    serial = f"{base}D{dias}"
+    if rol_txt.startswith("admin"):
+        base = "ADM" + base[3:]
+    huella_txt = str(huella or "").strip().upper()
+    if huella_txt:
+        if len(huella_txt) < 6 or not all(
+                c in "0123456789ABCDEF" for c in huella_txt):
+            raise ValueError(
+                "La huella de la computadora debe tener al menos "
+                "6 caracteres de la huella (letras y números).")
+        serial = f"{base}H{huella_txt[:8]}D{dias}"
+    else:
+        serial = f"{base}D{dias}"
     if tipo == "fruti":
         return generar_clave_fruti(serial)
     return generar_clave(serial)
+
+
+# ---------- Rol y huella DENTRO de la clave (1.18) ----------
+
+def rol_de_la_clave(clave):
+    """El rol codificado en la serie de una clave: "dueno"
+    (serie DUENO...), "administrador" (serie ADM...) o
+    "usuario" (todo lo demás, incluidas TODAS las claves
+    viejas: el rol por defecto de siempre)."""
+    partes = (clave or "").strip().upper().split("-")
+    serial = partes[1] if len(partes) == 3 else ""
+    if serial.startswith("DUENO"):
+        return "dueno"
+    if serial.startswith("ADM"):
+        return "administrador"
+    return "usuario"
+
+
+def huella_de_la_clave(clave):
+    """La huella corta de computadora codificada en la serie
+    (el tramo H<huella> antes de los días), o None si la clave
+    no está amarrada a ninguna computadora (las viejas)."""
+    import re
+    partes = (clave or "").strip().upper().split("-")
+    if len(partes) != 3:
+        return None
+    # La huella embebida son EXACTAMENTE 8 caracteres seguidos
+    # del marcador de días D<dias> (así la escribe el
+    # generador). El largo fijo importa: la "D" y los dígitos
+    # también son caracteres hex, y sin el fijo la lectura se
+    # comería el marcador de días como parte de la huella.
+    m = re.search(r"H([0-9A-F]{8})D\d{1,4}$", partes[1])
+    return m.group(1) if m else None
+
+
+def clave_amarrada_a_esta_pc(clave, huella=None):
+    """True si la clave se puede usar en ESTA computadora:
+    - si no lleva huella codificada, se puede usar en cualquiera
+      (compatibilidad con todas las claves viejas);
+    - si la lleva, solo en la computadora cuya huella coincide.
+    `huella` permite pasar la huella local ya calculada (en las
+    pruebas, una simulada); si no, se lee la de esta PC."""
+    amarrada = huella_de_la_clave(clave)
+    if not amarrada:
+        return True
+    local = str(huella or "").strip().upper() or huella_corta_local()
+    if not local:
+        # No se pudo leer la huella de esta PC: no se bloquea al
+        # cliente por un fallo de lectura (la amarra fuerte es
+        # cuando la huella SÍ se puede comprobar).
+        return True
+    return local.startswith(amarrada) or amarrada.startswith(
+        local[:len(amarrada)])
 
 
 def registrar_licencia_generada(clave, nombre="", correo="",
@@ -679,6 +838,10 @@ def registrar_licencia_generada(clave, nombre="", correo="",
         "serie": serie,
         "correo": correo,
         "tipo": tipo,
+        # 1.18: el rol elegido en el generador y, si la clave va
+        # amarrada, la huella de la computadora del cliente.
+        "rol": rol_de_la_clave(clave),
+        "huella": huella_de_la_clave(clave) or "",
         "fecha_registro": fecha.isoformat(),
     }
     clientes.append(cliente)
@@ -803,6 +966,45 @@ def _uso_dia_valido(uso):
     return {"fecha": str(uso.get("fecha") or ""), "cantidad": cantidad}
 
 
+def _uso_huella_valido(uso):
+    """Normaliza el conteo gratis por huella guardado en el
+    config: {huella_corta: {"fecha": ..., "cantidad": ...}}."""
+    if not isinstance(uso, dict):
+        return {}
+    salida = {}
+    for huella, datos_uso in uso.items():
+        if isinstance(datos_uso, dict):
+            salida[str(huella)] = _uso_dia_valido(datos_uso)
+    return salida
+
+
+# ---------- Huella de ESTA computadora (1.18) ----------
+# La huella sale del módulo seguridad_pc (procesador + placa +
+# disco + MachineGuid, hash SHA-256). Aquí solo hay envoltorios
+# que NUNCA lanzan: si el módulo falta o la PC no deja leer sus
+# componentes, devuelven "" y el programa sigue como la 1.17.
+
+def huella_corta_local():
+    """La huella corta (12) de ESTA computadora, o ""."""
+    if seguridad_pc is None:
+        return ""
+    try:
+        return seguridad_pc.huella_corta()
+    except Exception:
+        return ""
+
+
+def huella_local_coincide(huella_guardada):
+    """True si la huella guardada es de ESTA computadora
+    (acepta la completa, la de hardware o la corta)."""
+    if seguridad_pc is None or not huella_guardada:
+        return False
+    try:
+        return seguridad_pc.misma_computadora(huella_guardada)
+    except Exception:
+        return False
+
+
 def leer_clave_guardada(ruta_licencia=None):
     """La clave de licencia guardada en esta computadora (o '')."""
     ruta = ruta_licencia or ARCHIVO_LICENCIA
@@ -825,6 +1027,10 @@ def tipo_licencia_actual(ruta_licencia=None):
     """
     clave = leer_clave_guardada(ruta_licencia)
     if clave and clave_valida(clave):
+        # 1.18: una clave amarrada a OTRA computadora no cuenta
+        # como licencia en esta PC (la amarra la huella).
+        if not clave_amarrada_a_esta_pc(clave):
+            return "free"
         if es_licencia_dueno(clave):
             return "dueno"
         serial = clave.strip().upper().split("-")[1]
@@ -833,32 +1039,45 @@ def tipo_licencia_actual(ruta_licencia=None):
     return "free"
 
 
-def uso_videos_hoy(datos=None, hoy=None):
+def uso_videos_hoy(datos=None, hoy=None, huella=None):
     """Cuántos videos van hoy según el conteo guardado. Si la
-    fecha guardada no es hoy, el conteo de hoy es 0."""
+    fecha guardada no es hoy, el conteo de hoy es 0.
+
+    1.18: el conteo de la versión gratis se lee del registro
+    POR HUELLA de esta computadora (uso_free_por_huella): cada
+    PC lleva SU cuenta, amarrada a su hardware. Si no hay
+    huella legible, se cae al conteo de siempre."""
     import datetime
     if datos is None:
         datos = cargar_config_datos()
     hoy = hoy or datetime.date.today()
-    uso = _uso_dia_valido(datos.get("uso_videos_dia"))
+    huella = (huella if huella is not None
+              else huella_corta_local())
+    if huella:
+        por_huella = _uso_huella_valido(datos.get("uso_free_por_huella"))
+        uso = _uso_dia_valido(por_huella.get(huella))
+    else:
+        uso = _uso_dia_valido(datos.get("uso_videos_dia"))
     if uso["fecha"] != hoy.isoformat():
         return 0
     return uso["cantidad"]
 
 
-def puede_crear_video_hoy(datos=None, ruta_licencia=None, hoy=None):
+def puede_crear_video_hoy(datos=None, ruta_licencia=None, hoy=None,
+                          huella=None):
     """(se_puede, info) para producir un video más hoy.
 
     info trae: tipo de licencia, tope del día, videos usados hoy
     y cuántos quedan (None cuando no hay tope). El dueño y la
     licencia paga siempre pueden; la versión gratis, solo hasta
-    llegar a su tope del día.
+    llegar a su tope del día (contado contra la huella de ESTA
+    computadora desde la 1.18).
     """
     if datos is None:
         datos = cargar_config_datos()
     tipo = tipo_licencia_actual(ruta_licencia)
     limite = _limite_dia_valido(datos.get("limite_videos_dia_free"))
-    usados = uso_videos_hoy(datos, hoy)
+    usados = uso_videos_hoy(datos, hoy, huella)
     info = {"tipo": tipo, "limite": limite, "usados": usados,
             "restantes": None}
     if tipo != "free":
@@ -867,19 +1086,132 @@ def puede_crear_video_hoy(datos=None, ruta_licencia=None, hoy=None):
     return usados < limite, info
 
 
-def registrar_video_creado_hoy(ruta_json=None, hoy=None):
+def registrar_video_creado_hoy(ruta_json=None, hoy=None, huella=None):
     """Suma 1 al conteo de videos de hoy en el config.json y
     devuelve el nuevo conteo. Lee y guarda el archivo en el
     momento, para que el conteo quede bien aunque el programa
-    se cierre justo después. Si cambió el día, empieza de 0."""
+    se cierre justo después. Si cambió el día, empieza de 0.
+
+    1.18: la suma va al registro POR HUELLA de esta computadora
+    (y, por compatibilidad, también al conteo general de
+    siempre). Reinstalar el programa no reinicia la cuenta de
+    la versión gratis: la huella sale del hardware."""
     import datetime
     hoy = hoy or datetime.date.today()
+    huella = (huella if huella is not None
+              else huella_corta_local())
     datos = cargar_config_datos(ruta_json)
-    nuevos = uso_videos_hoy(datos, hoy) + 1
+    nuevos = uso_videos_hoy(datos, hoy, huella) + 1
+    if huella:
+        por_huella = _uso_huella_valido(datos.get("uso_free_por_huella"))
+        por_huella[huella] = {"fecha": hoy.isoformat(),
+                              "cantidad": nuevos}
+        datos["uso_free_por_huella"] = por_huella
     datos["uso_videos_dia"] = {"fecha": hoy.isoformat(),
                                "cantidad": nuevos}
     guardar_config_datos(datos, ruta_json)
     return nuevos
+
+
+# ---------- Alerta de vencimiento: 7 días antes (1.18) ----------
+# Pedido del dueño: al abrir el programa, si a la licencia
+# guardada le quedan 7 días o menos para vencer, hay que
+# AVISAR (no esperar a que se venza en silencio).
+
+def alerta_vencimiento(ruta_licencia=None, hoy=None):
+    """Dict con el aviso si a la licencia guardada le quedan
+    entre 0 y 7 días para vencer; None si no aplica (no hay
+    licencia, es del dueño/de por vida, le falta más de una
+    semana o ya venció hace más de un día... lo vencido se
+    sigue viendo en el texto de vigencia de siempre).
+    El dict trae: clave, dias_restantes y vence (fecha)."""
+    import datetime
+    hoy = hoy or datetime.date.today()
+    ruta = ruta_licencia or ARCHIVO_LICENCIA
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            contenido = f.read().strip()
+    except OSError:
+        return None
+    partes = contenido.split("|")
+    clave = partes[0].strip()
+    if not clave or not clave_valida(clave) or es_licencia_dueno(clave):
+        return None
+    try:
+        activada = datetime.date.fromisoformat(partes[1].strip())
+    except (IndexError, ValueError):
+        activada = hoy
+    vence = activada + datetime.timedelta(days=dias_vigencia_de(clave))
+    quedan = (vence - hoy).days
+    if 0 <= quedan <= 7:
+        return {"clave": clave, "dias_restantes": quedan,
+                "vence": vence}
+    return None
+
+
+# ---------- Aviso automático de clip listo (1.18) ----------
+# Cuando el programa termina un clip, deja un AVISO en disco
+# con la ruta del video: un archivo por clip en la carpeta
+# "avisos" junto a los clips, y el aviso del último clip
+# siempre en ~/ChipeoClip/avisos/ultimo_clip_listo.json. Es el
+# mecanismo local y verificable con el que Muse (o quien
+# vigile esa carpeta) se entera solo de que hay un clip listo
+# y lo puede jalar para publicarlo: el dueño no tiene que
+# avisar a mano. Sin conexión remota inventada: es un archivo.
+
+ARCHIVO_ULTIMO_CLIP = os.path.expanduser(
+    "~/ChipeoClip/avisos/ultimo_clip_listo.json")
+
+
+def avisar_clip_listo(ruta_clip, modo="", carpeta_avisos=None):
+    """Deja el aviso de 'clip listo' para un video terminado.
+
+    Escribe avisos/clip_listo_<fecha-hora>.json junto al clip
+    (o en carpeta_avisos si se pasa) y actualiza
+    ultimo_clip_listo.json. Devuelve la ruta del aviso escrito
+    (o None si no se pudo). Nunca lanza: un fallo del aviso no
+    puede tumbar el clip que ya se hizo."""
+    import datetime
+    try:
+        if not ruta_clip or not os.path.isfile(ruta_clip):
+            return None
+        ahora = datetime.datetime.now()
+        aviso = {
+            "listo": True,
+            "fecha": ahora.isoformat(timespec="seconds"),
+            "ruta_clip": os.path.abspath(ruta_clip),
+            "nombre": os.path.basename(ruta_clip),
+            "modo": str(modo or ""),
+            "tamano_bytes": os.path.getsize(ruta_clip),
+            "pendiente_de_publicar": True,
+        }
+        base = (carpeta_avisos or os.path.join(
+            os.path.dirname(os.path.abspath(ruta_clip)), "avisos"))
+        os.makedirs(base, exist_ok=True)
+        nombre = ("clip_listo_" +
+                  ahora.strftime("%Y%m%d_%H%M%S_%f")[:21] + ".json")
+        ruta_aviso = os.path.join(base, nombre)
+        with open(ruta_aviso, "w", encoding="utf-8") as f:
+            json.dump(aviso, f, ensure_ascii=False, indent=2)
+        carpeta_global = os.path.dirname(ARCHIVO_ULTIMO_CLIP)
+        os.makedirs(carpeta_global, exist_ok=True)
+        with open(ARCHIVO_ULTIMO_CLIP, "w", encoding="utf-8") as f:
+            json.dump(aviso, f, ensure_ascii=False, indent=2)
+        registrar_evento("clip_listo_aviso", aviso["ruta_clip"])
+        return ruta_aviso
+    except Exception:
+        return None
+
+
+def leer_ultimo_clip_listo(ruta=None):
+    """El último aviso de clip listo (dict) o None si no hay."""
+    ruta = ruta or ARCHIVO_ULTIMO_CLIP
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = json.load(f)
+        return datos if isinstance(datos, dict) else None
+    except (OSError, ValueError):
+        return None
 
 
 # Paletas de tema. El oscuro es el estilo "dashboard" azul marino
@@ -1361,16 +1693,71 @@ class VisorVideo:
                          "video se verá aquí en cuanto esté en "
                          "tu computadora, sin detener el trabajo.")
             else:
-                self.lbl_estado.config(
-                    text="Este video todavía no está en tu "
-                         "computadora. Dale a CREAR en este modo "
-                         "para bajarlo y después podrás verlo "
-                         "aquí.")
+                # 1.18 (falla de la 1.17 en Podcast): antes el
+                # visor se quedaba VACÍO con un link pegado. Hoy
+                # VER baja el video DENTRO del programa y lo
+                # muestra en este mismo visor cuando está listo.
+                self._descargar_para_ver(fuente)
         else:
             self.lbl_img.config(text="Sin video todavía")
             self.lbl_estado.config(
                 text="Primero pega un link o elige un archivo "
                      "en este modo, y después ábrelo aquí con Ver.")
+
+    def _descargar_para_ver(self, link):
+        """VER con un link pegado (1.18): el video se baja
+        DENTRO del programa, en la carpeta de descargas de
+        este modo, y se muestra en ESTE visor en cuanto está
+        en la computadora. Nada de navegador, nada de ventana
+        vacía: mientras baja, el visor dice que está bajando
+        y cuánto va; si falla, el aviso sale en español
+        simple (error_amable), nunca el error técnico."""
+        if getattr(self, "_descargando_para_ver", False):
+            return
+        self._descargando_para_ver = True
+        self.lbl_img.config(text="Bajando el video…")
+        self.lbl_estado.config(
+            text="Bajando el video para que lo veas aquí "
+                 "dentro del programa…")
+        carpeta = os.path.join(
+            self.app._carpeta_descargas(), self.modo)
+
+        def progreso(v):
+            if self.cerrado:
+                return
+            try:
+                self.win.after(0, lambda: self.lbl_estado.config(
+                    text=f"Bajando el video para verlo aquí… "
+                         f"{int(v)}%"))
+            except Exception:
+                pass
+
+        def trabajo():
+            try:
+                ruta = clip_engine.download_video(
+                    link, carpeta, progress=progreso)
+            except Exception as e:
+                self._descargando_para_ver = False
+                registrar_evento("error", f"Visor, descarga: {e}")
+                mensaje = error_amable(e, "descarga")
+                if not self.cerrado:
+                    try:
+                        self.win.after(0, lambda: (
+                            self.lbl_img.config(
+                                text="No se pudo bajar"),
+                            self.lbl_estado.config(text=mensaje)))
+                    except Exception:
+                        pass
+                return
+            self._descargando_para_ver = False
+            if not self.cerrado:
+                try:
+                    self.win.after(
+                        0, lambda: self._adoptar_archivo(ruta))
+                except Exception:
+                    pass
+
+        threading.Thread(target=trabajo, daemon=True).start()
 
     def _adoptar_archivo(self, fuente):
         """El visor toma este archivo como su video: lee su
@@ -1378,6 +1765,15 @@ class VisorVideo:
         _preparar y también el bucle cuando el trabajo de fondo
         del modo termina de bajar el video (el visor lo adopta
         solo, sin cerrarse ni detener el trabajo)."""
+        if not fuente:
+            # 1.18: adoptar "nada" era el camino del error en
+            # inglés de la 1.17; se avisa en español y no se
+            # toca nada más.
+            self.lbl_estado.config(
+                text="Todavía no hay video para mostrar aquí. "
+                     "Pega un link o elige un archivo en este "
+                     "modo.")
+            return
         self.fuente = fuente
         self.reproduciendo = True
         self.btn_play.config(state="normal", text="⏸ Pausa")
@@ -1571,6 +1967,12 @@ class VisorVideo:
             self.posicion_buffer = info["posicion"]
             self.edad = info["edad_real"]
             return png, info
+        if not self.fuente:
+            # 1.18: sin video todavía NO se llama al motor con
+            # la ruta en None (eso era el error en inglés que
+            # se veía detrás del visor en la 1.17).
+            raise RuntimeError("Todavía no hay video para "
+                               "mostrar aquí.")
         clip_engine.extraer_frame_visor(self.fuente, self.reloj,
                                         self._frame_png,
                                         ancho=self.ANCHO)
@@ -1608,7 +2010,8 @@ class VisorVideo:
             if self.es_vivo and self._foto is None:
                 self._actualizar_estado_espera()
                 return
-            self.lbl_estado.config(text=error)
+            # 1.18: nunca el error técnico crudo en pantalla.
+            self.lbl_estado.config(text=error_amable(error))
             return
         try:
             from PIL import Image, ImageTk
@@ -1791,13 +2194,14 @@ class VisorVideo:
                     try:
                         self.win.after(0, lambda: (
                             self.lbl_estado.config(
-                                text=f"No se pudo crear el clip: {e}"),
+                                text=f"No se pudo crear el clip: {error_amable(e)}"),
                             [b.config(state="normal")
                              for b in self.btns_clip_ult]))
                     except Exception:
                         pass
                 return
             registrar_evento("clip_creado", ruta)
+            avisar_clip_listo(ruta, self.modo)
             registrar_video_creado_hoy()
             self.app._set_resultado_modo(
                 self.modo,
@@ -1845,12 +2249,13 @@ class VisorVideo:
                     try:
                         self.win.after(0, lambda: (
                             self.lbl_estado.config(
-                                text=f"No se pudo crear el clip: {e}"),
+                                text=f"No se pudo crear el clip: {error_amable(e)}"),
                             self.btn_clip.config(state="normal")))
                     except Exception:
                         pass
                 return
             registrar_evento("clip_creado", ruta)
+            avisar_clip_listo(ruta, self.modo)
             registrar_video_creado_hoy()
             self.app._set_resultado_modo(
                 self.modo,
@@ -2014,13 +2419,14 @@ class VisorVideo:
                         self.win.after(0, lambda: (
                             self.lbl_estado.config(
                                 text=f"No se pudo crear el clip "
-                                     f"marcado: {e}"),
+                                     f"marcado: {error_amable(e)}"),
                             self.btn_clip_marcado.config(
                                 state="normal")))
                     except Exception:
                         pass
                 return
             registrar_evento("clip_creado", ruta)
+            avisar_clip_listo(ruta, self.modo)
             registrar_video_creado_hoy()
             self.app._set_resultado_modo(
                 self.modo,
@@ -2102,6 +2508,21 @@ class App(tk.Tk):
         self._cargar_licencia()
         self._cargar_frutinovela()
         self._cargar_config()
+        # 1.18: auto-optimización + registro por huella al abrir.
+        self._aplicar_perfil_pc()
+        self._registrar_pc_huella()
+        self._avisar_vencimiento_proximo()
+        # 1.18: actualización automática EN REPOSO (ver
+        # _vigilar_reposo): se vigila la actividad del usuario
+        # y, si el programa lleva rato abierto sin que nadie
+        # haga nada y sin trabajos en curso, se actualiza solo.
+        self._ultima_actividad = time.monotonic()
+        self._reposo_ya_actualizo = False
+        self.bind_all("<KeyPress>", self._marcar_actividad,
+                      add="+")
+        self.bind_all("<ButtonPress>", self._marcar_actividad,
+                      add="+")
+        self.after(60000, self._vigilar_reposo)
         if not clip_engine.hay_ffmpeg():
             self.estado.config(
                 text="Ojo: no se encontró FFmpeg en esta computadora; "
@@ -3478,7 +3899,7 @@ class App(tk.Tk):
                     "persona y abajo tu video completo."))
             except Exception as e:
                 self.after(0, lambda: self.estado.config(
-                    text=f"No se pudo cargar la previsualización: {e}"))
+                    text=f"No se pudo cargar la previsualización: {error_amable(e)}"))
 
         threading.Thread(target=trabajo, daemon=True).start()
 
@@ -3496,7 +3917,7 @@ class App(tk.Tk):
             if factor > 1:
                 img = img.subsample(factor)
         except Exception as e:
-            messagebox.showerror("ChipeoClip", str(e))
+            messagebox.showerror("ChipeoClip", error_amable(e))
             return
         self._preview_img = img
         self.preview_label.config(image=img)
@@ -4018,6 +4439,53 @@ class App(tk.Tk):
         tk.Label(win, text=AYUDA_ERROR_DLL,
                  bg=BG, fg=SUAVE, font=("Segoe UI", 9), wraplength=420,
                  justify="left").pack(anchor="w", padx=16, pady=(10, 0))
+
+        # ---------- Tu computadora (1.18) ----------
+        # La auto-optimización y la huella, VISTAS por el
+        # usuario: cómo se ajustó el programa a su PC y cuál
+        # es la huella de esta computadora (la que se dicta
+        # para recibir una clave amarrada a esta PC).
+        tk.Label(win, text="Tu computadora:", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 11, "bold")).pack(
+                     anchor="w", padx=16, pady=(16, 2))
+        _perfil_guardado = self.config_datos.get("perfil_pc") or {}
+        lbl_perfil = tk.Label(
+            win, text=_perfil_guardado.get(
+                "resumen",
+                "Todavía no se analizó esta computadora."),
+            bg=BG, fg=SUAVE, font=("Segoe UI", 10), wraplength=420,
+            justify="left")
+        lbl_perfil.pack(anchor="w", padx=16)
+        tk.Label(win, text=f"Huella de esta computadora: "
+                           f"{huella_corta_local() or 'no se pudo leer'}",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 10),
+                 wraplength=420, justify="left").pack(
+                     anchor="w", padx=16, pady=(2, 0))
+        tk.Label(win, text="Esa huella amarra tu licencia y tu "
+                           "prueba gratis a ESTA computadora.",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 9),
+                 wraplength=420, justify="left").pack(
+                     anchor="w", padx=16)
+
+        def reanalizar_pc():
+            perfil = self._aplicar_perfil_pc(forzar=True)
+            if perfil:
+                lbl_perfil.config(text=perfil.get("resumen", ""))
+                messagebox.showinfo(
+                    "Configuración",
+                    "Listo: el programa se volvió a ajustar a "
+                    "esta computadora.\n\n" +
+                    str(perfil.get("resumen", "")))
+            else:
+                messagebox.showerror(
+                    "Configuración",
+                    "No se pudo analizar esta computadora ahora. "
+                    "El programa sigue con el ajuste anterior.")
+
+        tk.Button(win, text="Volver a analizar mi PC", bg=PANEL,
+                  fg=TEXTO, relief="flat", font=("Segoe UI", 10),
+                  command=reanalizar_pc).pack(anchor="w", padx=16,
+                                              pady=(6, 0))
         tk.Button(win, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL, relief="flat",
                   font=("Segoe UI", 10, "bold"),
                   command=win.destroy).pack(pady=16, ipadx=20)
@@ -4124,6 +4592,41 @@ class App(tk.Tk):
                 value="fruti", bg=BG, fg=TEXTO, selectcolor=PANEL,
                 activebackground=BG, activeforeground=TEXTO,
                 font=("Segoe UI", 10)).pack(side="left", padx=10)
+            # 1.18: el TIPO de licencia que se crea (rol) y la
+            # huella de la computadora del cliente, si la clave
+            # va amarrada a su PC.
+            fila_rol = tk.Frame(win, bg=BG)
+            fila_rol.pack(fill="x", padx=16, pady=(4, 0))
+            tk.Label(fila_rol, text="Tipo de licencia:", bg=BG,
+                     fg=TEXTO, font=("Segoe UI", 10)).pack(
+                         side="left")
+            var_rol_gen = tk.StringVar(value="usuario")
+            for _valor, _texto in (("usuario", "Usuario"),
+                                   ("administrador", "Administrador"),
+                                   ("dueno", "Dueño")):
+                tk.Radiobutton(
+                    fila_rol, text=_texto, variable=var_rol_gen,
+                    value=_valor, bg=BG, fg=TEXTO,
+                    selectcolor=PANEL, activebackground=BG,
+                    activeforeground=TEXTO,
+                    font=("Segoe UI", 10)).pack(side="left", padx=2)
+            fila_huella = tk.Frame(win, bg=BG)
+            fila_huella.pack(fill="x", padx=16, pady=(4, 0))
+            tk.Label(fila_huella,
+                     text="Huella de la PC del cliente (opcional):",
+                     bg=BG, fg=TEXTO,
+                     font=("Segoe UI", 10)).pack(side="left")
+            ent_huella_gen = tk.Entry(fila_huella, width=14,
+                                      bg=PANEL, fg=TEXTO,
+                                      insertbackground=TEXTO,
+                                      relief="flat",
+                                      font=("Segoe UI", 10))
+            ent_huella_gen.pack(side="left", padx=(6, 2))
+            tk.Label(fila_huella,
+                     text="si la escribes, la clave solo sirve "
+                          "en ESA computadora",
+                     bg=BG, fg=SUAVE,
+                     font=("Segoe UI", 9)).pack(side="left")
             fila_dias = tk.Frame(win, bg=BG)
             fila_dias.pack(fill="x", padx=16, pady=(4, 0))
             tk.Label(fila_dias, text="Días de vigencia:", bg=BG,
@@ -4179,7 +4682,9 @@ class App(tk.Tk):
                     dias = int(var_dias_gen.get())
                 try:
                     nueva = generar_clave_con_dias(
-                        dias, var_tipo_gen.get())
+                        dias, var_tipo_gen.get(),
+                        rol=var_rol_gen.get(),
+                        huella=ent_huella_gen.get().strip() or None)
                 except ValueError as e:
                     messagebox.showerror("Generar licencia", str(e))
                     return
@@ -4198,7 +4703,8 @@ class App(tk.Tk):
                     registrar_evento(
                         "licencia_generada",
                         f"{nombre} · {dias} días · "
-                        f"{var_tipo_gen.get()}")
+                        f"{var_tipo_gen.get()} · "
+                        f"{var_rol_gen.get()}")
                     ent_gen_nombre.delete(0, "end")
                     ent_gen_correo.delete(0, "end")
                     refrescar()
@@ -4206,7 +4712,8 @@ class App(tk.Tk):
                     registrar_evento(
                         "licencia_generada",
                         f"(sin registrar) · {dias} días · "
-                        f"{var_tipo_gen.get()}")
+                        f"{var_tipo_gen.get()} · "
+                        f"{var_rol_gen.get()}")
 
             def copiar_generada():
                 if not clave_generada["valor"]:
@@ -4266,10 +4773,21 @@ class App(tk.Tk):
                     vence_txt = (f"vence el {est['vence'].isoformat()} · "
                                  f"quedan {est['dias_restantes']} día(s)")
                 estado_txt = "ACTIVA" if est["activa"] else "VENCIDA"
+                # 1.18: aviso visible cuando le quedan 7 días
+                # o menos, y el rol de la licencia del cliente.
+                if est["activa"] and est["dias_restantes"] is not None \
+                        and est["dias_restantes"] <= 7:
+                    estado_txt += " · ⚠ POR VENCER"
+                rol_txt = {"usuario": "Usuario",
+                           "administrador": "Administrador",
+                           "dueno": "Dueño"}.get(
+                               c.get("rol") or
+                               rol_de_la_clave(c.get("clave", "")),
+                               "Usuario")
                 lista.insert(
                     "end",
                     f"{c.get('nombre', '')} · {c.get('correo', '')} · "
-                    f"serie {c.get('serie', '')} · desde "
+                    f"serie {c.get('serie', '')} · {rol_txt} · desde "
                     f"{c.get('fecha_registro', '')} · {vence_txt} · "
                     f"{estado_txt}")
                 series_en_lista.append(c.get("serie", ""))
@@ -4434,6 +4952,18 @@ class App(tk.Tk):
         if not clave_valida(clave):
             messagebox.showerror("Licencia", "Esa clave no es válida. Revísala bien.")
             return
+        # 1.18: una clave amarrada a la huella de OTRA
+        # computadora no se activa en esta.
+        if not clave_amarrada_a_esta_pc(clave):
+            messagebox.showerror(
+                "Licencia",
+                "Esta clave es para otra computadora: está "
+                "amarrada a la huella de la PC de su dueño y en "
+                "esta no sirve. Pide tu clave para esta "
+                "computadora.")
+            registrar_evento("licencia_rechazada_huella",
+                             f"Serie {clave.split('-')[1]}")
+            return
         import datetime
         hoy = datetime.date.today()
         try:
@@ -4453,6 +4983,153 @@ class App(tk.Tk):
         registrar_evento("licencia_activada",
                          f"Serie {clave.split('-')[1]}")
         messagebox.showinfo("Licencia", "¡Listo! Tu licencia quedó activada y oculta.")
+
+    # ---------- 1.18: perfil de PC, huella y reposo ----------
+    def _aplicar_perfil_pc(self, forzar=False):
+        """Auto-optimización (1.18): analiza ESTA computadora
+        (o reutiliza el perfil guardado si el hardware no
+        cambió), lo guarda en la configuración y se lo pasa al
+        motor de clips. Corre en un hilo porque la detección
+        prueba la gráfica de verdad y puede tardar unos
+        segundos; el programa abre sin esperar. Devuelve el
+        perfil aplicado o None."""
+        if optimizador_pc is None:
+            return None
+
+        def trabajo():
+            try:
+                guardado = None if forzar else \
+                    self.config_datos.get("perfil_pc")
+                perfil, _cambio = optimizador_pc.perfil_si_cambio(
+                    guardado)
+                clip_engine.aplicar_perfil(perfil)
+                self.config_datos["perfil_pc"] = perfil
+                try:
+                    self._guardar_config()
+                except Exception:
+                    pass
+                registrar_evento(
+                    "perfil_pc",
+                    f"{perfil.get('nivel')} · "
+                    f"{perfil.get('encoder_video')}")
+                if getattr(self, "estado", None) is not None:
+                    self.after(0, lambda: self.estado.config(
+                        text="Tu computadora quedó analizada: "
+                             + str(perfil.get("resumen", ""))))
+                return perfil
+            except Exception:
+                return None
+
+        if forzar:
+            return trabajo()
+        threading.Thread(target=trabajo, daemon=True).start()
+        return None
+
+    def _registrar_pc_huella(self):
+        """Registro por huella (1.18): deja constancia de la
+        computadora donde está instalado el programa
+        (registro_pc.json) y del evento en el historial. En un
+        hilo y sin lanzar nunca: si algo falla, el programa
+        abre igual."""
+        if seguridad_pc is None:
+            return
+
+        def trabajo():
+            try:
+                registro = seguridad_pc.registrar_esta_pc()
+                if registro:
+                    registrar_evento(
+                        "registro_pc",
+                        f"huella {registro.get('huella_corta', '')}")
+            except Exception:
+                pass
+
+        threading.Thread(target=trabajo, daemon=True).start()
+
+    def _avisar_vencimiento_proximo(self):
+        """Alerta de 7 días (1.18): si a la licencia guardada
+        le quedan 7 días o menos, se avisa al abrir: queda
+        escrito bajo la Licencia y sale un mensaje una vez."""
+        try:
+            alerta = alerta_vencimiento()
+        except Exception:
+            alerta = None
+        if not alerta:
+            return
+        dias = alerta["dias_restantes"]
+        if dias == 0:
+            texto = "⚠ Tu licencia vence HOY."
+        elif dias == 1:
+            texto = "⚠ Tu licencia vence mañana."
+        else:
+            texto = f"⚠ Tu licencia vence en {dias} días."
+        try:
+            self.lic_vence.config(text=texto, fg="#f87171")
+        except Exception:
+            pass
+        registrar_evento("alerta_vencimiento", texto)
+        self.after(800, lambda: messagebox.showwarning(
+            "Licencia por vencer",
+            texto + "\n\nRenuévala a tiempo para que el "
+                    "programa no te pase a la versión gratis."))
+
+    def _marcar_actividad(self, _evento=None):
+        self._ultima_actividad = time.monotonic()
+
+    def _hay_trabajo_activo(self):
+        """True si algún modo está trabajando ahora (hilo vivo
+        o monitor de en vivo corriendo)."""
+        try:
+            for est in self.modos_estado.values():
+                hilo = est.get("hilo")
+                if hilo is not None and hilo.is_alive():
+                    return True
+                stop = est.get("stop_event")
+                hilo_live = est.get("hilo_live")
+                if hilo_live is not None and hilo_live.is_alive():
+                    return True
+                if stop is not None and not stop.is_set() and \
+                        est.get("live_activo"):
+                    return True
+        except Exception:
+            pass
+        return False
+
+    def _vigilar_reposo(self):
+        """Actualización automática EN REPOSO (1.18): cada
+        minuto se revisa; si el programa lleva 10 minutos o
+        más abierto sin actividad del usuario y sin trabajos
+        en curso, y hay una versión nueva, se actualiza solo
+        (una vez por sesión y versión). En modo prueba (no
+        .exe) no instala nada, como el actualizador de
+        siempre."""
+        try:
+            if not self._reposo_ya_actualizo:
+                inactivo = time.monotonic() - self._ultima_actividad
+                if inactivo >= 600 and not self._hay_trabajo_activo():
+                    def revisar():
+                        try:
+                            with urllib.request.urlopen(
+                                    URL_VERSION, timeout=10) as r:
+                                remota = r.read().decode(
+                                    "utf-8").strip()
+                        except Exception:
+                            return
+                        if remota and _version_mayor(remota, VERSION):
+                            self._reposo_ya_actualizo = True
+                            registrar_evento(
+                                "actualizacion_reposo",
+                                f"Reposo: actualizando solo a la "
+                                f"{remota}")
+                            self.after(0, self._actualizar)
+                    threading.Thread(target=revisar,
+                                     daemon=True).start()
+        except Exception:
+            pass
+        try:
+            self.after(60000, self._vigilar_reposo)
+        except Exception:
+            pass
 
     def _revisar_actualizacion(self, manual=False):
         try:
@@ -4856,6 +5533,7 @@ class App(tk.Tk):
                             guion_cap, salida, calidad=calidad)
                         hechos.append(info)
                         registrar_evento("fruti_capitulo", salida)
+                        avisar_clip_listo(salida, "frutinovela")
                         registrar_video_creado_hoy()
                     nombres = "\n".join(
                         os.path.basename(h["salida"]) for h in hechos)
@@ -5188,7 +5866,9 @@ class App(tk.Tk):
 
     def _mostrar_error(self, mensaje):
         registrar_evento("error", mensaje)
-        self.after(0, lambda: messagebox.showerror("ChipeoClip", mensaje))
+        amable = error_amable(mensaje)
+        self.after(0, lambda: messagebox.showerror(
+            "ChipeoClip", amable))
 
     def _fuente(self):
         texto = self.link.get().strip()
@@ -5264,6 +5944,7 @@ class App(tk.Tk):
             self._registrar_resultados_modo(
                 modo, [ruta], anexar=True)
             registrar_evento("clip_creado", ruta)
+            avisar_clip_listo(ruta, modo)
             registrar_video_creado_hoy()
             self._set_resultado_modo(
                 modo, "Clips del en vivo en " + salida + ":\n" +
@@ -5274,7 +5955,13 @@ class App(tk.Tk):
             res = clip_engine.monitor_live(
                 fuente, salida, on_status=on_status, on_clip=on_clip,
                 stop_event=stop_event, segment_seconds=10,
-                buffer_minutes=35, clip_seconds=datos["duracion"],
+                # 1.18: los minutos del buffer salen del perfil
+                # de la PC (la RAM manda); sin perfil, 35 como
+                # en la 1.17.
+                buffer_minutes=(self.config_datos.get("perfil_pc")
+                                or {}).get("buffer_minutos_en_vivo",
+                                           35),
+                clip_seconds=datos["duracion"],
                 vertical=datos["vertical"], calidad=datos["calidad"],
                 watermark_image=datos["marca"],
                 watermark_frac=datos.get("marca_frac", 0.20),
@@ -5301,10 +5988,12 @@ class App(tk.Tk):
         except Exception as e:
             # El error también queda en el estado del modo para
             # que el VISOR lo muestre en su barra (1.16): nada de
-            # cargar para siempre sin decir por qué.
-            est["live_error"] = str(e)
+            # cargar para siempre sin decir por qué. 1.18: lo
+            # que se muestra va en español simple (el detalle
+            # técnico queda solo en el historial).
+            est["live_error"] = error_amable(e, "en vivo")
             registrar_evento("trabajo_sin_clip", str(e))
-            self._mostrar_error_modo(modo, str(e))
+            self._mostrar_error_modo(modo, error_amable(e, "en vivo"))
         finally:
             est["stop_event"] = None
             self.after(0, self._refrescar_btn_clips_auto)
@@ -5502,6 +6191,7 @@ class App(tk.Tk):
                         except Exception:
                             pass
                     registrar_evento("clip_creado", salida_video)
+                    avisar_clip_listo(salida_video, modo_trabajo)
                     registrar_video_creado_hoy()
                     registrar_evento(
                         "trabajo_con_clip",
@@ -5592,6 +6282,7 @@ class App(tk.Tk):
                 if clips:
                     for ruta_clip in clips:
                         registrar_evento("clip_creado", ruta_clip)
+                        avisar_clip_listo(ruta_clip, modo_trabajo)
                         registrar_video_creado_hoy()
                     registrar_evento(
                         "trabajo_con_clip",

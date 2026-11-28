@@ -471,6 +471,11 @@ def make_gamer_preview(input_path, out_png, cam_position="arriba"):
     Hace una foto de ejemplo de cómo queda el modo Gamer: el juego grande
     y el cuadrito de la cámara arriba o abajo, igual que en el clip final.
     """
+    if not input_path:
+        # 1.18: sin ruta no se llama a ffmpeg con None (eso
+        # soltaba el error en inglés "expected str, bytes or
+        # os.PathLike object, not NoneType" frente al usuario).
+        raise RuntimeError("Todavía no hay video para mostrar.")
     carpeta = os.path.dirname(out_png)
     if carpeta:
         os.makedirs(carpeta, exist_ok=True)
@@ -552,10 +557,13 @@ def download_video(url, out_dir, progress=None, live_from_start=False):
         "live_from_start": live_from_start,
         "progress_hooks": [_hook],
         # Rendimiento (1.16, reforzado en 1.17): los
-        # fragmentos del video se bajan EN PARALELO (8 a la
-        # vez) para aprovechar todo el internet de la PC, no
-        # un solo hilo de descarga.
-        "concurrent_fragment_downloads": 8,
+        # fragmentos del video se bajan EN PARALELO para
+        # aprovechar todo el internet de la PC, no un solo
+        # hilo de descarga. 1.18: cuántos a la vez lo dice el
+        # perfil de la PC (potente 16, media 8, débil 4); sin
+        # perfil, 8 como antes.
+        "concurrent_fragment_downloads":
+            _perfil_valor("fragmentos_descarga", 8),
     })
     try:
         with yt_dlp.YoutubeDL(opciones) as ydl:
@@ -983,6 +991,48 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
 # pruebas pueden ASIGNARLO para simular un proveedor.
 _GPU_CACHE = None
 
+# ---------- Perfil de PC aplicado (1.18) ----------
+# La auto-optimización: la app analiza la computadora al abrir
+# (optimizador_pc.py) y le pasa el PERFIL DE TRABAJO al motor
+# con aplicar_perfil(). Si hay perfil, el motor usa SU encoder,
+# SUS hilos, SUS fragmentos de descarga y SU paralelismo en vez
+# de los valores fijos/de detección de antes; sin perfil, todo
+# funciona como en la 1.17 (la detección de GPU queda de
+# respaldo). El perfil NUNCA tumba un trabajo: si algo del
+# perfil no se puede leer, se cae al comportamiento anterior.
+_PERFIL_PC = None
+
+# codec del perfil -> proveedor, para el hwaccel de decodificación.
+_PROVEEDOR_POR_CODEC = {"h264_nvenc": "nvidia", "h264_qsv": "intel",
+                        "h264_amf": "amd", "libx264": None}
+
+
+def aplicar_perfil(perfil):
+    """Guarda el perfil de trabajo de ESTA computadora (dict de
+    optimizador_pc.calcular_perfil) para que el motor lo use.
+    Devuelve el perfil guardado (o None si no era un dict)."""
+    global _PERFIL_PC, _GPU_CACHE
+    if not isinstance(perfil, dict):
+        _PERFIL_PC = None
+        return None
+    _PERFIL_PC = dict(perfil)
+    # La detección automática ya no manda: se limpia la caché
+    # para que _gpu_info lea del perfil desde ahora.
+    _GPU_CACHE = None
+    return _PERFIL_PC
+
+
+def perfil_aplicado():
+    """El perfil de PC en uso, o None si no se aplicó ninguno."""
+    return _PERFIL_PC
+
+
+def _perfil_valor(clave, defecto=None):
+    if _PERFIL_PC is None:
+        return defecto
+    valor = _PERFIL_PC.get(clave, defecto)
+    return defecto if valor is None else valor
+
 _PROVEEDORES_GPU = (
     ("nvidia", "h264_nvenc", "tu tarjeta gráfica NVIDIA"),
     ("intel", "h264_qsv", "tu tarjeta gráfica Intel (QuickSync)"),
@@ -1015,6 +1065,18 @@ def _gpu_info():
     global _GPU_CACHE
     if _GPU_CACHE is not None:
         return _GPU_CACHE
+    # 1.18: si hay perfil de PC aplicado, SU encoder manda (la
+    # auto-optimización ya probó que ese encoder funciona en
+    # ESTA computadora al calcular el perfil).
+    codec_perfil = _perfil_valor("encoder_video")
+    if codec_perfil:
+        prov = _PROVEEDOR_POR_CODEC.get(codec_perfil)
+        etiqueta = (_perfil_valor("encoder_etiqueta")
+                    or dict((c, e) for _p, c, e in
+                            _PROVEEDORES_GPU).get(
+                                codec_perfil, "el procesador"))
+        _GPU_CACHE = (prov, codec_perfil, etiqueta)
+        return _GPU_CACHE
     for prov, codec, etiqueta in _PROVEEDORES_GPU:
         if _encoder_funciona(codec):
             _GPU_CACHE = (prov, codec, etiqueta)
@@ -1046,18 +1108,22 @@ def args_encoder(crf, forzar_cpu=False):
     comandos de ffmpeg: GPU con su control de calidad
     equivalente al CRF, o libx264 con todos los hilos."""
     codec = "libx264" if forzar_cpu else encoder_video()[0]
+    # 1.18: los hilos por ffmpeg salen del perfil de la PC (si
+    # hay varios clips en paralelo, los núcleos se reparten);
+    # sin perfil, 0 = todos los hilos, como antes.
+    hilos = str(_perfil_valor("hilos_ffmpeg", 0) or 0)
     if codec == "libx264":
         return ["-c:v", "libx264", "-preset", "veryfast",
-                "-crf", str(crf), "-threads", "0"]
+                "-crf", str(crf), "-threads", hilos]
     if codec == "h264_nvenc":
         return ["-c:v", codec, "-preset", "p4", "-rc", "vbr",
-                "-cq", str(crf), "-threads", "0"]
+                "-cq", str(crf), "-threads", hilos]
     if codec == "h264_qsv":
         return ["-c:v", codec, "-preset", "veryfast",
-                "-global_quality", str(crf), "-threads", "0"]
+                "-global_quality", str(crf), "-threads", hilos]
     return ["-c:v", codec, "-quality", "speed", "-rc", "cqp",
             "-qp_i", str(crf), "-qp_p", str(crf),
-            "-threads", "0"]
+            "-threads", hilos]
 
 
 # Registro de renders (1.17): cómo salió el último trabajo de
@@ -1215,8 +1281,16 @@ _ULTIMOS_TIEMPOS_CLIPS = []
 
 
 def paralelismo_clips():
-    """Cuántos clips se procesan A LA VEZ: según los núcleos
-    del procesador (>=8 → 3, >=4 → 2, menos → 1), tope 3."""
+    """Cuántos clips se procesan A LA VEZ: si hay perfil de PC
+    (1.18), el que calculó la auto-optimización para ESTA
+    máquina; si no, según los núcleos del procesador
+    (>=8 → 3, >=4 → 2, menos → 1), tope 3."""
+    por_perfil = _perfil_valor("clips_en_paralelo")
+    if por_perfil:
+        try:
+            return max(1, min(4, int(por_perfil)))
+        except (TypeError, ValueError):
+            pass
     try:
         nucleos = os.cpu_count() or 1
     except Exception:
@@ -1292,6 +1366,11 @@ def extraer_frame_visor(video_path, segundo, out_png, ancho=480):
     out_png. Lanza RuntimeError si no se pudo. (Nombre aparte:
     ya existía un extraer_frame con otra firma para las
     previsualizaciones de Gamer/Podcast y no se toca.)"""
+    if not video_path:
+        # 1.18: sin ruta no se llama a ffmpeg con None (eso
+        # soltaba el error en inglés "expected str, bytes or
+        # os.PathLike object, not NoneType" frente al usuario).
+        raise RuntimeError("Todavía no hay video para mostrar.")
     carpeta = os.path.dirname(out_png)
     if carpeta:
         os.makedirs(carpeta, exist_ok=True)
