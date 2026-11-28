@@ -3,16 +3,17 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ChipeoClip — Plantilla 1</title>
+<title>ChipeoClip — El programa</title>
 <style>
   body{margin:0;font-family:'Segoe UI',system-ui,sans-serif;background:#101317;color:#eef1f4}
-  .app{max-width:900px;margin:0 auto;background:#14181d;min-height:100vh}
+  .app{max-width:980px;margin:0 auto;background:#14181d;min-height:100vh}
   header{display:flex;align-items:center;gap:9px;padding:14px 18px;background:#1b2735}
   .logo{width:32px;height:32px;border-radius:10px;background:#5b94e6;color:#0d1622;font-weight:900;display:flex;align-items:center;justify-content:center}
   .brand{font-weight:700;font-size:19px}.brand span{color:#8db4ec}
   .live{margin-left:auto;font-size:12px;color:#f0a3a3}
+  .sponsors-top{background:#20344d;color:#cfe1f5;font-size:13px;font-weight:700;padding:8px 18px}
   .layout{display:flex}
-  nav{width:140px;flex:none;background:#171d24;padding:14px 10px;font-size:14px;line-height:2.2;color:#dbe3ea}
+  nav{width:168px;flex:none;background:#171d24;padding:14px 10px;font-size:14px;line-height:2.15;color:#dbe3ea}
   nav .on{background:#27405f;border-radius:10px;padding:0 10px;font-weight:600}
   nav div{padding:0 10px}
   .license{margin-top:12px;background:#1d242d;border-radius:12px;padding:9px 10px;line-height:1.6}
@@ -37,30 +38,19 @@
   .mark{position:absolute;top:-3px;width:5px;height:13px;border-radius:3px;background:#e8c33a}
   .mark-hot{background:#f87171}
   .tnote{font-size:10.5px;color:#a9b7c6;margin-top:6px}
-  .auto-box{margin-top:11px;background:#16251c;border:1px solid #276749;border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.8}
-  .auto-box b{color:#a9e5c3}
-  .pull{text-align:center;margin-top:12px}
-  .pull-btn{display:inline-block;background:#e8c33a;color:#191204;font-weight:900;padding:11px 18px;border-radius:12px;font-size:15px}
-  .pull-opts{margin-top:8px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap;font-size:12px}
-  .chip{padding:6px 11px;border-radius:16px;background:#232c36}
-  .chip-on{background:#5b94e6;color:#0d1622;font-weight:700}
   .card{margin-top:12px;background:#1d2733;border-radius:14px;padding:12px 13px}
   .card h3{margin:0 0 8px;font-size:13.5px}
-  .clip{display:flex;justify-content:space-between;align-items:center;background:#141a21;border:1px solid #33465e;border-radius:12px;padding:9px 11px;margin-top:7px;font-size:12.5px}
-  .choose{background:#5b94e6;color:#0d1622;font-weight:800;font-size:11.5px;padding:6px 10px;border-radius:8px}
-  .choose-off{background:#232c36;color:#eef1f4;font-weight:700}
-  details{margin-top:7px;background:#10151b;border-radius:9px;padding:8px 10px;font-size:12px;color:#c3cedb}
-  summary{cursor:pointer;font-weight:600;color:#eef1f4}
-  .summary-line{color:#93a1b0;font-size:11.5px;margin-top:3px}
   .opts{line-height:2;font-size:13px}
-  .progress-head{display:flex;justify-content:space-between;align-items:baseline}
-  .pct{font-weight:800;font-size:18px;color:#8db4ec}
-  .bar{height:12px;border-radius:8px;background:#2e3947;margin-top:7px;overflow:hidden}
-  .bar div{height:100%;width:68%;background:linear-gradient(90deg,#3f74c9,#5b94e6)}
-  .steps{display:flex;justify-content:space-between;font-size:10.5px;color:#a9b7c6;margin-top:7px;flex-wrap:wrap;gap:4px}
-  .pub{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;font-size:12.5px}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;font-size:12.5px}
+  .chip{padding:6px 11px;border-radius:16px;background:#232c36}
+  .chip-on{background:#5b94e6;color:#0d1622;font-weight:700}
+  .preview{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
+  .pv{flex:1;min-width:180px;background:#10151b;border:1px solid #33465e;border-radius:12px;padding:10px;font-size:12.5px;line-height:1.7}
+  .pv b{color:#8db4ec}
+  .sponsors{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .sponsor{flex:1;min-width:160px;text-align:center;background:#10151b;border:1px dashed #4a6076;border-radius:12px;padding:14px 10px;font-size:13px}
+  .sponsor a{color:#8db4ec;font-weight:700;text-decoration:none}
   .cta{margin-top:12px;background:#5b94e6;color:#0d1622;text-align:center;font-weight:800;padding:13px;border-radius:12px;font-size:16px}
-  .cover{margin-top:7px;font-size:12.5px;line-height:1.8;color:#c3cedb}
 </style>
 </head>
 <body>
@@ -70,18 +60,27 @@
     <div class="brand">Chipeo<span>Clip</span></div>
     <div class="live">Analizando en vivo</div>
   </header>
+  <!-- Encabezado de patrocinios: se llena con los patrocinadores del programa -->
+  <div class="sponsors-top">Patrocinado por: <span>Tu patrocinador aquí</span></div>
   <div class="layout">
     <nav>
       <div class="on">Cortar</div>
+      <div>Descargar</div>
       <div>En vivo</div>
       <div>🎮 Gamer</div>
       <div>🎙 Podcast</div>
-      <div>Descargar</div>
+      <div>🎨 Caricatura</div>
+      <div>🍓 Fruti Novela</div>
       <div>Mis clips</div>
       <div>Carátula</div>
-      <div>Subtítulos</div>
       <div>Marca de agua</div>
+      <div>Subtítulos</div>
       <div>Publicar</div>
+      <div>📜 Historial</div>
+      <div>👥 Clientes</div>
+      <div>🤝 Patrocinios</div>
+      <div>⚙ Configuración</div>
+      <div>🔄 Update</div>
       <div class="license"><b>Licencia</b><br>Sin activar<br><small>Clave: ______</small></div>
     </nav>
     <main>
@@ -97,53 +96,58 @@
         </div>
         <div class="timeline">
           <div class="track"><div class="fill"></div><span class="mark" style="left:18%"></span><span class="mark" style="left:37%"></span><span class="mark mark-hot" style="left:52%"></span></div>
-          <div class="tnote">El video se ve aquí, dentro del programa. Las rayitas son momentos emocionantes que se marcaron solos. Cámara pequeña, bien encuadrada, sin estirar, arriba o abajo a tu elección (modo gamer).</div>
+          <div class="tnote">El video se ve aquí, dentro del programa. Las rayitas son momentos emocionantes que se marcaron solos.</div>
         </div>
       </div>
 
-      <div class="auto-box">
-        <b>✦ Momentos que se agarraron solos de este en vivo</b><br>
-        ⭐ La risa grande · ⭐ Conversación interesante · 🔥 ¡El momento más emocionante!
-      </div>
-
-      <div class="pull">
-        <span class="pull-btn">✂ JALAR LOS ÚLTIMOS 5 MINUTOS</span>
-        <div class="pull-opts"><span class="chip chip-on">Últimos 5 min</span><span class="chip">Últimos 2 min</span><span class="chip">Último 1 min</span></div>
+      <div class="card">
+        <h3>🎮 Gamer · la cámara donde tú digas, y se ve antes de producir</h3>
+        <div class="preview">
+          <div class="pv"><b>Cámara arriba</b><br>El juego grande y el cuadrito de la cámara arriba, con su personita, como en un live de verdad.</div>
+          <div class="pv"><b>Cámara abajo</b><br>La misma vista previa dibujada, con el cuadrito abajo. Cambias la posición y la imagen cambia al momento.</div>
+        </div>
       </div>
 
       <div class="card">
-        <h3>Paso 2 · De esos minutos salen varios clips · tú eliges cuál terminar</h3>
-        <div class="clip"><span><b>Clip 1 · La risa grande</b> · 0:32</span><span class="choose">ELEGIR ESTE</span></div>
-        <details>
-          <summary>Descripción</summary>
-          <div class="summary-line">Resumen corto: se ríen de un cuento del chat. Todo el detalle queda guardado aquí dentro, cerrado, y se ve solo si abres este encabezado.</div>
-        </details>
-        <div class="clip"><span><b>Clip 2 · El momento viral</b> · 0:28</span><span class="choose choose-off">ELEGIR ESTE</span></div>
-        <details>
-          <summary>Descripción</summary>
-          <div class="summary-line">Resumen corto: reacción sorpresa de todos. Detalles guardados y cerrados.</div>
-        </details>
-      </div>
-
-      <div class="card">
-        <h3>Paso 3 · Ya que eliges, se completa solo</h3>
+        <h3>🎙 Podcast · ángulos a elegir, con vista previa dibujada</h3>
+        <div class="chips"><span class="chip chip-on">Dos personas · mitad y mitad</span><span class="chip">Grupo · el que habla en un cuadrito</span><span class="chip">El que habla grande · grupo en un cuadrito</span></div>
         <div class="opts">
-          Subtítulos tipo podcast (letra grande, palabra por palabra) · Marca de agua<br>
-          Vertical u horizontal · Descripción automática de lo que se habla, guardada y resumida<br>
-          Carátula: se agrega sola al video (1 segundo al principio, portada en las redes) y también se puede descargar aparte
+          Cada persona con su nombre debajo · anillo dorado en quien está hablando · subtítulos tipo podcast con la palabra resaltada · tu marca de agua en su sitio.<br>
+          Orientación: <b>Vertical · Redes sociales (teléfono)</b> o <b>Horizontal · YouTube</b> — la calidad que elijas (720, 1080, 2K) vale igual en las dos.
         </div>
-        <div class="cover">🖼 Carátula automática con el momento más emocionante, título grande según el tema. Diseño orgánico y natural, colores suaves, modo rápido.</div>
       </div>
 
       <div class="card">
-        <div class="progress-head"><span><b>Haciendo tu clip...</b></span><span class="pct">68%</span></div>
-        <div class="bar"><div></div></div>
-        <div class="steps"><span>✓ Descargado</span><span>✓ Cortado</span><span>● Subtítulos...</span><span>○ Carátula</span><span>○ Listo</span></div>
+        <h3>🍓 Fruti Novela · capítulos en video, calidad 720, 1080, 2K o 4K</h3>
+        <div class="opts">Pegas tu guion, eliges cuántos capítulos y la calidad, y el programa produce los videos en vertical, listos para las redes.</div>
       </div>
 
       <div class="card">
-        <h3>Paso 4 · Publicar · vincula tus cuentas una sola vez</h3>
-        <div class="pub"><span class="chip chip-on">Facebook</span><span class="chip">Instagram</span><span class="chip">TikTok</span><span class="chip">YouTube</span><span class="chip">Publicar ahora o programar</span></div>
+        <h3>📜 Historial y 👥 Clientes</h3>
+        <div class="opts">Historial con todo lo que hace el programa: cuántos clips van, cuál fue el último y si un trabajo sacó clip o no, y por qué.<br>
+        Clientes: cuántos tienes, quién tiene la licencia activa, a quién le quedan cuántos días, quién está vencido, y el correo de cada cliente para mandar promociones.</div>
+      </div>
+
+      <!-- ============ PATROCINIOS ============
+           Edita estos espacios cuando tengas patrocinadores reales:
+           cambia el nombre y el enlace de cada uno. -->
+      <div class="card">
+        <h3>🤝 Patrocinios</h3>
+        <div class="opts">Patrocinado por:</div>
+        <div class="sponsors">
+          <!-- PATROCINADOR 1: nombre, enlace -->
+          <div class="sponsor"><a href="#">Patrocinador 1</a><br><small>Tu logo aquí</small></div>
+          <!-- PATROCINADOR 2: nombre, enlace -->
+          <div class="sponsor"><a href="#">Patrocinador 2</a><br><small>Tu logo aquí</small></div>
+          <!-- PATROCINADOR 3: nombre, enlace -->
+          <div class="sponsor"><a href="#">Patrocinador 3</a><br><small>Tu logo aquí</small></div>
+        </div>
+        <div class="opts">El logo del patrocinador sale sobre los clips con la animación que elijas: suave, desliza desde una esquina, zoom o fijo, en la esquina que quieras, por los segundos que digas.</div>
+      </div>
+
+      <div class="card">
+        <h3>Publicar · vincula tus cuentas una sola vez</h3>
+        <div class="chips"><span class="chip chip-on">Facebook</span><span class="chip">Instagram</span><span class="chip">TikTok</span><span class="chip">YouTube</span><span class="chip">Publicar ahora o programar</span></div>
       </div>
 
       <div class="cta">CREAR MIS CLIPS</div>
