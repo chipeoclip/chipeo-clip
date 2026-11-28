@@ -20,7 +20,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import clip_engine
 
-VERSION = "1.2"
+VERSION = "1.3"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -111,7 +111,7 @@ class App(tk.Tk):
                            ("Descargar", "descargar"), ("Mis clips", "misclips"),
                            ("Carátula", "caratula"), ("Subtítulos", "subtitulos"),
                            ("Marca de agua", "marca"), ("Publicar", "publicar"),
-                           ("⚙ Configuración", "config")]:
+                           ("🔄 Update", "update"), ("⚙ Configuración", "config")]:
             b = tk.Button(side, text=item, bg=PANEL, fg=SUAVE, anchor="w",
                           font=("Segoe UI", 11), padx=16, pady=4, relief="flat",
                           activebackground=AZUL, activeforeground="white",
@@ -281,6 +281,11 @@ class App(tk.Tk):
             return
         if modo == "publicar":
             self._abrir_publicar()
+            return
+        if modo == "update":
+            self.estado.config(text="Buscando actualizaciones…")
+            threading.Thread(target=self._revisar_actualizacion,
+                             kwargs={"manual": True}, daemon=True).start()
             return
         if modo == "descargar":
             self._descargar_completo()
@@ -481,14 +486,26 @@ class App(tk.Tk):
         self.lic_vence.config(text=texto_vigencia(clave, hoy))
         messagebox.showinfo("Licencia", "¡Listo! Tu licencia quedó activada y oculta.")
 
-    def _revisar_actualizacion(self):
+    def _revisar_actualizacion(self, manual=False):
         try:
             with urllib.request.urlopen(URL_VERSION, timeout=10) as r:
                 remota = r.read().decode("utf-8").strip()
-            if remota and _version_mayor(remota, VERSION):
-                self.after(0, lambda: self.banner_update.pack(fill="x", pady=(0, 8)))
         except Exception:
-            pass  # Sin internet o sin actualización: el programa sigue normal.
+            if manual:
+                self.after(0, lambda: messagebox.showerror(
+                    "Update", "No se pudo buscar actualizaciones. "
+                              "Revisa tu internet."))
+            return
+        if remota and _version_mayor(remota, VERSION):
+            self.after(0, lambda: self.banner_update.pack(fill="x", pady=(0, 8)))
+            if manual:
+                self.after(0, lambda: self.estado.config(
+                    text=f"Hay una actualización: la versión {remota}. "
+                         "Actualizando…"))
+                self.after(100, self._actualizar)
+        elif manual:
+            self.after(0, lambda: messagebox.showinfo(
+                "Update", f"Ya tienes la última versión ({VERSION})."))
 
     def _actualizar(self):
         if not getattr(sys, "frozen", False):
