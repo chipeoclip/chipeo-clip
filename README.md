@@ -44,3 +44,19 @@ Programa descargable para Windows, simple de usar pero con muchas opciones. Dise
 
 - Panel de licencia en el menú de la izquierda para activar el programa con una clave.
 - Licencia económica (pensada en $3 o $5) para cubrir los gastos y mantener el programa vivo. No es gratis.
+
+## El programa (Fase 1, ya empezado)
+
+- `chipeoclip.py`: la ventana del programa con el diseño azul aprobado (link o archivo, duración, cantidad, vertical u horizontal, marca de agua, barra de progreso con %, panel de Licencia y botón CREAR MIS CLIPS).
+- `clip_engine.py`: el motor. Descarga el video completo por link con yt-dlp y corta los clips con FFmpeg, en vertical 1080x1920 u horizontal 1920x1080, con la marca de agua y el audio original.
+- El `.exe` de Windows se crea en una computadora Windows con un solo comando: `pip install pyinstaller yt-dlp` y luego `pyinstaller --onefile --windowed --name ChipeoClip chipeoclip.py`. Queda en la carpeta `dist`. (El archivo para que GitHub lo arme solo ya está hecho, pero GitHub no lo aceptó todavía por un permiso especial que pide para ese tipo de archivo; se agrega después.)
+- Para correrlo sin el .exe: instalar Python y FFmpeg, `pip install yt-dlp`, y luego `python chipeoclip.py`.
+- Probado el 2026-11-27 con un video real: salieron 2 clips de 1080x1920 con audio AAC y la marca de agua puesta.
+
+## Cómo se cobra la licencia (cuando lleguemos a la Fase 4)
+
+- La licencia vive en dos lugares: el panel de Licencia dentro del programa (donde el cliente pega su clave) y una tienda en internet a nombre del dueño donde la gente paga y recibe la clave automáticamente.
+- Tienda recomendada: **Lemon Squeezy**. Abrir la tienda no cuesta mensualidad; cobra 5% + $0.50 por cada venta (con un extra pequeño en ventas fuera de EE. UU. o por PayPal). Genera y envía las claves de licencia solo, se encarga de los impuestos, y paga al dueño dos veces al mes por banco o PayPal.
+- Ejemplo con una licencia de $5: la tienda se queda con cerca de $0.85 y al dueño le quedan cerca de $4.15 por venta.
+- Alternativa: Gumroad (también genera claves, pero cobra 10% + $0.50 más el procesamiento de la tarjeta, y paga a partir de $100 acumulados; sale más caro para licencias baratas).
+- La cuenta de la tienda se crea con el correo del dueño y ahí mismo él conecta su banco o su PayPal para recibir el dinero. Nadie le pide su contraseña: el programa se conecta a la tienda con una llave que el dueño puede apagar cuando quiera.
