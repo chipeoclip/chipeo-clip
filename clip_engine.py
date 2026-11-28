@@ -302,10 +302,27 @@ def _energia_media_segmento(path, tmp_wav):
             pass
 
 
+def _ancho_marca(ancho_video, frac=0.20):
+    """Ancho en px de la marca de agua del usuario según la
+    fracción del ancho del video que eligió (1.15). Con 0.20 se
+    reproduce el tamaño histórico (ancho//5, mínimo 120 px); las
+    fracciones menores pueden bajar hasta 24 px: la marca BIEN
+    pequeña que pidió el dueño."""
+    try:
+        frac = float(frac)
+    except (TypeError, ValueError):
+        frac = 0.20
+    if frac <= 0:
+        frac = 0.20
+    px = int(ancho_video * frac)
+    return max(120, px) if frac >= 0.20 else max(24, px)
+
+
 def monitor_live(url, out_dir, on_status=None, on_clip=None,
-                 stop_event=None, segment_seconds=60, buffer_minutes=10,
+                 stop_event=None, segment_seconds=60, buffer_minutes=35,
                  clip_seconds=60, vertical=True, calidad="maxima",
-                 watermark_image=None, patrocinio=None,
+                 watermark_image=None, watermark_frac=0.20,
+                 patrocinio=None,
                  stream_url=None, max_reintentos=3):
     """
     Mira una transmisión en vivo de forma CONTINUA y va sacando
@@ -402,6 +419,7 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
             hechos = make_clips(
                 ruta, tmp_dir, clip_seconds=clip_seconds, clip_count=1,
                 vertical=vertical, watermark_image=watermark_image,
+                watermark_frac=watermark_frac,
                 calidad=calidad, patrocinio=patrocinio)
             if hechos:
                 destino = os.path.join(
@@ -512,6 +530,208 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
             "buffer_dir": buffer_dir}
 
 
+# ---------- Visor interno (1.15): VER el video / en vivo ----------
+# El visor del programa no es un reproductor nativo: muestra frames
+# sueltos extraídos con ffmpeg y los refresca varias veces por
+# segundo. Alcanza para ver el movimiento, ubicar el momento
+# emocionante y saltar hacia atrás (-30 s, -5 min, -30 min).
+
+def extraer_frame_visor(video_path, segundo, out_png, ancho=480):
+    """Extrae con ffmpeg el frame del segundo pedido como PNG
+    escalado a `ancho` px (manteniendo la proporción). Devuelve
+    out_png. Lanza RuntimeError si no se pudo. (Nombre aparte:
+    ya existía un extraer_frame con otra firma para las
+    previsualizaciones de Gamer/Podcast y no se toca.)"""
+    carpeta = os.path.dirname(out_png)
+    if carpeta:
+        os.makedirs(carpeta, exist_ok=True)
+    segundo = max(0.0, float(segundo))
+    cmd = [FFMPEG, "-y", "-v", "error",
+           "-ss", f"{segundo:.2f}", "-i", video_path,
+           "-frames:v", "1",
+           "-vf", f"scale={int(ancho)}:-2,setsar=1",
+           out_png]
+    _run(cmd)
+    if not os.path.isfile(out_png):
+        raise RuntimeError("No se pudo sacar la imagen de ese momento.")
+    return out_png
+
+
+_DUR_SEG_CACHE = {}
+
+
+def _duracion_segmento(ruta):
+    """Duración de un segmento del buffer, con caché por
+    (ruta, tamaño, mtime): los segmentos ya cerrados no se vuelven
+    a medir; solo el que se está escribiendo cambia."""
+    try:
+        st = os.stat(ruta)
+        clave = (ruta, st.st_size, int(st.st_mtime))
+    except OSError:
+        return 0.0
+    if clave in _DUR_SEG_CACHE:
+        return _DUR_SEG_CACHE[clave]
+    try:
+        dur = video_duration_seconds(ruta)
+    except Exception:
+        dur = 0.0
+    if len(_DUR_SEG_CACHE) > 500:
+        _DUR_SEG_CACHE.clear()
+    _DUR_SEG_CACHE[clave] = dur
+    return dur
+
+
+def info_buffer_en_vivo(buffer_dir):
+    """Lista los segmentos del buffer rodante en orden, cada uno
+    con su inicio acumulado (segundos desde el segmento más viejo
+    que queda en el buffer). Devuelve {"segmentos": [...],
+    "total": segundos_totales_del_buffer}."""
+    segmentos = []
+    total = 0.0
+    if buffer_dir and os.path.isdir(buffer_dir):
+        nombres = sorted(
+            n for n in os.listdir(buffer_dir)
+            if n.startswith("seg_") and n.endswith(".mp4"))
+        for nombre in nombres:
+            ruta = os.path.join(buffer_dir, nombre)
+            dur = _duracion_segmento(ruta)
+            if dur <= 0:
+                continue
+            segmentos.append({"nombre": nombre, "ruta": ruta,
+                              "inicio": total, "duracion": dur})
+            total += dur
+    return {"segmentos": segmentos, "total": total}
+
+
+def _segmento_en(segmentos, posicion):
+    for seg in segmentos:
+        if posicion < seg["inicio"] + seg["duracion"]:
+            return seg
+    return segmentos[-1] if segmentos else None
+
+
+def frame_en_buffer(buffer_dir, segundos_atras, out_png, ancho=480):
+    """Frame de hace `segundos_atras` segundos contando desde el
+    borde en vivo (el final del buffer). Si se pide más atrás de
+    lo que el buffer alcanza, se devuelve el frame más viejo que
+    haya. Devuelve (out_png, info) con info = {"total",
+    "edad_real", "posicion"}: la edad real puede ser menor que la
+    pedida si el buffer todavía no acumuló tanto tiempo."""
+    info = info_buffer_en_vivo(buffer_dir)
+    total = info["total"]
+    if not info["segmentos"] or total <= 0:
+        raise RuntimeError(
+            "Todavía no hay imágenes del en vivo: espera unos "
+            "segundos a que el programa empiece a mirar.")
+    edad = min(max(0.0, float(segundos_atras)), max(0.0, total - 0.1))
+    posicion = total - edad
+    # Nunca pedir el frame exactamente al final del buffer: ahí
+    # ya no hay frame y ffmpeg no devuelve imagen. Se pide un
+    # pelo antes del borde.
+    posicion = max(0.0, min(posicion, total - 0.15))
+    seg = _segmento_en(info["segmentos"], posicion)
+    local = min(posicion - seg["inicio"],
+                max(0.0, seg["duracion"] - 0.1))
+    extraer_frame_visor(seg["ruta"], local, out_png, ancho=ancho)
+    return out_png, {"total": total, "edad_real": edad,
+                     "posicion": posicion}
+
+
+def make_clip_desde(input_path, out_dir, desde, clip_seconds=30,
+                    vertical=True, watermark_image=None,
+                    watermark_frac=0.20,
+                    calidad="maxima", patrocinio=None,
+                    nombre="clip_desde_visor"):
+    """Crea UN clip que empieza (casi) en el segundo `desde` del
+    video dado, usando make_clips para el formato final. Primero
+    se recorta un tramo temporal que empieza justo en `desde`
+    (con -ss antes de -i, corte rápido) y make_clips lo deja en
+    el formato del modo. Devuelve la ruta del clip creado."""
+    os.makedirs(out_dir, exist_ok=True)
+    total = video_duration_seconds(input_path)
+    if total <= 0:
+        raise RuntimeError("No se pudo leer el video.")
+    clip_seconds = max(5, int(clip_seconds))
+    desde = min(max(0.0, float(desde)), max(0.0, total - 1))
+    tmp = os.path.join(out_dir, "_visor_tramo.mp4")
+    try:
+        _run([FFMPEG, "-y", "-v", "error",
+              "-ss", f"{desde:.2f}", "-i", input_path,
+              "-t", str(clip_seconds),
+              "-c:v", "libx264", "-preset", "veryfast",
+              "-c:a", "aac", tmp])
+        hechos = make_clips(
+            tmp, out_dir, clip_seconds=clip_seconds, clip_count=1,
+            vertical=vertical, watermark_image=watermark_image,
+            watermark_frac=watermark_frac,
+            calidad=calidad, patrocinio=patrocinio)
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    if not hechos:
+        raise RuntimeError("No se pudo crear el clip desde ese punto.")
+    n = 1
+    while os.path.exists(os.path.join(out_dir, f"{nombre}_{n:03d}.mp4")):
+        n += 1
+    destino = os.path.join(out_dir, f"{nombre}_{n:03d}.mp4")
+    os.replace(hechos[0], destino)
+    return destino
+
+
+def clip_desde_buffer(buffer_dir, posicion, clip_seconds=30,
+                      out_dir=None, vertical=True,
+                      watermark_image=None, watermark_frac=0.20,
+                      calidad="maxima",
+                      patrocinio=None):
+    """Crea un clip desde un punto del buffer rodante del en vivo.
+    `posicion` son segundos contados desde el segmento más viejo
+    del buffer (ver info_buffer_en_vivo). Concatena los segmentos
+    que cubren el tramo y delega en make_clip_desde. Si el punto
+    está tan cerca del borde que no alcanza el largo pedido, el
+    clip empieza un poco antes para salir completo."""
+    info = info_buffer_en_vivo(buffer_dir)
+    total = info["total"]
+    if not info["segmentos"] or total <= 0:
+        raise RuntimeError(
+            "Todavía no hay suficiente en vivo guardado para "
+            "sacar un clip desde ahí.")
+    if out_dir is None:
+        out_dir = os.path.dirname(os.path.abspath(buffer_dir))
+    os.makedirs(out_dir, exist_ok=True)
+    clip_seconds = max(5, int(clip_seconds))
+    inicio = min(max(0.0, float(posicion)),
+                 max(0.0, total - clip_seconds))
+    fin = min(total, inicio + clip_seconds + 1)
+    elegidos = [s for s in info["segmentos"]
+                if s["inicio"] + s["duracion"] > inicio
+                and s["inicio"] < fin]
+    if not elegidos:
+        raise RuntimeError("Ese momento ya salió del buffer.")
+    lista = os.path.join(out_dir, "_visor_concat.txt")
+    junto = os.path.join(out_dir, "_visor_concat.mp4")
+    try:
+        with open(lista, "w", encoding="utf-8") as f:
+            for seg in elegidos:
+                ruta = seg["ruta"].replace("'", "'\\''")
+                f.write(f"file '{ruta}'\n")
+        _run([FFMPEG, "-y", "-v", "error", "-f", "concat",
+              "-safe", "0", "-i", lista, "-c", "copy", junto])
+        return make_clip_desde(
+            junto, out_dir, inicio - elegidos[0]["inicio"],
+            clip_seconds=clip_seconds, vertical=vertical,
+            watermark_image=watermark_image,
+            watermark_frac=watermark_frac, calidad=calidad,
+            patrocinio=patrocinio, nombre="clip_en_vivo_visor")
+    finally:
+        for ruta in (lista, junto):
+            try:
+                os.remove(ruta)
+            except OSError:
+                pass
+
+
 def _escape_drawtext(text):
     return (
         text.replace("\\", "\\\\")
@@ -535,7 +755,8 @@ def _dims(vertical, calidad):
 
 
 def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
-                     cam_position="arriba", watermark_image=None, progress=None,
+                     cam_position="arriba", watermark_image=None,
+                     watermark_frac=0.20, progress=None,
                      calidad="maxima", patrocinio=None):
     """
     Modo Gamer: clip vertical 1080x1920. El juego se ve grande y la cámara
@@ -562,7 +783,7 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
     # disponible; si no, el recorte de la esquina de siempre.
     crop_cam = _crop_camara_seguimiento(input_path, starts[0])
     cam_w = max(180, gw // 3)
-    marca_w = max(120, gw // 5)
+    marca_w = _ancho_marca(gw, watermark_frac)
     y_cam = "30" if cam_position == "arriba" else "H-h-30"
     clips = []
     for i, start in enumerate(starts):
@@ -675,7 +896,8 @@ def find_best_start(input_path, clip_seconds):
 
 
 def make_styled_video(input_path, out_dir, estilo="caricatura", vertical=True,
-                      calidad="maxima", watermark_image=None, progress=None):
+                      calidad="maxima", watermark_image=None,
+                      watermark_frac=0.20, progress=None):
     """
     Convierte el video completo a un estilo dibujado, solo con FFmpeg:
     - "caricatura": colores suaves y vivos con bordes marcados.
@@ -708,7 +930,7 @@ def make_styled_video(input_path, out_dir, estilo="caricatura", vertical=True,
         )
     if watermark_image:
         filter_complex = (
-            estilo_fc + ";[1:v]scale=" + str(max(120, w // 5)) + ":-1,format=rgba[marca];"
+            estilo_fc + ";[1:v]scale=" + str(_ancho_marca(w, watermark_frac)) + ":-1,format=rgba[marca];"
             "[estilo][marca]overlay=(W-w)/2:H-h-40[out]"
         )
         inputs = ["-i", input_path, "-i", watermark_image]
@@ -734,7 +956,8 @@ def make_styled_video(input_path, out_dir, estilo="caricatura", vertical=True,
 
 
 def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
-               vertical=True, watermark_image=None, progress=None,
+               vertical=True, watermark_image=None, watermark_frac=0.20,
+               progress=None,
                calidad="maxima", subtitle_file=None, patrocinio=None):
     """
     Corta el video en clips repartidos por todo el video.
@@ -805,7 +1028,7 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
             # La imagen de marca de agua la sube el usuario del programa.
             filter_complex = (
                 f"[0:v]{vf_final}[base];"
-                f"[1:v]scale={max(120, w // 5)}:-1,format=rgba[marca];"
+                f"[1:v]scale={_ancho_marca(w, watermark_frac)}:-1,format=rgba[marca];"
                 "[base][marca]overlay=(W-w)/2:H-h-40[out]"
             )
             limite = ["-to", str(start + clip_seconds)] if sub_name else ["-t", str(clip_seconds)]
@@ -1243,7 +1466,8 @@ def dims_podcast(calidad="1080", vertical=False):
 
 
 def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
-                       angulo="mitad", watermark_image=None, progress=None,
+                       angulo="mitad", watermark_image=None,
+                       watermark_frac=0.20, progress=None,
                        calidad="maxima", subtitle_file=None,
                        vertical=False, patrocinio=None):
     """Modo Podcast con ÁNGULO elegible y orientación elegible.
@@ -1349,7 +1573,7 @@ def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
             ultimo = "consub"
         inputs = ["-i", input_path]
         if watermark_image:
-            marca_w = max(120, w // 5)
+            marca_w = _ancho_marca(w, watermark_frac)
             fc += (f";[1:v]scale={marca_w}:-1,format=rgba[marca];"
                    f"[{ultimo}][marca]overlay=(W-w)/2:H-h-40[out]")
             inputs += ["-i", watermark_image]
@@ -1384,6 +1608,7 @@ ANIMACIONES_PATROCINIO = {
     "sube": "Sube y se va",
     "zoom": "Zoom (entra agrandándose)",
     "fijo": "Sin animación (fijo mientras dura)",
+    "cintillo": "Cintillo de texto (abajo, cruzando la pantalla)",
 }
 POSICIONES_PATROCINIO = ("abajo-derecha", "abajo-izquierda",
                          "arriba-derecha", "arriba-izquierda")
@@ -1436,9 +1661,11 @@ def agregar_patrocinio(clip_path, patro):
         return clip_path
     logo = patro.get("logo") or ""
     texto_cintillo = ""
-    if not (logo and os.path.isfile(logo)):
-        # Patrocinador de solo texto: sale como cintillo que se mueve
-        # abajo en el video (se genera una franja con su nombre).
+    if not (logo and os.path.isfile(logo)) \
+            or str(patro.get("animacion", "")).lower() == "cintillo":
+        # Patrocinador de solo texto (o animación "cintillo" elegida
+        # a propósito): sale como cintillo que se mueve abajo en el
+        # video (se genera una franja con su nombre).
         texto_cintillo = (patro.get("texto") or "").strip()
         if not texto_cintillo:
             return clip_path

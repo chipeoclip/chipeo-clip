@@ -77,6 +77,13 @@
   .sponsor{flex:1;min-width:160px;text-align:center;background:#0d1a3f;border:1px dashed #3d5a94;border-radius:12px;padding:14px 10px;font-size:13px;color:#dbe6fb}
   .sponsor a{color:#4cc9ff;font-weight:700;text-decoration:none}
   .cta{margin-top:14px;background:linear-gradient(90deg,#38bdf8,#4cc9ff);color:#06283d;text-align:center;font-weight:800;padding:14px;border-radius:14px;font-size:16px}
+  /* Botones por modo (1.15): cada modo tiene SU botón principal */
+  .modos{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin-top:14px}
+  .modo{background:#12204a;border:1px solid #1e3468;border-radius:14px;padding:12px;text-align:center}
+  .modo .mt{font-size:12px;color:#93a7d4;font-weight:700;margin-bottom:9px}
+  .modo .mb{background:linear-gradient(90deg,#38bdf8,#4cc9ff);color:#06283d;font-weight:800;border-radius:10px;padding:11px 6px;font-size:13.5px}
+  .modo .mb.vivo{background:linear-gradient(90deg,#f87171,#f472b6);color:#fff}
+  .modo .md{font-size:11.5px;color:#93a7d4;margin-top:8px;line-height:1.5}
   /* Pie con redes: espacio reservado, sin enlaces todavía */
   .social{margin-top:16px;display:flex;gap:10px;flex-wrap:wrap}
   .social span{background:#12204a;border:1px solid #1e3468;color:#93a7d4;font-size:13px;font-weight:700;padding:8px 14px;border-radius:999px}
@@ -116,7 +123,7 @@
     <div class="topbar">
       <div>
         <h1>Panel de ChipeoClip</h1>
-        <div class="sub">Pega un link, mira el video aquí mismo y saca tus clips.</div>
+        <div class="sub">Pega un link, mira el video aquí mismo y saca tus clips. · Versión 1.15</div>
       </div>
       <div class="btn-grad">Empezar ahora</div>
     </div>
@@ -182,7 +189,14 @@
       </div>
       <div class="timeline">
         <div class="track"><div class="fill"></div><span class="mark" style="left:18%"></span><span class="mark" style="left:37%"></span><span class="mark mark-hot" style="left:52%"></span></div>
-        <div class="tnote">El video se ve aquí, dentro del programa. Las rayitas son momentos emocionantes que se marcaron solos.</div>
+        <div class="tnote">El video se ve aquí, dentro del programa, con el botón VER. Las rayitas son momentos emocionantes que se marcaron solos.</div>
+        <div class="chips">
+          <span class="chip">⏪ 30 segundos</span><span class="chip">⏪ 5 minutos</span><span class="chip">⏪ 30 minutos</span><span class="chip">🔴 Volver al en vivo</span><span class="chip chip-on">Crear clip desde aquí</span>
+        </div>
+        <div class="tnote">Y viendo el en vivo, sacas el clip de lo que ya pasó sin dejar de mirar:</div>
+        <div class="chips">
+          <span class="chip chip-on">🎬 Clip último 1 min</span><span class="chip chip-on">🎬 Clip últimos 2 min</span><span class="chip chip-on">🎬 Clip últimos 5 min</span>
+        </div>
       </div>
     </div>
 
@@ -229,6 +243,14 @@
         <div class="sponsor"><a href="#">Patrocinador 3</a><br><small>Tu logo aquí</small></div>
       </div>
       <div class="opts">El logo del patrocinador sale sobre los clips como una marca de agua, con la animación de entrada y salida que elijas: suave, de izquierda a derecha, sube y se va, zoom o fijo; en la esquina que quieras, por los segundos que digas y cada cuánto se repite. Y si el patrocinador es solo texto, sale como cintillo moviéndose abajo. Todo es opcional: si lo apagas, no sale.</div>
+      <div class="opts" style="margin-top:6px"><b>Nuevo:</b> cada efecto se VE moviéndose en una previsualización dentro del programa antes de aplicarlo: eliges la animación y la posición, y lo ves en el recuadro al momento.</div>
+    </div>
+
+    <div class="card">
+      <h3>💧 Tu marca de agua y 📁 dónde se guarda</h3>
+      <div class="opts">Subes tu imagen sin fondo y sale en tus clips, con el tamaño que elijas: <b>Muy pequeña</b>, Pequeña, Normal o Grande.<br>
+      Y tú eliges la carpeta de tu computadora donde se guardan los videos y los clips, con el botón «Elegir carpeta». Cada modo guarda en su propia carpeta y el visor respeta la misma carpeta.<br>
+      Las áreas de los modos se recorren con su barra de subir y bajar y la rueda del ratón: ves todo sin maximizar la ventana.</div>
     </div>
 
     <div class="card">
@@ -236,7 +258,15 @@
       <div class="chips"><span class="chip chip-on">Facebook</span><span class="chip">Instagram</span><span class="chip">TikTok</span><span class="chip">YouTube</span><span class="chip">Publicar ahora o programar</span></div>
     </div>
 
-    <div class="cta">CREAR MIS CLIPS</div>
+    <!-- Cada modo con SU botón principal, como en el programa (1.15) -->
+    <div class="modos">
+      <div class="modo"><div class="mt">✂️ CLIPS</div><div class="mb">CREAR MIS CLIPS</div><div class="md">El botón VER abre el video dentro del programa, con saltos para atrás y «Crear clip desde aquí».</div></div>
+      <div class="modo"><div class="mt">📡 EN VIVO</div><div class="mb vivo">VER EN VIVO</div><div class="md">Miras la transmisión dentro del programa y sacas clips de los últimos 1, 2 o 5 minutos de una vez.</div></div>
+      <div class="modo"><div class="mt">🎮 GAMER</div><div class="mb">CREAR VIDEO</div><div class="md">La cámara de la persona arriba o abajo, con previsualización real.</div></div>
+      <div class="modo"><div class="mt">🎙 PODCAST</div><div class="mb">CREAR VIDEO</div><div class="md">Tres ángulos a elegir, vertical u horizontal con la misma calidad.</div></div>
+      <div class="modo"><div class="mt">🎨 CARICATURA</div><div class="mb">CREAR CARICATURA</div><div class="md">Tu video convertido a caricatura, en vertical a pantalla completa.</div></div>
+      <div class="modo"><div class="mt">🍓 FRUTI NOVELA</div><div class="mb">CREAR MI FRUTI NOVELA</div><div class="md">Módulo aparte: se activa con su propia clave.</div></div>
+    </div>
 
     <!-- Telegram y Discord: espacio reservado, SIN enlaces todavía.
          Faltan los enlaces oficiales por configurar: primero hay que
