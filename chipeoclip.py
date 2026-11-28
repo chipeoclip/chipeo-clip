@@ -10,6 +10,7 @@ Para correrlo:  python chipeoclip.py
 Necesita: Python, FFmpeg instalado y yt-dlp (pip install yt-dlp).
 """
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -21,7 +22,15 @@ from tkinter import filedialog, messagebox, ttk
 
 import clip_engine
 
-VERSION = "1.8"
+try:
+    # Motor de producción de la Fruti Novela (módulo aparte). Se importa
+    # aquí arriba para que PyInstaller lo meta dentro del .exe junto con
+    # sus dependencias (Pillow y edge-tts, ver build-windows.yml).
+    import fruti_engine
+except Exception:  # si faltara el motor, el resto del programa abre igual
+    fruti_engine = None
+
+VERSION = "1.11"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -31,9 +40,443 @@ def _version_mayor(remota, local):
         return [int(x) for x in v.strip().split(".") if x.isdigit()]
     return partes(remota) > partes(local)
 
+# ---------- Historial de actividad (logs del programa) ----------
+ARCHIVO_HISTORIAL = os.path.expanduser("~/ChipeoClip/historial.jsonl")
+
+
+def registrar_evento(tipo, detalle="", ruta_historial=None):
+    """Agrega un evento al historial (una línea JSON por evento).
+
+    Si el registro falla por lo que sea, el programa sigue como si
+    nada: el historial nunca puede tumbar un trabajo (try silencioso).
+    """
+    try:
+        import datetime
+        ruta = ruta_historial or ARCHIVO_HISTORIAL
+        carpeta = os.path.dirname(ruta)
+        if carpeta:
+            os.makedirs(carpeta, exist_ok=True)
+        evento = {
+            "fecha": datetime.datetime.now().isoformat(timespec="seconds"),
+            "tipo": tipo,
+            "detalle": str(detalle),
+        }
+        with open(ruta, "a", encoding="utf-8") as f:
+            f.write(json.dumps(evento, ensure_ascii=False) + "\n")
+        return evento
+    except Exception:
+        return None
+
+
+def leer_historial(ruta_historial=None):
+    """Lee el historial completo, del evento más viejo al más nuevo."""
+    ruta = ruta_historial or ARCHIVO_HISTORIAL
+    eventos = []
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            for linea in f:
+                linea = linea.strip()
+                if not linea:
+                    continue
+                try:
+                    eventos.append(json.loads(linea))
+                except ValueError:
+                    continue  # línea dañada: se salta, no se cae
+    except OSError:
+        pass
+    return eventos
+
+
+def resumen_historial(eventos):
+    """Resumen para la ventana Historial: ¿sacó clip el programa?
+
+    - total_clips: cuántos clips se han creado (eventos clip_creado).
+    - ultimo_clip: el evento del último clip creado, o None.
+    - ultimo_trabajo: el último trabajo terminado, con clip
+      (trabajo_con_clip) o sin clip (trabajo_sin_clip, con el motivo).
+    """
+    clips = [e for e in eventos if e.get("tipo") == "clip_creado"]
+    trabajos = [e for e in eventos
+                if e.get("tipo") in ("trabajo_con_clip", "trabajo_sin_clip")]
+    return {
+        "total_clips": len(clips),
+        "ultimo_clip": clips[-1] if clips else None,
+        "ultimo_trabajo": trabajos[-1] if trabajos else None,
+    }
+
+
+# ---------- Panel de clientes (registro local del dueño) ----------
+ARCHIVO_CLIENTES = os.path.expanduser("~/ChipeoClip/clientes.json")
+
+
+def cargar_clientes(ruta_clientes=None):
+    """Lee el registro local de clientes; lista vacía si no hay."""
+    ruta = ruta_clientes or ARCHIVO_CLIENTES
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = json.load(f)
+        if isinstance(datos, list):
+            return [c for c in datos if isinstance(c, dict)]
+    except (OSError, ValueError):
+        pass
+    return []
+
+
+def guardar_clientes(clientes, ruta_clientes=None):
+    ruta = ruta_clientes or ARCHIVO_CLIENTES
+    carpeta = os.path.dirname(ruta)
+    if carpeta:
+        os.makedirs(carpeta, exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as f:
+        json.dump(clientes, f, ensure_ascii=False, indent=2)
+    return clientes
+
+
+def correo_simple_valido(correo):
+    """Validación simple de correo: que tenga '@' y '.' después."""
+    correo = (correo or "").strip()
+    if "@" not in correo:
+        return False
+    return "." in correo.split("@", 1)[1]
+
+
+def agregar_cliente(nombre, clave, correo="", ruta_clientes=None,
+                    fecha_registro=None):
+    """Agrega un cliente validando su clave de licencia y su correo.
+
+    Devuelve el dict del cliente. Lanza ValueError si el nombre está
+    vacío, el correo no pasa la validación simple, la clave no es
+    válida o esa serie ya estaba registrada.
+    """
+    import datetime
+    nombre = (nombre or "").strip()
+    clave = (clave or "").strip().upper()
+    correo = (correo or "").strip()
+    if not nombre:
+        raise ValueError("Escribe el nombre del cliente.")
+    if not correo_simple_valido(correo):
+        raise ValueError("Ese correo no se ve válido. Revísalo: debe "
+                         "tener @ y un punto, como nombre@correo.com.")
+    if not clave_valida(clave):
+        raise ValueError("Esa clave de licencia no es válida. Revísala bien.")
+    serie = clave.split("-")[1]
+    clientes = cargar_clientes(ruta_clientes)
+    if any(c.get("serie") == serie for c in clientes):
+        raise ValueError(f"Ya hay un cliente con la serie {serie}.")
+    fecha = fecha_registro or datetime.date.today()
+    cliente = {
+        "nombre": nombre,
+        "clave": clave,
+        "serie": serie,
+        "correo": correo,
+        "fecha_registro": fecha.isoformat(),
+    }
+    clientes.append(cliente)
+    guardar_clientes(clientes, ruta_clientes)
+    return cliente
+
+
+def correos_de_clientes(clientes):
+    """Todos los correos de los clientes, separados por coma."""
+    return ", ".join(c["correo"] for c in clientes if c.get("correo"))
+
+
+def eliminar_cliente(serie, ruta_clientes=None):
+    """Borra el cliente con esa serie. Devuelve True si lo borró."""
+    clientes = cargar_clientes(ruta_clientes)
+    nuevos = [c for c in clientes if c.get("serie") != serie]
+    if len(nuevos) == len(clientes):
+        return False
+    guardar_clientes(nuevos, ruta_clientes)
+    return True
+
+
+def estado_cliente(cliente, hoy=None):
+    """Estado de la licencia de un cliente, por su fecha de registro.
+
+    Misma lógica de texto_vigencia: el dueño no vence; los clientes
+    tienen 30 días desde su registro. Devuelve dict con activa (bool),
+    vence (fecha o None si no vence), dias_restantes (o None) y texto.
+    """
+    import datetime
+    hoy = hoy or datetime.date.today()
+    try:
+        fecha = datetime.date.fromisoformat(
+            str(cliente.get("fecha_registro", "")))
+    except ValueError:
+        fecha = hoy
+    clave = str(cliente.get("clave", ""))
+    texto = texto_vigencia(clave, fecha)
+    serie = str(cliente.get("serie", ""))
+    if serie.startswith("DUENO"):
+        return {"activa": True, "vence": None, "dias_restantes": None,
+                "texto": texto}
+    vence = fecha + datetime.timedelta(days=DIAS_LICENCIA)
+    dias = (vence - hoy).days
+    return {"activa": dias >= 0, "vence": vence, "dias_restantes": dias,
+            "texto": texto}
+
+
+
+# ---------- Patrocinios (registro local del dueño) ----------
+ARCHIVO_PATROCINIOS = os.path.expanduser("~/ChipeoClip/patrocinios.json")
+
+
+def cargar_patrocinios(ruta_patrocinios=None):
+    """Lee el registro local de patrocinadores; lista vacía si no hay."""
+    ruta = ruta_patrocinios or ARCHIVO_PATROCINIOS
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = json.load(f)
+        if isinstance(datos, list):
+            return [c for c in datos if isinstance(c, dict)]
+    except (OSError, ValueError):
+        pass
+    return []
+
+
+def guardar_patrocinios(patrocinios, ruta_patrocinios=None):
+    ruta = ruta_patrocinios or ARCHIVO_PATROCINIOS
+    carpeta = os.path.dirname(ruta)
+    if carpeta:
+        os.makedirs(carpeta, exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as f:
+        json.dump(patrocinios, f, ensure_ascii=False, indent=2)
+    return patrocinios
+
+
+ANIMACIONES_PATRO = ("suave", "desliza", "izquierda", "sube",
+                     "zoom", "fijo")
+POSICIONES_PATRO = ("abajo-derecha", "abajo-izquierda",
+                    "arriba-derecha", "arriba-izquierda")
+
+
+def agregar_patrocinador(nombre, enlace, logo="", ruta_patrocinios=None,
+                         animacion="suave", posicion="abajo-derecha",
+                         segundos=5, repetir=0, en_clips=True):
+    """Agrega un patrocinador validando nombre y enlace (http/https).
+
+    El logo funciona como la marca de agua (imagen con fondo
+    transparente sobre el video), pero con animación: animacion,
+    posicion (esquina), segundos en pantalla y repetir (cada cuántos
+    segundos vuelve a salir; 0 = solo una vez al principio).
+    """
+    nombre = (nombre or "").strip()
+    enlace = (enlace or "").strip()
+    logo = (logo or "").strip()
+    if not nombre:
+        raise ValueError("Escribe el nombre del patrocinador.")
+    if not (enlace.startswith("http://") or enlace.startswith("https://")):
+        raise ValueError(
+            "El enlace debe empezar con http:// o https:// "
+            "(ejemplo: https://ejemplo.com).")
+    if animacion not in ANIMACIONES_PATRO:
+        animacion = "suave"
+    if posicion not in POSICIONES_PATRO:
+        posicion = "abajo-derecha"
+    try:
+        segundos = int(segundos)
+    except (TypeError, ValueError):
+        segundos = 5
+    try:
+        repetir = int(repetir)
+    except (TypeError, ValueError):
+        repetir = 0
+    patrocinios = cargar_patrocinios(ruta_patrocinios)
+    patrocinador = {"nombre": nombre, "enlace": enlace, "logo": logo,
+                    "animacion": animacion, "posicion": posicion,
+                    "segundos": max(1, segundos),
+                    "repetir": max(0, repetir),
+                    "en_clips": bool(en_clips)}
+    patrocinios.append(patrocinador)
+    guardar_patrocinios(patrocinios, ruta_patrocinios)
+    return patrocinador
+
+
+def patrocinio_activo_para_clips(patrocinios=None):
+    """El primer patrocinador marcado 'Mostrar en los clips' y con un
+    logo que exista: ese es el que sale sobre los clips. None si no hay.
+    """
+    if patrocinios is None:
+        patrocinios = cargar_patrocinios()
+    for pat in patrocinios:
+        if pat.get("en_clips", True) and (
+                (pat.get("logo") and os.path.isfile(pat["logo"]))
+                or pat.get("nombre")):
+            return {
+                "logo": pat.get("logo", ""),
+                "texto": pat.get("nombre", ""),
+                "animacion": pat.get("animacion", "suave"),
+                "posicion": pat.get("posicion", "abajo-derecha"),
+                "segundos": pat.get("segundos", 5),
+                "repetir": pat.get("repetir", 0),
+            }
+    return None
+
+
+def eliminar_patrocinador(nombre, ruta_patrocinios=None):
+    patrocinios = cargar_patrocinios(ruta_patrocinios)
+    nuevos = [c for c in patrocinios if c.get("nombre") != nombre]
+    if len(nuevos) == len(patrocinios):
+        return False
+    guardar_patrocinios(nuevos, ruta_patrocinios)
+    return True
+
+
+def texto_banner_patrocinios(patrocinios):
+    """Texto del encabezado: 'Patrocinado por: A · B'. Vacío si no hay."""
+    nombres = [c.get("nombre", "") for c in patrocinios
+               if c.get("nombre")]
+    if not nombres:
+        return ""
+    return "Patrocinado por: " + " · ".join(nombres)
+
+
+def resumen_clientes(clientes, hoy=None):
+    """Conteo del panel: total, con licencia activa y vencida."""
+    activos = sum(1 for c in clientes if estado_cliente(c, hoy)["activa"])
+    return {"total": len(clientes), "activos": activos,
+            "vencidos": len(clientes) - activos}
+
+
 ARCHIVO_LICENCIA = os.path.expanduser("~/ChipeoClip/licencia.txt")
+# Configuración vieja (solo la ruta de la carpeta, en texto plano). Se
+# sigue leyendo por compatibilidad; la configuración nueva va en JSON.
 ARCHIVO_CONFIG = os.path.expanduser("~/ChipeoClip/config.txt")
+ARCHIVO_CONFIG_JSON = os.path.expanduser("~/ChipeoClip/config.json")
 CARPETA_DEFECTO = os.path.expanduser("~/ChipeoClip")
+
+_CONFIG_DEFECTO = {
+    "carpeta": None,
+    "iniciar_con_windows": False,
+    "iniciar_minimizado": False,
+    "tema": "oscuro",
+    "correo_programa": "",
+    "angulo_podcast": "mitad",
+}
+
+
+def cargar_config_datos(ruta_json=None, ruta_vieja=None):
+    """Lee la configuración guardada y devuelve un dict completo.
+
+    Orden: primero el JSON nuevo (config.json). Si no existe o no se
+    puede leer, se mira el archivo viejo (config.txt), que guardaba solo
+    la ruta de la carpeta en texto plano, y esa ruta se toma como la
+    carpeta guardada. Lo que no esté guardado queda con su valor por
+    defecto (opciones de inicio apagadas, tema oscuro, sin carpeta).
+    """
+    ruta_json = ruta_json or ARCHIVO_CONFIG_JSON
+    ruta_vieja = ruta_vieja or ARCHIVO_CONFIG
+    datos = dict(_CONFIG_DEFECTO)
+    try:
+        with open(ruta_json, encoding="utf-8") as f:
+            guardado = json.load(f)
+        if isinstance(guardado, dict):
+            for clave in datos:
+                if clave in guardado:
+                    datos[clave] = guardado[clave]
+            datos["iniciar_con_windows"] = bool(datos["iniciar_con_windows"])
+            datos["iniciar_minimizado"] = bool(datos["iniciar_minimizado"])
+            datos["tema"] = ("claro" if str(datos["tema"]).lower() == "claro"
+                             else "oscuro")
+            datos["correo_programa"] = str(datos["correo_programa"] or "")
+            if datos.get("angulo_podcast") not in ("mitad", "grupo",
+                                                   "hablante"):
+                datos["angulo_podcast"] = "mitad"
+            carpeta = datos["carpeta"]
+            if not carpeta or not os.path.isdir(str(carpeta)):
+                datos["carpeta"] = None
+            return datos
+    except (OSError, ValueError):
+        pass
+    # Compatibilidad: el archivo viejo solo traía la ruta de la carpeta.
+    try:
+        with open(ruta_vieja, encoding="utf-8") as f:
+            ruta = f.read().strip()
+        if ruta and os.path.isdir(ruta):
+            datos["carpeta"] = ruta
+    except OSError:
+        pass
+    return datos
+
+
+def guardar_config_datos(datos, ruta_json=None):
+    """Guarda la configuración en el JSON nuevo. Devuelve el dict final."""
+    ruta_json = ruta_json or ARCHIVO_CONFIG_JSON
+    salida = dict(_CONFIG_DEFECTO)
+    for clave in salida:
+        if clave in datos:
+            salida[clave] = datos[clave]
+    salida["iniciar_con_windows"] = bool(salida["iniciar_con_windows"])
+    salida["iniciar_minimizado"] = bool(salida["iniciar_minimizado"])
+    salida["tema"] = ("claro" if str(salida["tema"]).lower() == "claro"
+                      else "oscuro")
+    salida["correo_programa"] = str(salida["correo_programa"] or "")
+    if salida.get("angulo_podcast") not in ("mitad", "grupo", "hablante"):
+        salida["angulo_podcast"] = "mitad"
+    carpeta_dir = os.path.dirname(ruta_json)
+    if carpeta_dir:
+        os.makedirs(carpeta_dir, exist_ok=True)
+    with open(ruta_json, "w", encoding="utf-8") as f:
+        json.dump(salida, f, ensure_ascii=False, indent=2)
+    return salida
+
+
+def carpeta_por_defecto_instalacion():
+    """Carpeta por defecto al primer arranque, ligada a la instalación.
+
+    Es una carpeta "ChipeoClip" junto a donde está el programa instalado
+    (la carpeta del .exe). Si ahí no se puede escribir (ej. Archivos de
+    programa), se cae a la carpeta por defecto del usuario (~/ChipeoClip).
+    """
+    try:
+        if getattr(sys, "frozen", False):
+            base = os.path.dirname(sys.executable)
+        else:
+            base = os.path.dirname(os.path.abspath(__file__))
+        candidata = os.path.join(base, "ChipeoClip")
+        os.makedirs(candidata, exist_ok=True)
+        # Prueba real de escritura antes de aceptarla como carpeta base.
+        prueba = os.path.join(candidata, ".prueba_escritura")
+        with open(prueba, "w", encoding="utf-8") as f:
+            f.write("ok")
+        os.remove(prueba)
+        return candidata
+    except OSError:
+        return CARPETA_DEFECTO
+
+
+def _aplicar_inicio_con_windows(activo, iniciar_minimizado=False):
+    """Crea o borra la entrada de arranque de ChipeoClip en Windows.
+
+    Solo toca el registro en el .exe instalado (sys.frozen). En modo
+    prueba (o fuera de Windows) no toca nada y devuelve False: la
+    preferencia igual queda guardada en la configuración.
+    """
+    if not getattr(sys, "frozen", False):
+        return False
+    try:
+        import winreg
+    except Exception:
+        return False
+    ruta_run = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ruta_run, 0,
+                            winreg.KEY_SET_VALUE) as clave_reg:
+            if activo:
+                comando = f'"{sys.executable}"'
+                if iniciar_minimizado:
+                    comando += " --minimizado"
+                winreg.SetValueEx(clave_reg, "ChipeoClip", 0, winreg.REG_SZ,
+                                  comando)
+            else:
+                try:
+                    winreg.DeleteValue(clave_reg, "ChipeoClip")
+                except FileNotFoundError:
+                    pass
+        return True
+    except Exception:
+        return False
 _SAL_LICENCIA = "CHIPEOCLIP::licencia::2026"
 
 
@@ -70,6 +513,52 @@ def clave_fruti_valida(clave):
     return generar_clave_fruti(partes[1]) == clave.strip().upper()
 
 
+# Separadores que el usuario puede poner en su guion para marcar dónde
+# termina un capítulo y empieza el otro: una línea de guiones/iguales, o
+# una línea que empiece con "CAPÍTULO 2", "CAPITULO 2:", etc.
+_RE_SEPARADOR_CAPITULO = None
+
+
+def dividir_guion_en_capitulos(guion, n):
+    """Divide el guion en n capítulos.
+
+    Si el guion trae separadores, se corta por ahí. Si trae menos partes
+    que capítulos pedidos, se REUTILIZA el guion completo para los
+    capítulos que falten (así el botón siempre produce los N archivos
+    capitulo_1.mp4 ... capitulo_N.mp4 que el usuario pidió).
+    """
+    import re
+    global _RE_SEPARADOR_CAPITULO
+    if _RE_SEPARADOR_CAPITULO is None:
+        _RE_SEPARADOR_CAPITULO = re.compile(
+            r"^\s*(?:-{3,}|={3,}|#{2,}|CAP[IÍ]TULO\s+\d+\s*:?.*)$",
+            re.IGNORECASE)
+    partes, actual = [], []
+    for linea in guion.splitlines():
+        if _RE_SEPARADOR_CAPITULO.match(linea):
+            if any(l.strip() for l in actual):
+                partes.append("\n".join(actual).strip())
+            actual = []
+            # La línea "CAPÍTULO 2: título" se conserva como título de
+            # la parte siguiente; los separadores de guiones no.
+            if linea.strip() and linea.strip()[0].isalpha():
+                actual.append(linea)
+        else:
+            actual.append(linea)
+    if any(l.strip() for l in actual):
+        partes.append("\n".join(actual).strip())
+    partes = [p for p in partes if p]
+    if not partes:
+        return [guion] * n
+    if len(partes) >= n:
+        # Si hay más partes que capítulos, las sobrantes se juntan en el
+        # último capítulo para no perder guion.
+        return partes[:n - 1] + ["\n".join(partes[n - 1:])]
+    # Menos partes que capítulos: se reutiliza el guion completo en los
+    # capítulos restantes (comportamiento simple y predecible por ahora).
+    return partes + [guion] * (n - len(partes))
+
+
 DIAS_LICENCIA = 30
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
          "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
@@ -91,23 +580,91 @@ def texto_vigencia(clave, fecha_activacion):
         return f"Vence hoy, {fecha_txt}"
     return f"Vence el {fecha_txt} · Quedan {quedan} días"
 
+
+def es_licencia_dueno(clave):
+    """True si la clave es la del DUEÑO: la misma condición que usa
+    texto_vigencia para 'No vence · Es de por vida' (serie DUENO...)."""
+    partes = (clave or "").strip().upper().split("-")
+    serial = partes[1] if len(partes) == 3 else ""
+    return serial.startswith("DUENO")
+
+
+def licencia_guardada_es_dueno(ruta_licencia=None):
+    """Lee la licencia guardada en esta computadora y dice si es la
+    del dueño (clave válida con serie DUENO)."""
+    ruta = ruta_licencia or ARCHIVO_LICENCIA
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            contenido = f.read().strip()
+    except OSError:
+        return False
+    clave = contenido.split("|", 1)[0].strip()
+    return bool(clave) and clave_valida(clave) \
+        and es_licencia_dueno(clave)
+
+# Paletas de tema. El diseño aprobado es el oscuro (azul); el claro es
+# su equivalente con los mismos azules, para leer bien con luz.
+_TEMAS = {
+    "oscuro": {
+        "BG": "#14181d", "PANEL": "#1c232c", "AZUL": "#5b94e6",
+        "AZUL_OSCURO": "#2b4a73", "TEXTO": "#e8eef5", "SUAVE": "#9fb2c8",
+        "LIC_BG": "#18222e", "SOBRE_AZUL": "#0e1420",
+    },
+    "claro": {
+        "BG": "#edf2f8", "PANEL": "#d9e5f2", "AZUL": "#2f6fd0",
+        "AZUL_OSCURO": "#2f6fd0", "TEXTO": "#16222e", "SUAVE": "#4d637c",
+        "LIC_BG": "#e2ebf6", "SOBRE_AZUL": "white",
+    },
+}
+
 BG = "#14181d"
 PANEL = "#1c232c"
 AZUL = "#5b94e6"
 AZUL_OSCURO = "#2b4a73"
 TEXTO = "#e8eef5"
 SUAVE = "#9fb2c8"
+LIC_BG = "#18222e"
+SOBRE_AZUL = "#0e1420"
+
+
+def aplicar_tema(tema):
+    """Ajusta los colores globales según el tema guardado.
+
+    Se llama ANTES de construir la ventana, porque los widgets toman
+    estos colores al crearse. Cambiar el tema en Configuración se guarda
+    y se aplica al cerrar y abrir de nuevo el programa.
+    """
+    global BG, PANEL, AZUL, AZUL_OSCURO, TEXTO, SUAVE, LIC_BG, SOBRE_AZUL
+    paleta = _TEMAS.get(str(tema).lower(), _TEMAS["oscuro"])
+    BG = paleta["BG"]
+    PANEL = paleta["PANEL"]
+    AZUL = paleta["AZUL"]
+    AZUL_OSCURO = paleta["AZUL_OSCURO"]
+    TEXTO = paleta["TEXTO"]
+    SUAVE = paleta["SUAVE"]
+    LIC_BG = paleta["LIC_BG"]
+    SOBRE_AZUL = paleta["SOBRE_AZUL"]
 
 
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
+        # La configuración se lee ANTES de construir la ventana: el tema
+        # define los colores de los widgets y la carpeta base manda
+        # dónde se guardan descargas y clips.
+        self.config_datos = cargar_config_datos()
+        aplicar_tema(self.config_datos["tema"])
+        self.correo_programa = self.config_datos.get("correo_programa", "")
+        self.iniciar_con_windows = self.config_datos["iniciar_con_windows"]
+        self.iniciar_minimizado = (self.config_datos["iniciar_minimizado"]
+                                   or "--minimizado" in sys.argv)
         self.title("ChipeoClip")
         self.geometry("980x640")
         self.configure(bg=BG)
         self.archivo_local = None
         self.con_subtitulos = False
-        self.carpeta_base = CARPETA_DEFECTO
+        self.carpeta_base = (self.config_datos["carpeta"]
+                             or carpeta_por_defecto_instalacion())
         self._build_ui()
         self._cargar_licencia()
         self._cargar_frutinovela()
@@ -117,10 +674,17 @@ class App(tk.Tk):
                 text="Ojo: no se encontró FFmpeg en esta computadora; "
                      "sin eso no se pueden cortar los videos.")
         threading.Thread(target=self._revisar_actualizacion, daemon=True).start()
+        self._refrescar_banner_patrocinios()
+        registrar_evento("apertura", f"ChipeoClip {VERSION}")
+        if self.iniciar_minimizado:
+            # Arrancar minimizado: se espera a que la ventana exista y
+            # se baja a la barra de tareas.
+            self.after(300, self.iconify)
 
     def _build_ui(self):
         # ---------- Menu izquierdo ----------
         side = tk.Frame(self, bg=PANEL, width=200)
+        self._side = side
         side.pack(side="left", fill="y")
         self._logo_img = self._cargar_logo()
         if self._logo_img is not None:
@@ -134,6 +698,8 @@ class App(tk.Tk):
                            ("Carátula", "caratula"), ("Subtítulos", "subtitulos"),
                            ("Marca de agua", "marca"), ("Publicar", "publicar"),
                            ("🍓 Fruti Novela", "frutinovela"),
+                           ("📜 Historial", "historial"),
+                           ("🤝 Patrocinios", "patrocinios"),
                            ("🔄 Update", "update"), ("⚙ Configuración", "config")]:
             b = tk.Button(side, text=item, bg=PANEL, fg=SUAVE, anchor="w",
                           font=("Segoe UI", 11), padx=16, pady=4, relief="flat",
@@ -141,14 +707,18 @@ class App(tk.Tk):
                           command=lambda m=modo: self._cambiar_modo(m))
             b.pack(anchor="w", fill="x")
             self.botones_modo[modo] = b
-        lic = tk.Frame(side, bg="#18222e")
+        # El botón de Clientes va al FINAL del menú, justo encima del
+        # panel de Licencia, y SOLO existe para el dueño.
+        self.boton_clientes = None
+        self._refrescar_boton_clientes()
+        lic = tk.Frame(side, bg=LIC_BG)
         lic.pack(side="bottom", fill="x", padx=10, pady=12)
-        tk.Label(lic, text="Licencia", bg="#18222e", fg=AZUL,
+        tk.Label(lic, text="Licencia", bg=LIC_BG, fg=AZUL,
                  font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=10, pady=(8, 2))
-        self.lic_estado = tk.Label(lic, text="Sin activar", bg="#18222e", fg=SUAVE,
+        self.lic_estado = tk.Label(lic, text="Sin activar", bg=LIC_BG, fg=SUAVE,
                                    font=("Segoe UI", 10))
         self.lic_estado.pack(anchor="w", padx=10)
-        self.lic_vence = tk.Label(lic, text="", bg="#18222e", fg=SUAVE,
+        self.lic_vence = tk.Label(lic, text="", bg=LIC_BG, fg=SUAVE,
                                   font=("Segoe UI", 9))
         self.lic_vence.pack(anchor="w", padx=10)
         self.clave = tk.Entry(lic, bg=BG, fg=TEXTO, insertbackground=TEXTO,
@@ -156,10 +726,26 @@ class App(tk.Tk):
         self.clave.pack(fill="x", padx=10, pady=(4, 2))
         tk.Button(lic, text="Activar", bg=AZUL_OSCURO, fg="white",
                   relief="flat", command=self._activar).pack(fill="x", padx=10, pady=(0, 8))
+        self.correo_label = tk.Label(
+            lic, text=self._texto_correo_soporte(), bg=LIC_BG, fg=SUAVE,
+            font=("Segoe UI", 8), wraplength=170, justify="left")
+        self.correo_label.pack(anchor="w", padx=10, pady=(0, 8))
 
         # ---------- Area principal ----------
         main = tk.Frame(self, bg=BG)
         main.pack(side="left", fill="both", expand=True, padx=16, pady=14)
+
+        # Encabezado de patrocinios: franja arriba del área principal.
+        # Sin patrocinadores queda vacía (altura cero, no se ve).
+        self.banner_patro = tk.Frame(main, bg="#20344d")
+        self.banner_patro.pack(fill="x", pady=(0, 8))
+        self.banner_patro_label = tk.Label(
+            self.banner_patro, text="", bg="#20344d", fg="#cfe1f5",
+            font=("Segoe UI", 10, "bold"))
+        self.banner_patro_label.pack(side="left", padx=10, pady=5)
+        self.banner_patro_logos = tk.Frame(self.banner_patro, bg="#20344d")
+        self.banner_patro_logos.pack(side="left", pady=3)
+        self._patro_imgs = []
 
         self.banner_update = tk.Frame(main, bg="#3a2f14")
         self.banner_label = tk.Label(self.banner_update,
@@ -167,7 +753,7 @@ class App(tk.Tk):
                                      bg="#3a2f14", fg="#ffd76a",
                                      font=("Segoe UI", 11, "bold"))
         self.banner_label.pack(side="left", padx=10, pady=6)
-        tk.Button(self.banner_update, text="Actualizar ahora", bg=AZUL, fg="#0e1420",
+        tk.Button(self.banner_update, text="Actualizar ahora", bg=AZUL, fg=SOBRE_AZUL,
                   relief="flat", font=("Segoe UI", 10, "bold"),
                   command=self._actualizar).pack(side="left", pady=4)
 
@@ -199,10 +785,12 @@ class App(tk.Tk):
         tk.Spinbox(fila2, from_=1, to=20, textvariable=self.cantidad, width=4,
                    bg=PANEL, fg=TEXTO, relief="flat").pack(side="left")
         self.formato = tk.StringVar(value="vertical")
-        tk.Radiobutton(fila2, text="Vertical", variable=self.formato, value="vertical",
+        tk.Radiobutton(fila2, text="Vertical · Redes sociales (teléfono)",
+                       variable=self.formato, value="vertical",
                        bg=BG, fg=TEXTO, selectcolor=PANEL,
                        activebackground=BG).pack(side="left", padx=(14, 3))
-        tk.Radiobutton(fila2, text="Horizontal", variable=self.formato, value="horizontal",
+        tk.Radiobutton(fila2, text="Horizontal · YouTube",
+                       variable=self.formato, value="horizontal",
                        bg=BG, fg=TEXTO, selectcolor=PANEL,
                        activebackground=BG).pack(side="left")
         tk.Label(fila2, text="   Calidad:", bg=BG, fg=SUAVE,
@@ -219,13 +807,34 @@ class App(tk.Tk):
         self.cam_pos = tk.StringVar(value="arriba")
         tk.Radiobutton(self.fila_gamer, text="Arriba", variable=self.cam_pos, value="arriba",
                        bg=BG, fg=TEXTO, selectcolor=PANEL,
-                       activebackground=BG).pack(side="left", padx=3)
+                       activebackground=BG,
+                       ).pack(side="left", padx=3)
         tk.Radiobutton(self.fila_gamer, text="Abajo", variable=self.cam_pos, value="abajo",
                        bg=BG, fg=TEXTO, selectcolor=PANEL,
-                       activebackground=BG).pack(side="left")
+                       activebackground=BG,
+                       ).pack(side="left")
         tk.Button(self.fila_gamer, text="Ver cómo queda", bg=AZUL_OSCURO, fg="white",
                   relief="flat", command=self._ver_preview_gamer).pack(side="left", padx=10)
         self.preview_label = tk.Label(main, bg=BG)
+
+        self.fila_podcast = tk.Frame(main, bg=BG)
+        tk.Label(self.fila_podcast, text="Modo Podcast · Ángulo:", bg=BG,
+                 fg=SUAVE, font=("Segoe UI", 11)).pack(side="left")
+        self.angulo_podcast = tk.StringVar(
+            value=self.config_datos.get("angulo_podcast", "mitad"))
+        for texto, valor in [("Dos personas · mitad y mitad", "mitad"),
+                             ("Grupo · el que habla en un cuadrito", "grupo"),
+                             ("El que habla grande · grupo en un cuadrito",
+                              "hablante")]:
+            tk.Radiobutton(self.fila_podcast, text=texto,
+                           variable=self.angulo_podcast, value=valor,
+                           bg=BG, fg=TEXTO, selectcolor=PANEL,
+                           activebackground=BG,
+                           command=self._angulo_cambio).pack(side="left",
+                                                             padx=3)
+        tk.Button(self.fila_podcast, text="Ver cómo queda", bg=AZUL_OSCURO,
+                  fg="white", relief="flat",
+                  command=self._ver_preview_podcast).pack(side="left", padx=10)
 
         fila3 = tk.Frame(main, bg=BG)
         fila3.pack(fill="x", pady=6)
@@ -261,7 +870,7 @@ class App(tk.Tk):
                                   font=("Segoe UI", 10), justify="left")
         self.resultado.pack(anchor="w", pady=6)
 
-        tk.Button(main, text="CREAR MIS CLIPS", bg=AZUL, fg="#0e1420",
+        tk.Button(main, text="CREAR MIS CLIPS", bg=AZUL, fg=SOBRE_AZUL,
                   font=("Segoe UI", 14, "bold"), relief="flat",
                   command=self._crear).pack(fill="x", pady=10, ipady=8)
 
@@ -308,6 +917,15 @@ class App(tk.Tk):
         if modo == "frutinovela":
             self._abrir_frutinovela()
             return
+        if modo == "historial":
+            self._abrir_historial()
+            return
+        if modo == "clientes":
+            self._abrir_clientes()
+            return
+        if modo == "patrocinios":
+            self._abrir_patrocinios()
+            return
         if modo == "update":
             self.estado.config(text="Buscando actualizaciones…")
             threading.Thread(target=self._revisar_actualizacion,
@@ -338,21 +956,30 @@ class App(tk.Tk):
                 text="Modo Gamer: el juego grande y tu cámara en un cuadrito, sin estirarse.")
         else:
             self.fila_gamer.pack_forget()
+        if modo == "podcast":
+            self.fila_podcast.pack(fill="x", pady=6, before=self.estado)
+        else:
+            self.fila_podcast.pack_forget()
+        if modo not in ("gamer", "podcast"):
             self.preview_label.pack_forget()
         if modo == "envivo":
             self.estado.config(
                 text="Modo En vivo: pega el link de la transmisión y dale CREAR MIS CLIPS. "
                      "Se baja desde el principio y se corta.")
         elif modo == "podcast":
-            self.formato.set("horizontal")
+            # La orientación NO se fuerza: manda la que el usuario
+            # eligió (Vertical · Redes sociales / Horizontal · YouTube)
+            # y la calidad elegida vale igual para las dos.
             if not self.con_subtitulos:
                 # Se prenden los subtítulos directamente, sin volver a
                 # entrar a _cambiar_modo (eso pisaba el modo y el menú).
                 self.con_subtitulos = True
                 self.botones_modo["subtitulos"].config(bg=AZUL, fg="white")
             self.estado.config(
-                text="Modo Podcast: corta en horizontal y busca los subtítulos "
-                     "del video para quemarlos en los clips.")
+                text="Modo Podcast: elige el ángulo y la orientación "
+                     "(Vertical · Redes sociales o Horizontal · YouTube); "
+                     "busca los subtítulos del video para quemarlos en "
+                     "los clips.")
         elif modo == "normal":
             self.estado.config(text="Analizando en vivo · Buscando momentos buenos")
         elif modo in ("caricatura", "fotonovela"):
@@ -395,7 +1022,7 @@ class App(tk.Tk):
                       font=("Segoe UI", 11),
                       command=lambda u=url: webbrowser.open(u)).pack(
                           fill="x", padx=16, pady=4, ipady=4)
-        tk.Button(win, text="Cerrar", bg=AZUL, fg="#0e1420", relief="flat",
+        tk.Button(win, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL, relief="flat",
                   font=("Segoe UI", 10, "bold"),
                   command=win.destroy).pack(pady=12, ipadx=20)
 
@@ -439,61 +1066,284 @@ class App(tk.Tk):
 
         threading.Thread(target=trabajo, daemon=True).start()
 
-    def _ver_preview_gamer(self):
-        tipo, fuente = self._fuente()
-        entrada = None
-        if tipo == "archivo":
-            entrada = fuente
-        elif tipo == "link":
-            carpeta = self._carpeta_descargas()
-            if os.path.isdir(carpeta):
-                for nombre in os.listdir(carpeta):
-                    if nombre.startswith("video_completo."):
-                        entrada = os.path.join(carpeta, nombre)
-                        break
-            if not entrada:
-                messagebox.showinfo("Modo Gamer", "Primero dale a CREAR MIS CLIPS "
-                                                  "para bajar el video, y después "
-                                                  "ves cómo queda la cámara.")
-                return
-        if not entrada:
-            messagebox.showinfo("Modo Gamer", "Pega un link o elige un archivo primero.")
+    def _angulo_cambio(self):
+        """Guarda el ángulo de Podcast elegido en la configuración."""
+        self.config_datos["angulo_podcast"] = self.angulo_podcast.get()
+        try:
+            self._guardar_config()
+        except OSError:
+            pass
+
+    def _calidad_txt(self):
+        """Nivel de calidad en números, para reflejarlo en las vistas."""
+        return {"maxima": "1080", "alta": "720",
+                "media": "540"}.get(self.calidad.get(), "1080")
+
+    def _fuente_local(self):
+        """La ruta del video si lo que hay puesto es un archivo que
+        existe en esta computadora; None si es un link."""
+        ruta = self.link.get().strip()
+        return ruta if ruta and os.path.isfile(ruta) else None
+
+    def _ver_preview_real(self, modo):
+        """Previsualización REAL, sin muñecos: ARRIBA la cámara de la
+        persona que transmite (el recorte de su facecam del video
+        cargado, como una selección) y ABAJO el video original
+        completo con la zona de la cámara marcada. Tarda un poco:
+        se hace en un hilo y la ventana no se congela."""
+        fuente = self._fuente_local()
+        if not fuente:
+            self.estado.config(
+                text="La previsualización real necesita el video: "
+                     "elige un archivo de video y dale a «Ver cómo "
+                     "queda». Con un link sale cuando el video se "
+                     "descargue en el trabajo.")
             return
-        cam_pos = self.cam_pos.get()
-        carpeta_clips = self._carpeta_clips()
+        self.estado.config(text="Cargando previsualización...")
+        destino = os.path.join(self._carpeta_clips(),
+                               f"preview_real_{modo}.png")
 
         def trabajo():
             try:
-                destino = os.path.join(carpeta_clips, "preview_gamer.png")
-                os.makedirs(carpeta_clips, exist_ok=True)
-                clip_engine.make_gamer_preview(entrada, destino,
-                                               cam_position=cam_pos)
-                # La imagen se crea en el hilo principal (abajo), no aquí.
-                self.after(0, lambda: self._mostrar_preview_gamer(destino))
+                os.makedirs(os.path.dirname(destino), exist_ok=True)
+                clip_engine.make_real_preview(fuente, destino)
+                self.after(0, lambda: self._mostrar_preview(
+                    destino,
+                    "Previsualización real: arriba la cámara de la "
+                    "persona y abajo tu video completo."))
             except Exception as e:
-                self._mostrar_error(str(e))
+                self.after(0, lambda: self.estado.config(
+                    text=f"No se pudo cargar la previsualización: {e}"))
 
         threading.Thread(target=trabajo, daemon=True).start()
 
-    def _mostrar_preview_gamer(self, destino):
+    def _ver_preview_gamer(self):
+        self._ver_preview_real("gamer")
+
+    def _ver_preview_podcast(self):
+        self._ver_preview_real("podcast")
+
+    def _mostrar_preview(self, destino, texto):
         try:
             img = tk.PhotoImage(file=destino)
-            img = img.subsample(2)
+            # Se reduce a un ancho de ~480 px para que quepa en la ventana.
+            factor = max(1, img.width() // 480)
+            if factor > 1:
+                img = img.subsample(factor)
         except Exception as e:
             messagebox.showerror("ChipeoClip", str(e))
             return
         self._preview_img = img
         self.preview_label.config(image=img)
         self.preview_label.pack(anchor="w", pady=4)
-        self.estado.config(
-            text="Así queda tu cámara en el modo Gamer: el cuadrito "
-                 "chiquito es la cámara, sin estirarse.")
+        self.estado.config(text=texto)
+
+    def _refrescar_banner_patrocinios(self):
+        """Muestra u oculta el encabezado de patrocinios según el
+        registro guardado: texto 'Patrocinado por: ...' y los logos
+        pequeños que haya cargados."""
+        try:
+            patrocinios = cargar_patrocinios()
+        except Exception:
+            patrocinios = []
+        texto = texto_banner_patrocinios(patrocinios)
+        self.banner_patro_label.config(text=texto)
+        for w in self.banner_patro_logos.winfo_children():
+            w.destroy()
+        self._patro_imgs = []
+        if not texto:
+            return
+        for pat in patrocinios:
+            logo = pat.get("logo") or ""
+            if not logo or not os.path.isfile(logo):
+                continue
+            try:
+                from PIL import Image, ImageTk
+                im = Image.open(logo)
+                im.thumbnail((64, 26))
+                foto = ImageTk.PhotoImage(im)
+                self._patro_imgs.append(foto)
+                tk.Label(self.banner_patro_logos, image=foto,
+                         bg="#20344d").pack(side="left", padx=4)
+            except Exception:
+                continue  # un logo que no se pueda leer no tumba la franja
+
+    def _abrir_patrocinios(self):
+        win = tk.Toplevel(self)
+        win.title("Patrocinios")
+        win.configure(bg=BG)
+        win.geometry("580x720")
+        tk.Label(win, text="🤝 Patrocinios", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16,
+                                                     pady=12)
+        tk.Label(win, text="Tus patrocinadores salen en el encabezado "
+                           "de arriba del programa: 'Patrocinado por: ...'",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 10),
+                 wraplength=520, justify="left").pack(anchor="w", padx=16)
+        lista = tk.Listbox(win, bg=PANEL, fg=TEXTO, relief="flat",
+                           font=("Segoe UI", 10),
+                           selectbackground=AZUL_OSCURO)
+        lista.pack(fill="both", expand=True, padx=16, pady=8)
+        nombres_en_lista = []
+
+        def refrescar():
+            patrocinios = cargar_patrocinios()
+            lista.delete(0, "end")
+            nombres_en_lista.clear()
+            for pat in patrocinios:
+                linea = f"{pat.get('nombre', '')} · {pat.get('enlace', '')}"
+                if pat.get("logo"):
+                    linea += " · con logo"
+                if pat.get("logo") and pat.get("en_clips", True):
+                    linea += (f" · sale en los clips "
+                              f"({pat.get('animacion', 'suave')}, "
+                              f"{pat.get('posicion', 'abajo-derecha')}, "
+                              f"{pat.get('segundos', 5)}s)")
+                lista.insert("end", linea)
+                nombres_en_lista.append(pat.get("nombre", ""))
+            if not patrocinios:
+                lista.insert("end", "Todavía no hay patrocinadores.")
+            self._refrescar_banner_patrocinios()
+
+        tk.Label(win, text="Agregar patrocinador:", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16,
+                                                     pady=(4, 2))
+        ent_nombre = tk.Entry(win, bg=PANEL, fg=TEXTO,
+                              insertbackground=TEXTO, relief="flat",
+                              font=("Segoe UI", 10))
+        ent_nombre.pack(fill="x", padx=16, ipady=4)
+        tk.Label(win, text="Nombre", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 9)).pack(anchor="w", padx=16)
+        ent_enlace = tk.Entry(win, bg=PANEL, fg=TEXTO,
+                              insertbackground=TEXTO, relief="flat",
+                              font=("Segoe UI", 10))
+        ent_enlace.pack(fill="x", padx=16, ipady=4)
+        tk.Label(win, text="Enlace (debe empezar con https://)", bg=BG,
+                 fg=SUAVE, font=("Segoe UI", 9)).pack(anchor="w", padx=16)
+        fila_logo = tk.Frame(win, bg=BG)
+        fila_logo.pack(fill="x", padx=16)
+        ent_logo = tk.Entry(fila_logo, bg=PANEL, fg=TEXTO,
+                            insertbackground=TEXTO, relief="flat",
+                            font=("Segoe UI", 10))
+        ent_logo.pack(side="left", fill="x", expand=True, ipady=4)
+
+        def elegir_logo():
+            ruta = filedialog.askopenfilename(
+                title="Elige el logo del patrocinador",
+                filetypes=[("Imágenes", "*.png *.jpg *.jpeg"),
+                           ("Todos", "*.*")])
+            if ruta:
+                ent_logo.delete(0, "end")
+                ent_logo.insert(0, ruta)
+
+        tk.Button(fila_logo, text="Elegir logo", bg=PANEL, fg=TEXTO,
+                  relief="flat", command=elegir_logo).pack(side="left",
+                                                           padx=6, ipady=4)
+        tk.Label(win, text="Logo (opcional): una imagen PNG o JPG",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 9)).pack(anchor="w",
+                                                             padx=16)
+        tk.Label(win, text="El logo sale SOBRE los clips, como la marca "
+                           "de agua, pero con animación:",
+                 bg=BG, fg=TEXTO, font=("Segoe UI", 10, "bold")).pack(
+                     anchor="w", padx=16, pady=(8, 2))
+        var_anim = tk.StringVar(value="Suave (aparece y desaparece "
+                                      "poco a poco)")
+        combo_anim = ttk.Combobox(
+            win, textvariable=var_anim, state="readonly",
+            values=["Suave (aparece y desaparece poco a poco)",
+                    "Desliza desde una esquina",
+                    "De izquierda a derecha",
+                    "Sube y se va",
+                    "Zoom (entra agrandándose)",
+                    "Sin animación (fijo mientras dura)"],
+            font=("Segoe UI", 10))
+        combo_anim.pack(fill="x", padx=16, ipady=2)
+        tk.Label(win, text="Animación del logo en los clips", bg=BG,
+                 fg=SUAVE, font=("Segoe UI", 9)).pack(anchor="w", padx=16)
+        var_pos = tk.StringVar(value="abajo-derecha")
+        fila_pos = tk.Frame(win, bg=BG)
+        fila_pos.pack(fill="x", padx=16)
+        for texto_pos, valor_pos in [("Abajo · derecha", "abajo-derecha"),
+                                     ("Abajo · izquierda", "abajo-izquierda"),
+                                     ("Arriba · derecha", "arriba-derecha"),
+                                     ("Arriba · izquierda", "arriba-izquierda")]:
+            tk.Radiobutton(fila_pos, text=texto_pos, variable=var_pos,
+                           value=valor_pos, bg=BG, fg=TEXTO,
+                           selectcolor=PANEL,
+                           activebackground=BG).pack(side="left", padx=2)
+        fila_tiempos = tk.Frame(win, bg=BG)
+        fila_tiempos.pack(fill="x", padx=16, pady=4)
+        tk.Label(fila_tiempos, text="Segundos en pantalla:", bg=BG,
+                 fg=SUAVE, font=("Segoe UI", 10)).pack(side="left")
+        var_seg = tk.IntVar(value=5)
+        tk.Spinbox(fila_tiempos, from_=1, to=60, textvariable=var_seg,
+                   width=4, bg=PANEL, fg=TEXTO,
+                   relief="flat").pack(side="left", padx=4)
+        tk.Label(fila_tiempos, text="   Repetir cada (s, 0 = una vez):",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 10)).pack(side="left")
+        var_rep = tk.IntVar(value=0)
+        tk.Spinbox(fila_tiempos, from_=0, to=300, textvariable=var_rep,
+                   width=4, bg=PANEL, fg=TEXTO,
+                   relief="flat").pack(side="left", padx=4)
+        var_enclips = tk.BooleanVar(value=True)
+        tk.Checkbutton(win, text="Mostrar en los clips", variable=var_enclips,
+                       bg=BG, fg=TEXTO, selectcolor=PANEL,
+                       activebackground=BG, font=("Segoe UI", 10)).pack(
+                           anchor="w", padx=16, pady=2)
+
+        _ANIM_POR_TEXTO = {
+            "Suave (aparece y desaparece poco a poco)": "suave",
+            "Desliza desde una esquina": "desliza",
+            "De izquierda a derecha": "izquierda",
+            "Sube y se va": "sube",
+            "Zoom (entra agrandándose)": "zoom",
+            "Sin animación (fijo mientras dura)": "fijo",
+        }
+
+        def agregar():
+            try:
+                agregar_patrocinador(
+                    ent_nombre.get(), ent_enlace.get(),
+                    logo=ent_logo.get(),
+                    animacion=_ANIM_POR_TEXTO.get(var_anim.get(), "suave"),
+                    posicion=var_pos.get(),
+                    segundos=var_seg.get(), repetir=var_rep.get(),
+                    en_clips=var_enclips.get())
+            except ValueError as e:
+                messagebox.showerror("Patrocinios", str(e))
+                return
+            registrar_evento("patrocinador_agregado",
+                             ent_nombre.get().strip())
+            ent_nombre.delete(0, "end")
+            ent_enlace.delete(0, "end")
+            ent_logo.delete(0, "end")
+            refrescar()
+
+        def eliminar():
+            sel = lista.curselection()
+            if not sel or sel[0] >= len(nombres_en_lista):
+                messagebox.showinfo(
+                    "Patrocinios",
+                    "Elige primero un patrocinador de la lista.")
+                return
+            if eliminar_patrocinador(nombres_en_lista[sel[0]]):
+                refrescar()
+
+        fila_botones = tk.Frame(win, bg=BG)
+        fila_botones.pack(fill="x", padx=16, pady=10)
+        tk.Button(fila_botones, text="Agregar", bg=AZUL, fg=SOBRE_AZUL,
+                  relief="flat", font=("Segoe UI", 10, "bold"),
+                  command=agregar).pack(side="left")
+        tk.Button(fila_botones, text="Eliminar", bg=PANEL, fg=TEXTO,
+                  relief="flat", font=("Segoe UI", 10),
+                  command=eliminar).pack(side="left", padx=8)
+        refrescar()
 
     def _abrir_config(self):
         win = tk.Toplevel(self)
         win.title("Configuración")
         win.configure(bg=BG)
-        win.geometry("460x300")
+        win.geometry("470x600")
         tk.Label(win, text="⚙ Configuración", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16, pady=12)
         tk.Label(win, text="Carpeta donde se guardan las descargas y los clips:",
@@ -509,15 +1359,329 @@ class App(tk.Tk):
         lbl = tk.Label(fila, text=self.carpeta_base, bg=BG, fg=SUAVE,
                        font=("Segoe UI", 9))
         lbl.pack(side="left", padx=8)
+
+        tk.Label(win, text="Inicio del programa:", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16,
+                                                     pady=(16, 2))
+        var_win = tk.BooleanVar(value=self.iniciar_con_windows)
+        var_min = tk.BooleanVar(value=self.iniciar_minimizado)
+
+        def cambiar_inicio_windows():
+            self.iniciar_con_windows = bool(var_win.get())
+            try:
+                self._guardar_config()
+            except OSError:
+                messagebox.showerror(
+                    "Configuración",
+                    "No se pudo guardar tu elección para la próxima vez.")
+                return
+            _aplicar_inicio_con_windows(self.iniciar_con_windows,
+                                        self.iniciar_minimizado)
+
+        def cambiar_inicio_minimizado():
+            self.iniciar_minimizado = bool(var_min.get())
+            try:
+                self._guardar_config()
+            except OSError:
+                messagebox.showerror(
+                    "Configuración",
+                    "No se pudo guardar tu elección para la próxima vez.")
+                return
+            # Si el arranque con Windows ya está activo, se renueva la
+            # entrada para que incluya (o quite) el arranque minimizado.
+            if self.iniciar_con_windows:
+                _aplicar_inicio_con_windows(True, self.iniciar_minimizado)
+
+        tk.Checkbutton(win, text="Iniciar con Windows", variable=var_win,
+                       command=cambiar_inicio_windows, bg=BG, fg=TEXTO,
+                       selectcolor=PANEL, activebackground=BG,
+                       activeforeground=TEXTO, font=("Segoe UI", 10),
+                       anchor="w").pack(fill="x", padx=16)
+        tk.Checkbutton(win, text="Iniciar minimizado", variable=var_min,
+                       command=cambiar_inicio_minimizado, bg=BG, fg=TEXTO,
+                       selectcolor=PANEL, activebackground=BG,
+                       activeforeground=TEXTO, font=("Segoe UI", 10),
+                       anchor="w").pack(fill="x", padx=16)
+
+        tk.Label(win, text="Tema:", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16,
+                                                     pady=(16, 2))
+        var_tema = tk.StringVar(value=self.config_datos.get("tema", "oscuro"))
+
+        def cambiar_tema():
+            self.config_datos["tema"] = var_tema.get()
+            try:
+                self._guardar_config()
+            except OSError:
+                messagebox.showerror(
+                    "Configuración",
+                    "No se pudo guardar tu elección para la próxima vez.")
+                return
+            messagebox.showinfo(
+                "Configuración",
+                "Tema guardado. Se aplica al cerrar y abrir de nuevo "
+                "el programa.")
+
+        fila_tema = tk.Frame(win, bg=BG)
+        fila_tema.pack(anchor="w", padx=16)
+        for valor, texto in [("oscuro", "Oscuro"), ("claro", "Claro")]:
+            tk.Radiobutton(fila_tema, text=texto, variable=var_tema,
+                           value=valor, command=cambiar_tema, bg=BG,
+                           fg=TEXTO, selectcolor=PANEL, activebackground=BG,
+                           activeforeground=TEXTO,
+                           font=("Segoe UI", 10)).pack(side="left", padx=4)
+
+        tk.Label(win, text="Correo del programa (contacto y soporte):",
+                 bg=BG, fg=TEXTO, font=("Segoe UI", 11, "bold")).pack(
+                     anchor="w", padx=16, pady=(16, 2))
+        fila_correo = tk.Frame(win, bg=BG)
+        fila_correo.pack(fill="x", padx=16)
+        entrada_correo = tk.Entry(fila_correo, bg=PANEL, fg=TEXTO,
+                                  insertbackground=TEXTO, relief="flat",
+                                  font=("Segoe UI", 10))
+        entrada_correo.insert(0, self.correo_programa)
+        entrada_correo.pack(side="left", fill="x", expand=True, ipady=4)
+
+        def guardar_correo():
+            correo = entrada_correo.get().strip()
+            if correo and not correo_simple_valido(correo):
+                messagebox.showerror(
+                    "Configuración",
+                    "Ese correo no se ve válido. Revísalo: debe tener "
+                    "@ y un punto, como nombre@correo.com.")
+                return
+            self.correo_programa = correo
+            try:
+                self._guardar_config()
+            except OSError:
+                messagebox.showerror(
+                    "Configuración",
+                    "No se pudo guardar el correo para la próxima vez.")
+                return
+            self.correo_label.config(text=self._texto_correo_soporte())
+            messagebox.showinfo("Configuración",
+                                "Correo del programa guardado.")
+
+        tk.Button(fila_correo, text="Guardar", bg=PANEL, fg=TEXTO,
+                  relief="flat", command=guardar_correo).pack(side="left",
+                                                              padx=6, ipady=4)
+        tk.Label(win, text="Es el correo oficial de ChipeoClip: se muestra "
+                           "junto a la Licencia como correo de soporte.",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 9), wraplength=420,
+                 justify="left").pack(anchor="w", padx=16, pady=(2, 0))
+
         tk.Label(win, text=f"Versión del programa: {VERSION}", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 10)).pack(anchor="w", padx=16, pady=(14, 2))
         tk.Label(win, text="El programa se actualiza solo: si hay una versión "
                            "nueva, te avisa arriba con un botón para actualizar.",
                  bg=BG, fg=SUAVE, font=("Segoe UI", 10), wraplength=420,
                  justify="left").pack(anchor="w", padx=16)
-        tk.Button(win, text="Cerrar", bg=AZUL, fg="#0e1420", relief="flat",
+        tk.Button(win, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL, relief="flat",
                   font=("Segoe UI", 10, "bold"),
                   command=win.destroy).pack(pady=16, ipadx=20)
+
+    def _abrir_historial(self):
+        win = tk.Toplevel(self)
+        win.title("Historial")
+        win.configure(bg=BG)
+        win.geometry("560x560")
+        tk.Label(win, text="📜 Historial", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16,
+                                                     pady=12)
+        eventos = leer_historial()
+        resumen = resumen_historial(eventos)
+        tk.Label(win, text=f"Clips hechos en total: "
+                           f"{resumen['total_clips']}",
+                 bg=BG, fg=TEXTO, font=("Segoe UI", 11, "bold")).pack(
+                     anchor="w", padx=16)
+        ultimo_clip = resumen["ultimo_clip"]
+        if ultimo_clip:
+            nombre_clip = os.path.basename(ultimo_clip.get("detalle", ""))
+            texto_clip = (f"Último clip: {ultimo_clip.get('fecha', '')} · "
+                          f"{nombre_clip}")
+        else:
+            texto_clip = "Todavía no ha salido ningún clip."
+        tk.Label(win, text=texto_clip, bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 10), wraplength=520,
+                 justify="left").pack(anchor="w", padx=16)
+        ultimo_trabajo = resumen["ultimo_trabajo"]
+        if ultimo_trabajo:
+            if ultimo_trabajo.get("tipo") == "trabajo_con_clip":
+                texto_trabajo = (f"Último trabajo: CON clip · "
+                                 f"{ultimo_trabajo.get('detalle', '')}")
+            else:
+                texto_trabajo = (f"Último trabajo: SIN clip · "
+                                 f"{ultimo_trabajo.get('detalle', '')}")
+        else:
+            texto_trabajo = "Todavía no se ha hecho ningún trabajo."
+        tk.Label(win, text=texto_trabajo, bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 10), wraplength=520,
+                 justify="left").pack(anchor="w", padx=16, pady=(0, 8))
+        lista = tk.Listbox(win, bg=PANEL, fg=TEXTO, relief="flat",
+                           font=("Segoe UI", 9),
+                           selectbackground=AZUL_OSCURO)
+        lista.pack(fill="both", expand=True, padx=16)
+        for evento in reversed(eventos):
+            lista.insert("end", f"{evento.get('fecha', '')} · "
+                                f"{evento.get('tipo', '')} · "
+                                f"{evento.get('detalle', '')}")
+        if not eventos:
+            lista.insert("end", "El historial está vacío por ahora.")
+        tk.Label(win, text="Este historial es de este programa en esta "
+                           "computadora.", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 9)).pack(anchor="w", padx=16, pady=8)
+        tk.Button(win, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL, relief="flat",
+                  font=("Segoe UI", 10, "bold"),
+                  command=win.destroy).pack(pady=(0, 12), ipadx=20)
+
+    def _abrir_clientes(self):
+        import datetime
+        if not licencia_guardada_es_dueno():
+            messagebox.showwarning(
+                "Clientes",
+                "El panel de Clientes es solo para el dueño del "
+                "programa (la licencia de por vida). Con una licencia "
+                "de cliente no se puede abrir.")
+            return
+        win = tk.Toplevel(self)
+        win.title("Clientes")
+        win.configure(bg=BG)
+        win.geometry("600x620")
+        tk.Label(win, text="👥 Clientes", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16,
+                                                     pady=12)
+        lbl_resumen = tk.Label(win, text="", bg=BG, fg=TEXTO,
+                               font=("Segoe UI", 11, "bold"))
+        lbl_resumen.pack(anchor="w", padx=16)
+        tk.Label(win, text="Resumen general de esta instalación:",
+                 bg=BG, fg=AZUL, font=("Segoe UI", 10, "bold")).pack(
+                     anchor="w", padx=16, pady=(6, 0))
+        lbl_general = tk.Label(win, text="", bg=BG, fg=SUAVE,
+                               font=("Segoe UI", 10), wraplength=560,
+                               justify="left")
+        lbl_general.pack(anchor="w", padx=16)
+        lista = tk.Listbox(win, bg=PANEL, fg=TEXTO, relief="flat",
+                           font=("Segoe UI", 9),
+                           selectbackground=AZUL_OSCURO)
+        lista.pack(fill="both", expand=True, padx=16, pady=8)
+        series_en_lista = []
+
+        def refrescar():
+            clientes = cargar_clientes()
+            resumen = resumen_clientes(clientes)
+            lbl_resumen.config(
+                text=f"Clientes: {resumen['total']} · "
+                     f"Licencia activa: {resumen['activos']} · "
+                     f"Vencida: {resumen['vencidos']}")
+            res_h = resumen_historial(leer_historial())
+            ult = res_h["ultimo_clip"]
+            if ult:
+                txt_ult = (f"{ult.get('fecha', '')} · "
+                           f"{os.path.basename(ult.get('detalle', ''))}")
+            else:
+                txt_ult = "todavía no ha salido ningún clip"
+            lbl_general.config(
+                text=f"Clips hechos en total: {res_h['total_clips']} · "
+                     f"Último clip: {txt_ult}")
+            lista.delete(0, "end")
+            series_en_lista.clear()
+            hoy = datetime.date.today()
+            for c in clientes:
+                est = estado_cliente(c, hoy)
+                if est["vence"] is None:
+                    vence_txt = "no vence"
+                else:
+                    vence_txt = (f"vence el {est['vence'].isoformat()} · "
+                                 f"quedan {est['dias_restantes']} día(s)")
+                estado_txt = "ACTIVA" if est["activa"] else "VENCIDA"
+                lista.insert(
+                    "end",
+                    f"{c.get('nombre', '')} · {c.get('correo', '')} · "
+                    f"serie {c.get('serie', '')} · desde "
+                    f"{c.get('fecha_registro', '')} · {vence_txt} · "
+                    f"{estado_txt}")
+                series_en_lista.append(c.get("serie", ""))
+            if not clientes:
+                lista.insert("end", "Todavía no hay clientes registrados.")
+
+        tk.Label(win, text="Agregar cliente:", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16,
+                                                     pady=(4, 2))
+        ent_nombre = tk.Entry(win, bg=PANEL, fg=TEXTO,
+                              insertbackground=TEXTO, relief="flat",
+                              font=("Segoe UI", 10))
+        ent_nombre.pack(fill="x", padx=16, ipady=4)
+        tk.Label(win, text="Nombre", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 9)).pack(anchor="w", padx=16)
+        ent_correo = tk.Entry(win, bg=PANEL, fg=TEXTO,
+                              insertbackground=TEXTO, relief="flat",
+                              font=("Segoe UI", 10))
+        ent_correo.pack(fill="x", padx=16, ipady=4)
+        tk.Label(win, text="Correo", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 9)).pack(anchor="w", padx=16)
+        ent_clave = tk.Entry(win, bg=PANEL, fg=TEXTO,
+                             insertbackground=TEXTO, relief="flat",
+                             font=("Segoe UI", 10), show="•")
+        ent_clave.pack(fill="x", padx=16, ipady=4)
+        tk.Label(win, text="Clave de licencia (CC-...)", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 9)).pack(anchor="w", padx=16)
+
+        def agregar():
+            try:
+                agregar_cliente(ent_nombre.get(), ent_clave.get(),
+                                correo=ent_correo.get())
+            except ValueError as e:
+                messagebox.showerror("Clientes", str(e))
+                return
+            registrar_evento("cliente_agregado",
+                             f"{ent_nombre.get().strip()} · "
+                             f"{ent_correo.get().strip()}")
+            ent_nombre.delete(0, "end")
+            ent_correo.delete(0, "end")
+            ent_clave.delete(0, "end")
+            refrescar()
+
+        def eliminar():
+            sel = lista.curselection()
+            if not sel or sel[0] >= len(series_en_lista):
+                messagebox.showinfo("Clientes",
+                                    "Elige primero un cliente de la lista.")
+                return
+            if eliminar_cliente(series_en_lista[sel[0]]):
+                refrescar()
+
+        def copiar_correos():
+            texto = correos_de_clientes(cargar_clientes())
+            if not texto:
+                messagebox.showinfo("Clientes",
+                                    "Ningún cliente tiene correo todavía.")
+                return
+            self.clipboard_clear()
+            self.clipboard_append(texto)
+            messagebox.showinfo(
+                "Clientes",
+                "Correos copiados. Ya los puedes pegar donde vayas a "
+                "mandar la promoción.")
+
+        fila_botones = tk.Frame(win, bg=BG)
+        fila_botones.pack(fill="x", padx=16, pady=10)
+        tk.Button(fila_botones, text="Agregar cliente", bg=AZUL,
+                  fg=SOBRE_AZUL, relief="flat", font=("Segoe UI", 10, "bold"),
+                  command=agregar).pack(side="left")
+        tk.Button(fila_botones, text="Eliminar cliente", bg=PANEL, fg=TEXTO,
+                  relief="flat", font=("Segoe UI", 10),
+                  command=eliminar).pack(side="left", padx=8)
+        tk.Button(fila_botones, text="Copiar correos", bg=PANEL, fg=TEXTO,
+                  relief="flat", font=("Segoe UI", 10),
+                  command=copiar_correos).pack(side="left")
+        tk.Label(win, text="Nota honesta: este registro vive en esta "
+                           "computadora. El estado de cada cliente se "
+                           "calcula por la vigencia de su licencia (30 "
+                           "días; el dueño no vence); no es presencia en "
+                           "tiempo real de otras computadoras.",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 9), wraplength=560,
+                 justify="left").pack(anchor="w", padx=16, pady=(0, 10))
+        refrescar()
 
     def _elegir_archivo(self):
         path = filedialog.askopenfilename(
@@ -527,14 +1691,26 @@ class App(tk.Tk):
             self.link.delete(0, "end")
             self.link.insert(0, path)
 
+    def _texto_correo_soporte(self):
+        if self.correo_programa:
+            return f"Soporte: {self.correo_programa}"
+        return "Soporte: pon el correo del programa en ⚙ Configuración."
+
+    def _guardar_config(self):
+        """Guarda carpeta, opciones de inicio y tema en el config.json."""
+        self.config_datos.update({
+            "carpeta": self.carpeta_base,
+            "iniciar_con_windows": bool(self.iniciar_con_windows),
+            "iniciar_minimizado": bool(self.iniciar_minimizado),
+            "correo_programa": self.correo_programa,
+        })
+        self.config_datos = guardar_config_datos(self.config_datos)
+
     def _cargar_config(self):
-        try:
-            with open(ARCHIVO_CONFIG, encoding="utf-8") as f:
-                ruta = f.read().strip()
-            if ruta and os.path.isdir(ruta):
-                self.carpeta_base = ruta
-        except OSError:
-            pass
+        # La configuración ya se leyó en __init__ (antes de construir la
+        # ventana, por el tema); aquí solo se refleja la carpeta en la
+        # etiqueta principal. Se conserva la compatibilidad con el
+        # archivo viejo dentro de cargar_config_datos().
         self.carpeta_label.config(text=self.carpeta_base)
 
     def _elegir_carpeta(self):
@@ -543,9 +1719,7 @@ class App(tk.Tk):
             self.carpeta_base = ruta
             self.carpeta_label.config(text=ruta)
             try:
-                os.makedirs(os.path.expanduser("~/ChipeoClip"), exist_ok=True)
-                with open(ARCHIVO_CONFIG, "w", encoding="utf-8") as f:
-                    f.write(ruta)
+                self._guardar_config()
             except OSError:
                 messagebox.showerror(
                     "ChipeoClip",
@@ -586,8 +1760,11 @@ class App(tk.Tk):
                 "computadora. Inténtalo de nuevo.")
             return
         self.clave.delete(0, "end")
+        self._refrescar_boton_clientes()
         self.lic_estado.config(text="Licencia activada ✓")
         self.lic_vence.config(text=texto_vigencia(clave, hoy))
+        registrar_evento("licencia_activada",
+                         f"Serie {clave.split('-')[1]}")
         messagebox.showinfo("Licencia", "¡Listo! Tu licencia quedó activada y oculta.")
 
     def _revisar_actualizacion(self, manual=False):
@@ -675,7 +1852,7 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         win.title("Fruti Novela")
         win.configure(bg=BG)
-        win.geometry("520x560")
+        win.geometry("540x720")
         tk.Label(win, text="🍓 Fruti Novela", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 16, "bold")).pack(anchor="w", padx=16,
                                                       pady=(14, 2))
@@ -720,23 +1897,82 @@ class App(tk.Tk):
         capitulos = tk.Spinbox(win, from_=1, to=12, width=6,
                                font=("Segoe UI", 12))
         capitulos.pack(anchor="w", padx=16)
-        tk.Label(win, text="Pega o escribe tu guion aquí:",
+        tk.Label(win, text="Calidad del video:",
                  bg=BG, fg=TEXTO, font=("Segoe UI", 12)).pack(anchor="w",
                                                               padx=16,
                                                               pady=(12, 4))
-        caja = tk.Text(win, height=14, font=("Segoe UI", 11), wrap="word")
+        # Valor interno que entiende fruti_engine -> texto para el usuario
+        calidades_fruti = [("720", "720 · Rápida"),
+                           ("1080", "1080 · Vertical (Reels y Shorts)"),
+                           ("2k", "2K · Más calidad, tarda más"),
+                           ("4k", "4K · La mejor calidad, tarda mucho más")]
+        calidad_fruti = tk.StringVar(value="1080")
+        fila_calidad = tk.Frame(win, bg=BG)
+        fila_calidad.pack(anchor="w", padx=16)
+        for valor, texto in calidades_fruti:
+            # Una opción por fila: con 4 calidades no caben en una sola
+            # línea dentro de la ventana.
+            tk.Radiobutton(fila_calidad, text=texto, variable=calidad_fruti,
+                           value=valor, bg=BG, fg=TEXTO, selectcolor=PANEL,
+                           activebackground=BG,
+                           font=("Segoe UI", 11)).pack(anchor="w")
+        tk.Label(win, text="Pega o escribe tu guion aquí "
+                           "(una línea por personaje, así: FRESA: tu texto):",
+                 bg=BG, fg=TEXTO, font=("Segoe UI", 12)).pack(anchor="w",
+                                                              padx=16,
+                                                              pady=(12, 4))
+        caja = tk.Text(win, height=12, font=("Segoe UI", 11), wrap="word")
         caja.pack(fill="both", expand=True, padx=16)
+        estado_fruti = tk.Label(win, text="", bg=BG, fg=AZUL,
+                                font=("Segoe UI", 11, "bold"), justify="left",
+                                wraplength=480)
+        estado_fruti.pack(anchor="w", padx=16, pady=(8, 0))
+
+        def _fruti_ui(fn):
+            # Agenda cambios de pantalla en el hilo principal; si la
+            # ventana ya se cerró, no pasa nada.
+            def seguro():
+                try:
+                    if win.winfo_exists():
+                        fn()
+                except Exception:
+                    pass
+            try:
+                win.after(0, seguro)
+            except Exception:
+                pass
 
         def crear():
+            # Todo lo de la pantalla se lee aquí, en el hilo principal.
             guion = caja.get("1.0", "end").strip()
             if not guion:
                 messagebox.showerror("Fruti Novela",
                                      "Primero pega o escribe tu guion.")
                 return
+            if fruti_engine is None:
+                messagebox.showerror(
+                    "Fruti Novela",
+                    "Falta el motor de la Fruti Novela en este programa. "
+                    "Actualiza ChipeoClip a la última versión.")
+                return
+            try:
+                _titulo, dialogos = fruti_engine.parse_guion(guion)
+            except Exception:
+                dialogos = []
+            if not dialogos:
+                messagebox.showerror(
+                    "Fruti Novela",
+                    "Tu guion no tiene líneas que el programa entienda.\n"
+                    "Escribe una línea por personaje, así:\n"
+                    "FRESA: ¡Banana! ¡Te vi hablando con la Piña!\n"
+                    "BANANA: No es lo que tú crees...")
+                return
             try:
                 n = int(capitulos.get())
             except Exception:
                 n = 3
+            n = max(1, min(12, n))
+            calidad = calidad_fruti.get()
             carpeta = os.path.join(self.carpeta_base, "fruti_novela")
             try:
                 os.makedirs(carpeta, exist_ok=True)
@@ -746,21 +1982,82 @@ class App(tk.Tk):
                           ".txt")
                 with open(os.path.join(carpeta, nombre), "w",
                           encoding="utf-8") as f:
-                    f.write(f"Capítulos: {n}\n\nGUION:\n{guion}\n")
+                    f.write(f"Capítulos: {n}\nCalidad: {calidad}\n\n"
+                            f"GUION:\n{guion}\n")
             except Exception:
                 messagebox.showerror("Fruti Novela",
                                      "No se pudo guardar tu pedido.")
                 return
-            messagebox.showinfo(
-                "Fruti Novela",
-                f"Listo: tu pedido quedó guardado con {n} capítulo(s).\n"
-                "Tus capítulos se producen en vertical, listos para "
-                "Instagram, TikTok, Facebook y YouTube.")
-            win.destroy()
 
-        tk.Button(win, text="CREAR MI FRUTI NOVELA", bg=AZUL, fg="white",
-                  font=("Segoe UI", 13, "bold"),
-                  command=crear).pack(padx=16, pady=12)
+            boton_crear.config(state="disabled")
+            estado_fruti.config(text="Empezando la producción…")
+
+            def trabajo():
+                # Hilo de trabajo: NUNCA toca la pantalla directamente;
+                # todo mensaje va por _fruti_ui (after en el hilo principal).
+                try:
+                    guiones = dividir_guion_en_capitulos(guion, n)
+                    hechos = []
+                    for i, guion_cap in enumerate(guiones, start=1):
+                        _fruti_ui(lambda i=i: estado_fruti.config(
+                            text=f"Produciendo capítulo {i} de {n}… "
+                                 "esto puede tardar unos minutos."))
+                        salida = os.path.join(carpeta, f"capitulo_{i}.mp4")
+                        info = fruti_engine.producir_capitulo(
+                            guion_cap, salida, calidad=calidad)
+                        hechos.append(info)
+                        registrar_evento("fruti_capitulo", salida)
+                    nombres = "\n".join(
+                        os.path.basename(h["salida"]) for h in hechos)
+                    _fruti_ui(lambda: estado_fruti.config(
+                        text="¡Listo! Tu Fruti Novela quedó hecha."))
+                    _fruti_ui(lambda: messagebox.showinfo(
+                        "Fruti Novela",
+                        f"¡Listo! Se produjeron {len(hechos)} capítulo(s) "
+                        f"en vertical, listos para Instagram, TikTok, "
+                        f"Facebook y YouTube.\n\n{nombres}\n\n"
+                        f"Carpeta donde quedaron:\n{carpeta}"))
+                except Exception as e:
+                    detalle = str(e) or e.__class__.__name__
+                    registrar_evento("error", f"Fruti Novela: {detalle}")
+                    _fruti_ui(lambda: estado_fruti.config(
+                        text="Hubo un problema; no se terminó la producción."))
+                    _fruti_ui(lambda: messagebox.showerror(
+                        "Fruti Novela",
+                        "No se pudo producir tu Fruti Novela.\n\n"
+                        f"Detalle: {detalle}\n\n"
+                        "Revisa tu guion y tu conexión a internet "
+                        "(las voces la necesitan) e inténtalo de nuevo. "
+                        "El programa sigue abierto."))
+                finally:
+                    _fruti_ui(lambda: boton_crear.config(state="normal"))
+
+            threading.Thread(target=trabajo, daemon=True).start()
+
+        boton_crear = tk.Button(win, text="CREAR MI FRUTI NOVELA", bg=AZUL,
+                                fg="white", font=("Segoe UI", 13, "bold"),
+                                command=crear)
+        boton_crear.pack(padx=16, pady=12)
+
+    def _refrescar_boton_clientes(self):
+        """Crea o quita el botón 👥 Clientes según la licencia
+        guardada: el panel de clientes es SOLO para el dueño
+        (licencia de por vida, serie DUENO). Con una licencia de
+        cliente normal el botón ni siquiera se crea."""
+        es_dueno = licencia_guardada_es_dueno()
+        if es_dueno and self.boton_clientes is None:
+            b = tk.Button(self._side, text="👥 Clientes", bg=PANEL,
+                          fg=SUAVE, anchor="w", font=("Segoe UI", 11),
+                          padx=16, pady=4, relief="flat",
+                          activebackground=AZUL, activeforeground="white",
+                          command=lambda: self._cambiar_modo("clientes"))
+            b.pack(anchor="w", fill="x")
+            self.boton_clientes = b
+            self.botones_modo["clientes"] = b
+        elif not es_dueno and self.boton_clientes is not None:
+            self.boton_clientes.destroy()
+            self.boton_clientes = None
+            self.botones_modo.pop("clientes", None)
 
     def _cargar_licencia(self):
         import datetime
@@ -796,6 +2093,7 @@ class App(tk.Tk):
         self.after(0, lambda: self.resultado.config(text=texto))
 
     def _mostrar_error(self, mensaje):
+        registrar_evento("error", mensaje)
         self.after(0, lambda: messagebox.showerror("ChipeoClip", mensaje))
 
     def _fuente(self):
@@ -815,12 +2113,15 @@ class App(tk.Tk):
             return
 
         def trabajo():
+            registrar_evento("trabajo_inicio",
+                             f"descarga completa · link: {fuente}")
             try:
                 ruta = clip_engine.download_video(
                     fuente, self._carpeta_descargas(),
                     progress=self._progreso)
                 self._progreso(100)
                 self._set_resultado(f"Video completo guardado en:\n{ruta}")
+                registrar_evento("descarga_completa", ruta)
             except Exception as e:
                 self._mostrar_error(str(e))
 
@@ -840,6 +2141,8 @@ class App(tk.Tk):
             "vertical": self.formato.get() == "vertical",
             "calidad": self.calidad.get(),
             "cam_pos": self.cam_pos.get(),
+            "angulo": self.angulo_podcast.get(),
+            "patrocinio": patrocinio_activo_para_clips(),
             "marca": self.marca_path,
             "con_subs": self.con_subtitulos,
             "salida": self._carpeta_clips(),
@@ -847,6 +2150,9 @@ class App(tk.Tk):
         }
 
         def trabajo():
+            registrar_evento(
+                "trabajo_inicio",
+                f"modo {datos['modo']} · {tipo}: {fuente}")
             try:
                 salida = datos["salida"]
                 if tipo == "link":
@@ -881,8 +2187,34 @@ class App(tk.Tk):
                     self._progreso(100)
                     self._set_estado("¡Listo! Tu video convertido está hecho.")
                     self._set_resultado("Video creado en:\n" + salida_video)
+                    if datos["patrocinio"]:
+                        try:
+                            clip_engine.agregar_patrocinio(
+                                salida_video, datos["patrocinio"])
+                        except Exception:
+                            pass
+                    registrar_evento("clip_creado", salida_video)
+                    registrar_evento(
+                        "trabajo_con_clip",
+                        f"Video convertido ({datos['modo']}): "
+                        f"{os.path.basename(salida_video)}")
                     return
-                if datos["modo"] == "gamer":
+                if datos["modo"] == "podcast":
+                    self._set_estado(
+                        "Cortando tus clips de Podcast con el ángulo "
+                        "elegido…")
+                    clips = clip_engine.make_podcast_clips(
+                        entrada, salida,
+                        clip_seconds=datos["duracion"],
+                        clip_count=datos["cantidad"],
+                        angulo=datos["angulo"],
+                        watermark_image=datos["marca"],
+                        progress=self._progreso,
+                        calidad=datos["calidad"],
+                        subtitle_file=subs,
+                        vertical=datos["vertical"],
+                        patrocinio=datos["patrocinio"])
+                elif datos["modo"] == "gamer":
                     self._set_estado("Cortando tus clips en modo Gamer…")
                     clips = clip_engine.make_gamer_clips(
                         entrada, salida,
@@ -891,7 +2223,8 @@ class App(tk.Tk):
                         cam_position=datos["cam_pos"],
                         watermark_image=datos["marca"],
                         progress=self._progreso,
-                        calidad=datos["calidad"])
+                        calidad=datos["calidad"],
+                        patrocinio=datos["patrocinio"])
                 else:
                     self._set_estado("Cortando tus clips…")
                     clips = clip_engine.make_clips(
@@ -902,13 +2235,25 @@ class App(tk.Tk):
                         watermark_image=datos["marca"],
                         progress=self._progreso,
                         calidad=datos["calidad"],
-                        subtitle_file=subs)
+                        subtitle_file=subs,
+                        patrocinio=datos["patrocinio"])
                 self._progreso(100)
                 self._set_estado("¡Listo! Tus clips están hechos.")
                 self._set_resultado(
                     "Clips creados en " + salida + ":\n" +
                     "\n".join(os.path.basename(c) for c in clips))
+                if clips:
+                    for ruta_clip in clips:
+                        registrar_evento("clip_creado", ruta_clip)
+                    registrar_evento(
+                        "trabajo_con_clip",
+                        f"{len(clips)} clip(s) creados en {salida}")
+                else:
+                    registrar_evento(
+                        "trabajo_sin_clip",
+                        "El motor terminó pero no devolvió ningún clip.")
             except Exception as e:
+                registrar_evento("trabajo_sin_clip", str(e))
                 self._mostrar_error(str(e))
 
         threading.Thread(target=trabajo, daemon=True).start()
