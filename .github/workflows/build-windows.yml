@@ -23,9 +23,16 @@ jobs:
         run: |
           python -c "import base64; open('logo.png','wb').write(base64.b64decode(open('logo_b64.txt').read()))"
           python -c "from PIL import Image; Image.open('logo.png').save('logo.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+      - name: Traer FFmpeg para meterlo dentro del programa
+        run: |
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_tmp
+          $dir = Get-ChildItem ffmpeg_tmp -Directory | Select-Object -First 1
+          Copy-Item "$($dir.FullName)/bin/ffmpeg.exe" ffmpeg.exe
+          Copy-Item "$($dir.FullName)/bin/ffprobe.exe" ffprobe.exe
       - name: Crear el .exe
         run: |
-          pyinstaller --onefile --windowed --name ChipeoClip --icon=logo.ico --add-data "logo.png;." --add-data "logo.ico;." --collect-all yt_dlp chipeoclip.py
+          pyinstaller --onefile --windowed --name ChipeoClip --icon=logo.ico --add-data "logo.png;." --add-data "logo.ico;." --add-data "ffmpeg.exe;." --add-data "ffprobe.exe;." --collect-all yt_dlp chipeoclip.py
       - name: Subir el .exe como artefacto descargable
         uses: actions/upload-artifact@v4
         with:
