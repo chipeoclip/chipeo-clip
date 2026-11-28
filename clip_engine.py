@@ -634,6 +634,253 @@ def _resolver_stream_en_vivo(url):
     raise RuntimeError("No se encontró la dirección directa del en vivo.")
 
 
+# ============================================================
+# RETRANSMITIR EN VIVO (1.19): mandar la señal de un en vivo de
+# YouTube a Facebook en tiempo real, por RTMP, mientras el
+# programa sigue sacando sus cortes de ese mismo en vivo por
+# su lado. La retransmisión es un proceso ffmpeg APARTE: no
+# toca el monitor de en vivo ni los trabajos de clips.
+# La clave de Facebook (empieza por FB-) la copia el dueño del
+# Live Producer de su página y va SOLO como clave del destino
+# RTMP; nunca se mezcla con el link de YouTube.
+# ============================================================
+
+DESTINO_RTMP_FACEBOOK = "rtmps://live-api-s.facebook.com:443/rtmp/"
+
+
+def clave_fb_valida(clave):
+    """La clave de retransmisión de Facebook empieza por FB- y
+    viene completa (la parte después de FB- no es corta)."""
+    if not isinstance(clave, str):
+        return False
+    clave = clave.strip()
+    return clave.startswith("FB-") and len(clave) > 3
+
+
+def destino_rtmp_facebook(clave):
+    """Arma la dirección RTMP de Facebook con la clave guardada.
+    Si la clave no sirve, error en español simple, sin tecnicismos."""
+    clave = (clave or "").strip()
+    if not clave_fb_valida(clave):
+        raise ValueError(
+            "La clave de Facebook no está bien: debe empezar por "
+            "FB- y pegarse completa, tal como sale en el Live "
+            "Producer de tu página.")
+    return DESTINO_RTMP_FACEBOOK + clave
+
+
+def detectar_en_vivo(url):
+    """
+    Mira un link SIN descargar nada y dice qué es:
+    {"titulo", "es_vivo", "es_canal", "url_vivo"}.
+    - Link de un live en curso  -> es_vivo True.
+    - Link de un CANAL          -> es_canal True; si el canal
+      tiene un en vivo en curso, es_vivo True y url_vivo trae
+      el link de ESE en vivo.
+    - Video normal o archivo    -> es_vivo False.
+    Los errores salen en español simple.
+    """
+    url = (url or "").strip()
+    if not url:
+        raise ValueError("Pega primero el link del canal o del live.")
+    if os.path.isfile(url):
+        return {"titulo": os.path.basename(url), "es_vivo": False,
+                "es_canal": False, "url_vivo": None, "es_archivo": True}
+    try:
+        import yt_dlp
+    except ImportError:
+        raise RuntimeError("Falta una pieza del programa para leer "
+                           "el link. Reinstala ChipeoClip.")
+    opciones = _opciones_ytdlp({
+        "quiet": True,
+        "no_warnings": True,
+        "live_from_start": False,
+        "extract_flat": False,
+    })
+    try:
+        with yt_dlp.YoutubeDL(opciones) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception:
+        raise RuntimeError(
+            "No se pudo cargar ese link. Revisa que esté bien "
+            "escrito y que el canal o el video exista.")
+    if not info:
+        raise RuntimeError(
+            "No se pudo cargar ese link. Revisa que esté bien "
+            "escrito y que el canal o el video exista.")
+    entradas = info.get("entries")
+    if entradas:
+        # Es un canal o una lista: se busca un en vivo en curso.
+        for entrada in entradas:
+            if entrada and entrada.get("is_live"):
+                return {"titulo": entrada.get("title") or "",
+                        "es_vivo": True, "es_canal": True,
+                        "url_vivo": (entrada.get("webpage_url")
+                                     or entrada.get("url")),
+                        "es_archivo": False}
+        return {"titulo": info.get("title") or info.get("uploader") or "",
+                "es_vivo": False, "es_canal": True,
+                "url_vivo": None, "es_archivo": False}
+    return {"titulo": info.get("title") or "",
+            "es_vivo": bool(info.get("is_live")),
+            "es_canal": False,
+            "url_vivo": None, "es_archivo": False}
+
+
+def retransmitir_live(url, clave_fb, on_status=None, stop_event=None,
+                      max_reintentos=10):
+    """
+    Retransmite un en vivo de YouTube a Facebook en tiempo real.
+
+    - Lee la señal del live con la misma resolución de stream
+      del monitor de en vivo y la empuja por RTMP a Facebook
+      con la clave guardada, en un ffmpeg independiente: el
+      trabajo de clips/en vivo del programa NO se detiene.
+    - on_status(info): info es un dict con "estado" (texto en
+      español) y "segundos" (tiempo retransmitiendo).
+    - stop_event: threading.Event; al activarse, la
+      retransmisión se para LIMPIO (se cierra el ffmpeg).
+    - Si la señal se corta a mitad de camino, reconecta sola
+      (hasta max_reintentos) volviendo a resolver el stream,
+      porque las direcciones directas caducan.
+    Devuelve {"ok": bool, "mensaje": texto, "segundos": float}.
+    """
+    import threading
+    if stop_event is None:
+        stop_event = threading.Event()
+    destino = destino_rtmp_facebook(clave_fb)
+    inicio = time.monotonic()
+
+    def estado(texto):
+        if on_status:
+            try:
+                on_status({"estado": texto,
+                           "segundos": time.monotonic() - inicio})
+            except Exception:
+                pass
+
+    if stop_event.is_set():
+        return {"ok": True, "mensaje": "Retransmisión detenida.",
+                "segundos": 0.0}
+    url = (url or "").strip()
+    if not url:
+        raise ValueError("Pega primero el link del canal o del live.")
+    # Si el link es de un CANAL, se busca su en vivo en curso y
+    # se retransmite ESE; un canal sin live no tiene qué mandar.
+    try:
+        info = detectar_en_vivo(url)
+    except ValueError:
+        raise
+    except Exception:
+        info = None
+    if info is not None:
+        if info.get("es_archivo"):
+            raise ValueError(
+                "Eso es un archivo de tu computadora. La "
+                "retransmisión es para un en vivo de YouTube: "
+                "pega el link del canal o del live.")
+        if info.get("es_canal") and not info.get("es_vivo"):
+            raise ValueError(
+                "Ese canal no tiene un en vivo en curso ahora "
+                "mismo. Cuando empiece el en vivo, dale a "
+                "Conectar otra vez.")
+        if info.get("url_vivo"):
+            url = info["url_vivo"]
+        elif not info.get("es_canal") and not info.get("es_vivo"):
+            raise ValueError(
+                "Ese link es un video normal, no un en vivo. "
+                "Pega el link del canal o del live en curso.")
+    intento = 0
+    while True:
+        if stop_event.is_set():
+            estado("Retransmisión detenida.")
+            return {"ok": True, "mensaje": "Retransmisión detenida.",
+                    "segundos": time.monotonic() - inicio}
+        try:
+            estado("Conectando con el en vivo…")
+            entradas = _resolver_stream_en_vivo(url)
+        except Exception:
+            intento += 1
+            if intento > max_reintentos:
+                estado("No se pudo conectar con el en vivo.")
+                return {"ok": False,
+                        "mensaje": "No se pudo conectar con el en "
+                                   "vivo. Revisa el link y tu "
+                                   "conexión a internet.",
+                        "segundos": time.monotonic() - inicio}
+            estado(f"Sin señal del en vivo; reintentando ({intento})…")
+            stop_event.wait(5)
+            continue
+        cmd = [FFMPEG, "-y", "-v", "error"]
+        for entrada in entradas:
+            if str(entrada).lower().startswith(("http://", "https://")):
+                cmd += ["-reconnect", "1", "-reconnect_streamed", "1",
+                        "-reconnect_delay_max", "5"]
+            cmd += ["-i", str(entrada)]
+        if len(entradas) > 1:
+            cmd += ["-map", "0:v:0", "-map", "1:a:0"]
+        # El video va tal cual (copia) y el audio se pasa a AAC,
+        # que es lo que Facebook acepta siempre; así no se
+        # recodifica el video y la computadora no se forza.
+        cmd += ["-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+                "-f", "flv", destino]
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                creationflags=_sin_ventana())
+        estado("🔴 Retransmitiendo en vivo a Facebook. "
+               "Recuerda darle a «Go live» en el Live Producer "
+               "de tu página.")
+        sesion_inicio = time.monotonic()
+        ultimo_aviso = 0.0
+        try:
+            while proc.poll() is None:
+                if stop_event.is_set():
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                    estado("Retransmisión detenida.")
+                    return {"ok": True,
+                            "mensaje": "Retransmisión detenida.",
+                            "segundos": time.monotonic() - inicio}
+                ahora = time.monotonic()
+                if ahora - ultimo_aviso >= 10:
+                    ultimo_aviso = ahora
+                    estado("🔴 Retransmitiendo en vivo a Facebook.")
+                stop_event.wait(0.5)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+        if stop_event.is_set():
+            estado("Retransmisión detenida.")
+            return {"ok": True, "mensaje": "Retransmisión detenida.",
+                    "segundos": time.monotonic() - inicio}
+        # El ffmpeg terminó solo: si duró un buen rato, lo más
+        # probable es que el en vivo haya terminado; si se cortó
+        # enseguida, se reintenta como hace el monitor.
+        if time.monotonic() - sesion_inicio >= 60:
+            estado("El en vivo terminó. Retransmisión finalizada.")
+            return {"ok": True,
+                    "mensaje": "El en vivo terminó. "
+                               "Retransmisión finalizada.",
+                    "segundos": time.monotonic() - inicio}
+        intento += 1
+        if intento > max_reintentos:
+            estado("Se cortó la retransmisión.")
+            return {"ok": False,
+                    "mensaje": "Se cortó la retransmisión y no se "
+                               "pudo volver a conectar. Revisa tu "
+                               "conexión y dale a Conectar otra vez.",
+                    "segundos": time.monotonic() - inicio}
+        estado(f"Se cortó la señal; reconectando ({intento})…")
+        stop_event.wait(5)
+
+
 def _energia_media_segmento(path, tmp_wav):
     """Energía media del audio de un segmento, reutilizando
     _energia_por_segundo (sin numpy obligatorio). None si no se

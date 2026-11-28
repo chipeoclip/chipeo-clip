@@ -45,7 +45,7 @@ try:
 except Exception:  # sin el módulo, se cae al comportamiento 1.17
     seguridad_pc = None
 
-VERSION = "1.18"
+VERSION = "1.19"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -475,6 +475,12 @@ _CONFIG_DEFECTO = {
     # programa y reinstalar NO reinicia la prueba de esa PC,
     # porque la huella sale del hardware, no de este archivo.
     "uso_free_por_huella": {},
+    # 1.19: Retransmitir en vivo — el link del canal/live
+    # cargado y la clave de retransmisión de Facebook se
+    # guardan SOLO en esta computadora (este config local);
+    # la clave nunca sale de aquí ni se sube a ningún lado.
+    "retransmision_link": "",
+    "clave_retransmision": "",
 }
 
 
@@ -515,6 +521,10 @@ def cargar_config_datos(ruta_json=None, ruta_vieja=None):
                 datos["perfil_pc"] = None
             datos["uso_free_por_huella"] = _uso_huella_valido(
                 datos.get("uso_free_por_huella"))
+            datos["retransmision_link"] = str(
+                datos.get("retransmision_link") or "")
+            datos["clave_retransmision"] = str(
+                datos.get("clave_retransmision") or "")
             carpeta = datos["carpeta"]
             if not carpeta or not os.path.isdir(str(carpeta)):
                 datos["carpeta"] = None
@@ -556,6 +566,10 @@ def guardar_config_datos(datos, ruta_json=None):
         salida["perfil_pc"] = None
     salida["uso_free_por_huella"] = _uso_huella_valido(
         salida.get("uso_free_por_huella"))
+    salida["retransmision_link"] = str(
+        salida.get("retransmision_link") or "")
+    salida["clave_retransmision"] = str(
+        salida.get("clave_retransmision") or "")
     carpeta_dir = os.path.dirname(ruta_json)
     if carpeta_dir:
         os.makedirs(carpeta_dir, exist_ok=True)
@@ -1240,6 +1254,61 @@ TEXTO = "#eaf2ff"
 SUAVE = "#93a7d4"
 LIC_BG = "#16265c"
 SOBRE_AZUL = "#06283d"
+
+
+def clave_retransmision_valida(clave):
+    """La clave de retransmisión de Facebook empieza por FB-
+    (se copia del Live Producer de la página) y viene completa.
+    Es OTRA cosa que el link de YouTube: nunca se pegan en el
+    mismo campo."""
+    if not isinstance(clave, str):
+        return False
+    clave = clave.strip()
+    return clave.startswith("FB-") and len(clave) > 3
+
+
+def guardar_clave_retransmision(clave, ruta_json=None):
+    """Guarda la clave de Facebook SOLO en esta computadora
+    (el config local del programa). Si la clave no sirve, se
+    avisa en español simple y no se guarda nada."""
+    clave = (clave or "").strip()
+    if not clave_retransmision_valida(clave):
+        raise ValueError(
+            "La clave no está bien: debe empezar por FB- y "
+            "pegarse completa, tal como sale en el Live "
+            "Producer de tu página.")
+    datos = cargar_config_datos(ruta_json)
+    datos["clave_retransmision"] = clave
+    guardar_config_datos(datos, ruta_json)
+    return clave
+
+
+def leer_clave_retransmision(ruta_json=None):
+    """La clave de Facebook guardada en esta computadora."""
+    return str(cargar_config_datos(ruta_json).get(
+        "clave_retransmision") or "")
+
+
+def guardar_link_retransmision(link, ruta_json=None):
+    """Guarda el link del canal/live de la sección Retransmitir
+    (campo APARTE del de la clave). Si lo que se pegó parece la
+    clave de Facebook, se rechaza: la clave no va en este campo."""
+    link = (link or "").strip()
+    if clave_retransmision_valida(link):
+        raise ValueError(
+            "Eso que pegaste es la clave de Facebook (empieza "
+            "por FB-). La clave NO va en el campo del link: va "
+            "en su propio campo, el de abajo.")
+    datos = cargar_config_datos(ruta_json)
+    datos["retransmision_link"] = link
+    guardar_config_datos(datos, ruta_json)
+    return link
+
+
+def leer_link_retransmision(ruta_json=None):
+    """El link de canal/live guardado de la sección Retransmitir."""
+    return str(cargar_config_datos(ruta_json).get(
+        "retransmision_link") or "")
 
 
 def aplicar_tema(tema):
@@ -2503,6 +2572,14 @@ class App(tk.Tk):
             "caricatura": _estado_modo_nuevo("Modo Caricatura"),
             "fotonovela": _estado_modo_nuevo("Modo Fotonovela"),
         }
+        # 1.19: Retransmitir en vivo — estado propio, aparte de
+        # los modos de trabajo: la retransmisión corre en su
+        # hilo con su propio stop y NO detiene ni estorba los
+        # cortes de ese mismo en vivo.
+        self._rt_stop = None
+        self._rt_hilo = None
+        self._rt_activa = False
+        self._rt_ui = {}
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self._al_cerrar)
         self._cargar_licencia()
@@ -2623,6 +2700,7 @@ class App(tk.Tk):
                               ("Subtítulos", "subtitulos"),
                               ("Marca de agua", "marca")]),
             ("PUBLICAR", [("Publicar", "publicar"),
+                          ("📡 Retransmitir en vivo", "retransmitir"),
                           ("🤝 Patrocinios", "patrocinios")]),
             ("MÁS", [("🍓 Fruti Novela", "frutinovela"),
                      ("📜 Historial", "historial"),
@@ -3530,6 +3608,9 @@ class App(tk.Tk):
         if modo == "patrocinios":
             self._abrir_patrocinios()
             return
+        if modo == "retransmitir":
+            self._abrir_retransmitir()
+            return
         if modo == "update":
             self.estado.config(text="Buscando actualizaciones…")
             threading.Thread(target=self._revisar_actualizacion,
@@ -3731,6 +3812,311 @@ class App(tk.Tk):
         tk.Button(win, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL, relief="flat",
                   font=("Segoe UI", 10, "bold"),
                   command=win.destroy).pack(pady=12, ipadx=20)
+
+    # ---------- Retransmitir en vivo (1.19) ----------
+    # Sección pedida por el dueño con las capturas del programa
+    # de su amigo: retransmitir un live de CUALQUIER canal de
+    # YouTube a Facebook en tiempo real, mientras el programa
+    # sigue sacando sus cortes de ese mismo live por su lado.
+    # Dos campos BIEN separados: el link de YouTube arriba y la
+    # clave de Facebook (FB-...) abajo; la clave queda guardada
+    # SOLO en esta computadora.
+
+    def _rt_poner_estado(self, cual, texto):
+        """Escribe en una etiqueta de la ventana de Retransmitir
+        desde cualquier hilo; si la ventana ya se cerró, no pasa
+        nada (la retransmisión sigue por su lado)."""
+        def poner():
+            lbl = self._rt_ui.get(cual)
+            try:
+                if lbl is not None and lbl.winfo_exists():
+                    lbl.config(text=texto)
+            except Exception:
+                pass
+        try:
+            self.after(0, poner)
+        except Exception:
+            pass
+
+    def _rt_refrescar_botones(self):
+        def refrescar():
+            ui = self._rt_ui
+            try:
+                if ui.get("btn_conectar") is not None and \
+                        ui["btn_conectar"].winfo_exists():
+                    ui["btn_conectar"].config(
+                        state="disabled" if self._rt_activa else "normal")
+                if ui.get("btn_parar") is not None and \
+                        ui["btn_parar"].winfo_exists():
+                    ui["btn_parar"].config(
+                        state="normal" if self._rt_activa else "disabled")
+            except Exception:
+                pass
+        try:
+            self.after(0, refrescar)
+        except Exception:
+            pass
+
+    def _rt_al_terminar(self, mensaje):
+        self._rt_activa = False
+        self._rt_poner_estado("rt", mensaje)
+        self._rt_refrescar_botones()
+        try:
+            registrar_evento("retransmision", mensaje)
+        except Exception:
+            pass
+
+    def _abrir_retransmitir(self):
+        # Si la ventana ya está abierta, se trae al frente.
+        win_rt = getattr(self, "_rt_ventana", None)
+        try:
+            if win_rt is not None and win_rt.winfo_exists():
+                win_rt.lift()
+                win_rt.focus_force()
+                return
+        except Exception:
+            pass
+        win = tk.Toplevel(self)
+        self._rt_ventana = win
+        win.title("Retransmitir en vivo")
+        win.configure(bg=BG)
+        win.geometry("540x760")
+        tk.Label(win, text="📡 Retransmitir en vivo", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16,
+                                                     pady=(12, 4))
+        tk.Label(win, text="Retransmite un live de CUALQUIER canal de "
+                           "YouTube a Facebook en tiempo real, mientras "
+                           "el programa sigue sacando sus cortes del "
+                           "mismo live por su lado. Pega el link del "
+                           "canal o del live, cárgalo, pega la clave de "
+                           "transmisión de Facebook y dale a Conectar.",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 10), wraplength=500,
+                 justify="left").pack(anchor="w", padx=16)
+        tk.Label(win, text="⚠ Dos cosas que el programa NO puede hacer "
+                           "por ti: (1) la clave es de UN solo destino: "
+                           "cópiala del Live Producer de LA PÁGINA donde "
+                           "quieres que salga; una clave del perfil "
+                           "personal manda el live a tu perfil, no a la "
+                           "página. (2) Después de Conectar, dale a "
+                           "«Go live» en Live Producer: sin ese botón, "
+                           "Facebook deja el envío en vista previa y no "
+                           "publica nada. El programa solo manda la señal.",
+                 bg=BG, fg="#ffd76a", font=("Segoe UI", 9), wraplength=500,
+                 justify="left").pack(anchor="w", padx=16, pady=(6, 0))
+
+        # ----- Cargar canal o live (SOLO el link de YouTube) -----
+        tk.Label(win, text="📺 Cargar canal o live", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16,
+                                                     pady=(12, 2))
+        ent_link = tk.Entry(win, bg=PANEL, fg=TEXTO,
+                            insertbackground=TEXTO, relief="flat",
+                            font=("Segoe UI", 10))
+        ent_link.pack(fill="x", padx=16, ipady=5)
+        ent_link.insert(0, leer_link_retransmision())
+        lbl_carga = tk.Label(win, text="Al cargar, el programa revisa "
+                                       "si hay un en vivo en curso y te "
+                                       "avisa aquí.",
+                             bg=BG, fg=SUAVE, font=("Segoe UI", 9),
+                             wraplength=500, justify="left")
+        lbl_carga.pack(anchor="w", padx=16, pady=(4, 0))
+        tk.Label(win, text="⚠ Aquí SOLO va el link de YouTube: la clave "
+                           "de Facebook (FB-...) va en el campo de "
+                           "abajo, nunca aquí.",
+                 bg=BG, fg="#ffd76a", font=("Segoe UI", 9),
+                 wraplength=500, justify="left").pack(anchor="w", padx=16,
+                                                      pady=(2, 0))
+
+        def cargar():
+            link = ent_link.get().strip()
+            if clave_retransmision_valida(link):
+                lbl_carga.config(
+                    text="Eso que pegaste es la clave de Facebook "
+                         "(empieza por FB-). La clave NO va aquí: va "
+                         "en su campo, el de abajo.")
+                return
+            if not link:
+                lbl_carga.config(
+                    text="Pega primero el link del canal o del live.")
+                return
+            btn_cargar.config(state="disabled")
+            lbl_carga.config(text="Cargando… revisando si hay un "
+                                  "en vivo en curso.")
+
+            def trabajo():
+                try:
+                    info = clip_engine.detectar_en_vivo(link)
+                except Exception as e:
+                    self._rt_poner_estado("carga", str(e))
+                    self.after(0, lambda: btn_cargar.config(
+                        state="normal"))
+                    return
+                if info.get("es_vivo"):
+                    guardar_link_retransmision(link)
+                    texto = ("🔴 EN VIVO ahora mismo: "
+                             f"«{info.get('titulo') or 'En vivo'}». "
+                             "Ya puedes darle a «Conectar y "
+                             "retransmitir».")
+                elif info.get("es_archivo"):
+                    texto = ("Eso es un archivo de tu computadora. "
+                             "Pega el link del canal o del live de "
+                             "YouTube.")
+                elif info.get("es_canal"):
+                    texto = ("Ese canal no tiene un en vivo en curso "
+                             "ahora mismo. Cuando empiece, cárgalo "
+                             "otra vez.")
+                else:
+                    texto = ("Ese link es un video normal, no un en "
+                             "vivo. Pega el link del canal o del "
+                             "live en curso.")
+                self._rt_poner_estado("carga", texto)
+                self.after(0, lambda: btn_cargar.config(state="normal"))
+
+            threading.Thread(target=trabajo, daemon=True).start()
+
+        btn_cargar = tk.Button(win, text="Cargar", bg=AZUL_OSCURO,
+                               fg="white", relief="flat",
+                               font=("Segoe UI", 11, "bold"),
+                               command=cargar)
+        btn_cargar.pack(fill="x", padx=16, pady=(6, 0), ipady=4)
+
+        # ----- Clave de retransmisión (Facebook), campo APARTE --
+        tk.Label(win, text="🔑 Clave de retransmisión (Facebook)",
+                 bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16,
+                                                     pady=(14, 2))
+        tk.Label(win, text="Se copia del Live Producer de la página "
+                           "(con la opción de clave persistente, pa' "
+                           "que no cambie). Empieza por FB- y SOLO va "
+                           "en este campo: nunca la pegues en un campo "
+                           "de link de YouTube. Queda guardada solo en "
+                           "esta computadora.",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 9), wraplength=500,
+                 justify="left").pack(anchor="w", padx=16)
+        ent_clave = tk.Entry(win, bg=PANEL, fg=TEXTO,
+                             insertbackground=TEXTO, relief="flat",
+                             font=("Segoe UI", 10), show="•")
+        ent_clave.pack(fill="x", padx=16, ipady=5, pady=(4, 0))
+        ent_clave.insert(0, leer_clave_retransmision())
+        lbl_clave = tk.Label(win, text="", bg=BG, fg=SUAVE,
+                             font=("Segoe UI", 9), wraplength=500,
+                             justify="left")
+        lbl_clave.pack(anchor="w", padx=16, pady=(4, 0))
+
+        def guardar_clave():
+            try:
+                guardar_clave_retransmision(ent_clave.get())
+            except ValueError as e:
+                lbl_clave.config(text=str(e))
+                return
+            self.config_datos["clave_retransmision"] = \
+                ent_clave.get().strip()
+            lbl_clave.config(
+                text="Clave guardada en esta computadora. No se "
+                     "sube a ningún lado.")
+
+        tk.Button(win, text="Guardar clave", bg=AZUL_OSCURO, fg="white",
+                  relief="flat", font=("Segoe UI", 10, "bold"),
+                  command=guardar_clave).pack(fill="x", padx=16,
+                                              pady=(4, 0), ipady=3)
+
+        # ----- Conectar / Parar -----
+        lbl_rt = tk.Label(win, text="Sin retransmitir. Cuando haya un "
+                                    "en vivo cargado y tu clave "
+                                    "guardada, dale a Conectar.",
+                          bg=BG, fg=SUAVE, font=("Segoe UI", 9),
+                          wraplength=500, justify="left")
+        lbl_rt.pack(anchor="w", padx=16, pady=(12, 0))
+
+        def conectar():
+            if self._rt_activa:
+                return
+            link = ent_link.get().strip()
+            if clave_retransmision_valida(link):
+                lbl_rt.config(
+                    text="En el campo del link pegaste la clave de "
+                         "Facebook. Ahí va el link de YouTube; la "
+                         "clave va en su campo, el de arriba.")
+                return
+            if not link:
+                lbl_rt.config(text="Primero carga el link del canal "
+                                   "o del live.")
+                return
+            clave = ent_clave.get().strip()
+            if not clave_retransmision_valida(clave):
+                lbl_rt.config(
+                    text="Revisa la clave de Facebook: debe empezar "
+                         "por FB- y pegarse completa, tal como sale "
+                         "en el Live Producer de tu página.")
+                return
+            try:
+                guardar_clave_retransmision(clave)
+                guardar_link_retransmision(link)
+            except ValueError as e:
+                lbl_rt.config(text=str(e))
+                return
+            self.config_datos["clave_retransmision"] = clave
+            self.config_datos["retransmision_link"] = link
+            self._rt_stop = threading.Event()
+            self._rt_activa = True
+            self._rt_refrescar_botones()
+            lbl_rt.config(text="Conectando con el en vivo…")
+            registrar_evento("retransmision",
+                             "Conectando retransmisión a Facebook")
+
+            def on_status(info):
+                self._rt_poner_estado("rt", info.get("estado", ""))
+
+            def trabajo():
+                try:
+                    res = clip_engine.retransmitir_live(
+                        link, clave, on_status=on_status,
+                        stop_event=self._rt_stop)
+                    mensaje = res.get("mensaje") or "Retransmisión " \
+                        "finalizada."
+                except ValueError as e:
+                    mensaje = str(e)
+                except Exception:
+                    mensaje = ("Se cortó la retransmisión. Revisa tu "
+                               "conexión a internet y dale a Conectar "
+                               "otra vez.")
+                self._rt_al_terminar(mensaje)
+
+            self._rt_hilo = threading.Thread(target=trabajo,
+                                             daemon=True)
+            self._rt_hilo.start()
+
+        def parar():
+            if self._rt_stop is not None:
+                self._rt_stop.set()
+            lbl_rt.config(text="Parando la retransmisión…")
+
+        btn_conectar = tk.Button(win, text="📡 Conectar y retransmitir",
+                                 bg="#22a55b", fg="white", relief="flat",
+                                 font=("Segoe UI", 12, "bold"),
+                                 command=conectar)
+        btn_conectar.pack(fill="x", padx=16, pady=(8, 0), ipady=6)
+        btn_parar = tk.Button(win, text="⏹ Parar", bg=PANEL, fg=TEXTO,
+                              relief="flat", font=("Segoe UI", 11, "bold"),
+                              state="normal" if self._rt_activa
+                              else "disabled",
+                              command=parar)
+        btn_parar.pack(fill="x", padx=16, pady=(6, 0), ipady=4)
+        tk.Label(win, text="La retransmisión corre por su lado: "
+                           "puedes cerrar esta ventana y seguir "
+                           "sacando cortes del mismo en vivo; no se "
+                           "detiene. Pa' pararla, vuelve aquí y dale "
+                           "a Parar.",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 9), wraplength=500,
+                 justify="left").pack(anchor="w", padx=16, pady=(8, 0))
+        tk.Button(win, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL,
+                  relief="flat", font=("Segoe UI", 10, "bold"),
+                  command=win.destroy).pack(pady=12, ipadx=20)
+        self._rt_ui = {"carga": lbl_carga, "clave": lbl_clave,
+                       "rt": lbl_rt, "btn_conectar": btn_conectar,
+                       "btn_parar": btn_parar}
+        if self._rt_activa:
+            lbl_rt.config(text="🔴 Retransmitiendo en vivo a Facebook.")
+        self._rt_refrescar_botones()
 
     def _fuente_local_o_descargada(self):
         tipo, fuente = self._fuente()
