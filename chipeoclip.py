@@ -20,7 +20,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import clip_engine
 
-VERSION = "1.3"
+VERSION = "1.4"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -92,6 +92,10 @@ class App(tk.Tk):
         self._build_ui()
         self._cargar_licencia()
         self._cargar_config()
+        if not clip_engine.hay_ffmpeg():
+            self.estado.config(
+                text="Ojo: no se encontró FFmpeg en esta computadora; "
+                     "sin eso no se pueden cortar los videos.")
         threading.Thread(target=self._revisar_actualizacion, daemon=True).start()
 
     def _build_ui(self):
@@ -293,6 +297,9 @@ class App(tk.Tk):
         if modo == "misclips":
             self._abrir_carpeta_clips()
             return
+        if modo == "caratula":
+            self._hacer_caratula()
+            return
         self.modo = modo
         for m, b in self.botones_modo.items():
             b.config(bg=AZUL if m == modo else PANEL,
@@ -309,9 +316,12 @@ class App(tk.Tk):
                 text="Modo En vivo: pega el link de la transmisión y dale CREAR MIS CLIPS. "
                      "Se baja desde el principio y se corta.")
         elif modo == "podcast":
+            self.formato.set("horizontal")
+            if not self.con_subtitulos:
+                self._cambiar_modo("subtitulos")
             self.estado.config(
-                text="Modo Podcast: por ahora corta normal; los subtítulos palabra por "
-                     "palabra vienen en la siguiente fase.")
+                text="Modo Podcast: corta en horizontal y busca los subtítulos "
+                     "del video para quemarlos en los clips.")
         elif modo == "normal":
             self.estado.config(text="Analizando en vivo · Buscando momentos buenos")
         elif modo in ("caricatura", "fotonovela"):
@@ -357,6 +367,42 @@ class App(tk.Tk):
         tk.Button(win, text="Cerrar", bg=AZUL, fg="#0e1420", relief="flat",
                   font=("Segoe UI", 10, "bold"),
                   command=win.destroy).pack(pady=12, ipadx=20)
+
+    def _fuente_local_o_descargada(self):
+        tipo, fuente = self._fuente()
+        if tipo == "archivo":
+            return fuente
+        if tipo == "link":
+            carpeta = self._carpeta_descargas()
+            if os.path.isdir(carpeta):
+                for nombre in os.listdir(carpeta):
+                    if nombre.startswith("video_completo."):
+                        return os.path.join(carpeta, nombre)
+        return None
+
+    def _hacer_caratula(self):
+        entrada = self._fuente_local_o_descargada()
+        if not entrada:
+            messagebox.showinfo("Carátula", "Primero baja el video con CREAR MIS "
+                                            "CLIPS o elige un archivo, y después "
+                                            "pide la carátula.")
+            return
+
+        def trabajo():
+            try:
+                ruta = clip_engine.make_cover(
+                    entrada, self._carpeta_clips(),
+                    vertical=(self.formato.get() == "vertical"),
+                    calidad=self.calidad.get())
+                self.after(0, lambda: [
+                    self.estado.config(
+                        text="Carátula lista: se agarró de la mejor parte del video."),
+                    self.resultado.config(text="Carátula guardada en:\n" + ruta),
+                ])
+            except Exception as e:
+                self.after(0, lambda: messagebox.showerror("ChipeoClip", str(e)))
+
+        threading.Thread(target=trabajo, daemon=True).start()
 
     def _ver_preview_gamer(self):
         tipo, fuente = self._fuente()

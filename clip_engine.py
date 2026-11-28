@@ -12,6 +12,33 @@ import subprocess
 import sys
 
 
+def _ruta_bin(nombre):
+    """Busca ffmpeg/ffprobe: primero dentro del programa (.exe), luego en el sistema."""
+    import shutil
+    exe = nombre + (".exe" if os.name == "nt" else "")
+    bases = []
+    if getattr(sys, "_MEIPASS", None):
+        bases.append(sys._MEIPASS)
+    bases.append(os.path.dirname(os.path.abspath(sys.executable)))
+    bases.append(os.path.dirname(os.path.abspath(__file__)))
+    for base in bases:
+        cand = os.path.join(base, exe)
+        if os.path.isfile(cand):
+            return cand
+    encontrado = shutil.which(exe) or shutil.which(nombre)
+    return encontrado or exe
+
+
+FFMPEG = _ruta_bin("ffmpeg")
+FFPROBE = _ruta_bin("ffprobe")
+
+
+def hay_ffmpeg():
+    import shutil
+    return os.path.isfile(FFMPEG) or shutil.which(FFMPEG) is not None
+
+
+
 def _run(cmd, progress=None, progress_value=None, cwd=None):
     """Ejecuta un comando y lanza error si falla."""
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
@@ -58,6 +85,29 @@ def download_subtitles(url, out_dir):
     return None
 
 
+def make_cover(input_path, out_dir, vertical=True, calidad="maxima"):
+    """
+    Hace la carátula del video: agarra el cuadro de la mejor parte
+    (la de más energía) y lo deja en tamaño completo como imagen.
+    Devuelve la ruta de la carátula.
+    """
+    os.makedirs(out_dir, exist_ok=True)
+    w, h, _crf = _dims(vertical, calidad)
+    start = find_best_start(input_path, 10)
+    out_path = os.path.join(out_dir, "caratula.png")
+    cmd = [
+        FFMPEG, "-y", "-v", "error",
+        "-ss", f"{start:.2f}",
+        "-i", input_path,
+        "-vf", (f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+                f"crop={w}:{h},setsar=1"),
+        "-frames:v", "1",
+        out_path,
+    ]
+    _run(cmd)
+    return out_path
+
+
 def make_gamer_preview(input_path, out_png, cam_position="arriba"):
     """
     Hace una foto de ejemplo de cómo queda el modo Gamer: el juego grande
@@ -72,7 +122,7 @@ def make_gamer_preview(input_path, out_png, cam_position="arriba"):
         f"[base][cam]overlay=(W-w)/2:{y_cam}[out]"
     )
     cmd = [
-        "ffmpeg", "-y", "-v", "error",
+        FFMPEG, "-y", "-v", "error",
         "-ss", f"{start:.2f}",
         "-i", input_path,
         "-filter_complex", filter_complex,
@@ -87,7 +137,7 @@ def make_gamer_preview(input_path, out_png, cam_position="arriba"):
 def video_duration_seconds(path):
     """Devuelve la duracion del video en segundos (float)."""
     cmd = [
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        FFPROBE, "-v", "error", "-show_entries", "format=duration",
         "-of", "default=noprint_wrappers=1:nokey=1", path,
     ]
     result = subprocess.run(cmd, capture_output=True, text=True)
@@ -111,6 +161,15 @@ def download_video(url, out_dir, progress=None, live_from_start=False):
         import yt_dlp
     except ImportError:
         raise RuntimeError("Falta yt-dlp. Instálalo con: pip install yt-dlp")
+    def _hook(d):
+        if progress and d.get("status") == "downloading":
+            total_b = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            bajado = d.get("downloaded_bytes", 0)
+            if total_b > 0:
+                progress(5 + int(80 * bajado / total_b))
+        elif progress and d.get("status") == "finished":
+            progress(90)
+
     opciones = {
         "format": "bv*+ba/b",
         "merge_output_format": "mp4",
@@ -118,6 +177,7 @@ def download_video(url, out_dir, progress=None, live_from_start=False):
         "quiet": True,
         "no_warnings": True,
         "live_from_start": live_from_start,
+        "progress_hooks": [_hook],
     }
     try:
         with yt_dlp.YoutubeDL(opciones) as ydl:
@@ -200,7 +260,7 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
             filter_complex += ";[concam]null[out]"
             inputs = ["-i", input_path]
         cmd = [
-            "ffmpeg", "-y",
+            FFMPEG, "-y",
             "-ss", f"{start:.2f}",
             *inputs,
             "-t", str(clip_seconds),
@@ -228,7 +288,7 @@ def find_best_start(input_path, clip_seconds):
         return 0.0
     tmp_wav = os.path.join(os.path.dirname(input_path), "_audio_tmp.wav")
     try:
-        _run(["ffmpeg", "-y", "-v", "error", "-i", input_path,
+        _run([FFMPEG, "-y", "-v", "error", "-i", input_path,
               "-vn", "-ac", "1", "-ar", "8000", tmp_wav])
         import wave
         import numpy as np
@@ -301,7 +361,7 @@ def make_styled_video(input_path, out_dir, estilo="caricatura", vertical=True,
         inputs = ["-i", input_path]
     out_path = os.path.join(out_dir, f"video_{estilo}.mp4")
     cmd = [
-        "ffmpeg", "-y",
+        FFMPEG, "-y",
         *inputs,
         "-filter_complex", filter_complex,
         "-map", "[out]", "-map", "0:a?",
@@ -384,7 +444,7 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
             )
             limite = ["-to", str(start + clip_seconds)] if sub_name else ["-t", str(clip_seconds)]
             cmd = [
-                "ffmpeg", "-y",
+                FFMPEG, "-y",
                 "-ss", f"{start:.2f}", *extra_ts,
                 "-i", input_path,
                 "-i", watermark_image,
@@ -398,7 +458,7 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
         else:
             limite = ["-to", str(start + clip_seconds)] if sub_name else ["-t", str(clip_seconds)]
             cmd = [
-                "ffmpeg", "-y",
+                FFMPEG, "-y",
                 "-ss", f"{start:.2f}", *extra_ts,
                 "-i", input_path,
                 *limite,
