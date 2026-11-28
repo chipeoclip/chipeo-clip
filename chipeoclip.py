@@ -71,8 +71,11 @@ class App(tk.Tk):
         # ---------- Menu izquierdo ----------
         side = tk.Frame(self, bg=PANEL, width=200)
         side.pack(side="left", fill="y")
+        self._logo_img = self._cargar_logo()
+        if self._logo_img is not None:
+            tk.Label(side, image=self._logo_img, bg=PANEL).pack(anchor="w", padx=14, pady=(12, 2))
         tk.Label(side, text="⬢ ChipeoClip", bg=PANEL, fg=TEXTO,
-                 font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=14, pady=14)
+                 font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=14, pady=6)
         self.modo = "normal"
         self.botones_modo = {}
         for item, modo in [("Cortar", "normal"), ("En vivo", "envivo"),
@@ -188,6 +191,25 @@ class App(tk.Tk):
                   command=self._crear).pack(fill="x", pady=10, ipady=8)
 
     # ---------- Acciones ----------
+    def _cargar_logo(self):
+        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        ruta_png = os.path.join(base, "logo.png")
+        ruta_ico = os.path.join(base, "logo.ico")
+        try:
+            if os.path.isfile(ruta_ico):
+                self.iconbitmap(ruta_ico)
+        except Exception:
+            pass
+        try:
+            if os.path.isfile(ruta_png):
+                img = tk.PhotoImage(file=ruta_png)
+                while img.width() > 150:
+                    img = img.subsample(2)
+                return img
+        except Exception:
+            pass
+        return None
+
     def _cambiar_modo(self, modo):
         self.modo = modo
         for m, b in self.botones_modo.items():
