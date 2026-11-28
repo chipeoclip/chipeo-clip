@@ -31,6 +31,8 @@ def _version_mayor(remota, local):
     return partes(remota) > partes(local)
 
 ARCHIVO_LICENCIA = os.path.expanduser("~/ChipeoClip/licencia.txt")
+ARCHIVO_CONFIG = os.path.expanduser("~/ChipeoClip/config.txt")
+CARPETA_DEFECTO = os.path.expanduser("~/ChipeoClip")
 _SAL_LICENCIA = "CHIPEOCLIP::licencia::2026"
 
 
@@ -48,6 +50,28 @@ def clave_valida(clave):
         return False
     return generar_clave(partes[1]) == clave.strip().upper()
 
+
+DIAS_LICENCIA = 30
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+         "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+
+
+def texto_vigencia(clave, fecha_activacion):
+    """Texto de vigencia: si vence y cuánto queda, o si es de por vida."""
+    import datetime
+    partes = clave.strip().upper().split("-")
+    serial = partes[1] if len(partes) == 3 else ""
+    if serial.startswith("DUENO"):
+        return "No vence · Es de por vida"
+    vence = fecha_activacion + datetime.timedelta(days=DIAS_LICENCIA)
+    quedan = (vence - datetime.date.today()).days
+    fecha_txt = f"{vence.day} de {MESES[vence.month - 1]} de {vence.year}"
+    if quedan < 0:
+        return f"Vencida el {fecha_txt}"
+    if quedan == 0:
+        return f"Vence hoy, {fecha_txt}"
+    return f"Vence el {fecha_txt} · Quedan {quedan} días"
+
 BG = "#14181d"
 PANEL = "#1c232c"
 AZUL = "#5b94e6"
@@ -63,8 +87,10 @@ class App(tk.Tk):
         self.geometry("980x640")
         self.configure(bg=BG)
         self.archivo_local = None
+        self.carpeta_base = CARPETA_DEFECTO
         self._build_ui()
         self._cargar_licencia()
+        self._cargar_config()
         threading.Thread(target=self._revisar_actualizacion, daemon=True).start()
 
     def _build_ui(self):
@@ -96,8 +122,11 @@ class App(tk.Tk):
         self.lic_estado = tk.Label(lic, text="Sin activar", bg="#18222e", fg=SUAVE,
                                    font=("Segoe UI", 10))
         self.lic_estado.pack(anchor="w", padx=10)
+        self.lic_vence = tk.Label(lic, text="", bg="#18222e", fg=SUAVE,
+                                  font=("Segoe UI", 9))
+        self.lic_vence.pack(anchor="w", padx=10)
         self.clave = tk.Entry(lic, bg=BG, fg=TEXTO, insertbackground=TEXTO,
-                              relief="flat")
+                              relief="flat", show="•")
         self.clave.pack(fill="x", padx=10, pady=(4, 2))
         tk.Button(lic, text="Activar", bg=AZUL_OSCURO, fg="white",
                   relief="flat", command=self._activar).pack(fill="x", padx=10, pady=(0, 8))
@@ -150,6 +179,13 @@ class App(tk.Tk):
         tk.Radiobutton(fila2, text="Horizontal", variable=self.formato, value="horizontal",
                        bg=BG, fg=TEXTO, selectcolor=PANEL,
                        activebackground=BG).pack(side="left")
+        tk.Label(fila2, text="   Calidad:", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 11)).pack(side="left")
+        self.calidad = tk.StringVar(value="maxima")
+        for texto, valor in [("Máxima", "maxima"), ("Alta", "alta"), ("Media", "media")]:
+            tk.Radiobutton(fila2, text=texto, variable=self.calidad, value=valor,
+                           bg=BG, fg=TEXTO, selectcolor=PANEL,
+                           activebackground=BG).pack(side="left", padx=2)
 
         self.fila_gamer = tk.Frame(main, bg=BG)
         tk.Label(self.fila_gamer, text="Modo Gamer · ¿Dónde va la cámara?:", bg=BG, fg=SUAVE,
@@ -172,6 +208,16 @@ class App(tk.Tk):
         self.marca_label = tk.Label(fila3, text="Sin imagen todavía", bg=BG, fg=SUAVE,
                                     font=("Segoe UI", 10))
         self.marca_label.pack(side="left")
+
+        fila_carpeta = tk.Frame(main, bg=BG)
+        fila_carpeta.pack(fill="x", pady=6)
+        tk.Label(fila_carpeta, text="¿Dónde se guarda todo en tu computadora?:", bg=BG,
+                 fg=SUAVE, font=("Segoe UI", 11)).pack(side="left")
+        tk.Button(fila_carpeta, text="Elegir carpeta", bg=PANEL, fg=TEXTO, relief="flat",
+                  command=self._elegir_carpeta).pack(side="left", padx=6, ipady=4)
+        self.carpeta_label = tk.Label(fila_carpeta, text="", bg=BG, fg=SUAVE,
+                                      font=("Segoe UI", 10))
+        self.carpeta_label.pack(side="left")
 
         self.estado = tk.Label(main, text="Analizando en vivo · Buscando momentos buenos",
                                bg=BG, fg=AZUL, font=("Segoe UI", 11, "bold"))
@@ -244,6 +290,31 @@ class App(tk.Tk):
             self.link.delete(0, "end")
             self.link.insert(0, path)
 
+    def _cargar_config(self):
+        try:
+            with open(ARCHIVO_CONFIG, encoding="utf-8") as f:
+                ruta = f.read().strip()
+            if ruta and os.path.isdir(ruta):
+                self.carpeta_base = ruta
+        except OSError:
+            pass
+        self.carpeta_label.config(text=self.carpeta_base)
+
+    def _elegir_carpeta(self):
+        ruta = filedialog.askdirectory(title="Elige dónde se guardan las descargas y los clips")
+        if ruta:
+            self.carpeta_base = ruta
+            os.makedirs(os.path.expanduser("~/ChipeoClip"), exist_ok=True)
+            with open(ARCHIVO_CONFIG, "w", encoding="utf-8") as f:
+                f.write(ruta)
+            self.carpeta_label.config(text=ruta)
+
+    def _carpeta_descargas(self):
+        return os.path.join(self.carpeta_base, "descargas")
+
+    def _carpeta_clips(self):
+        return os.path.join(self.carpeta_base, "clips")
+
     def _elegir_marca(self):
         path = filedialog.askopenfilename(
             filetypes=[("Imágenes sin fondo", "*.png *.webp"), ("Todos", "*.*")])
@@ -259,11 +330,15 @@ class App(tk.Tk):
         if not clave_valida(clave):
             messagebox.showerror("Licencia", "Esa clave no es válida. Revísala bien.")
             return
+        import datetime
+        hoy = datetime.date.today()
         os.makedirs(os.path.expanduser("~/ChipeoClip"), exist_ok=True)
         with open(ARCHIVO_LICENCIA, "w", encoding="utf-8") as f:
-            f.write(clave)
+            f.write(f"{clave}|{hoy.isoformat()}")
+        self.clave.delete(0, "end")
         self.lic_estado.config(text="Licencia activada ✓")
-        messagebox.showinfo("Licencia", "¡Listo! Tu licencia quedó activada.")
+        self.lic_vence.config(text=texto_vigencia(clave, hoy))
+        messagebox.showinfo("Licencia", "¡Listo! Tu licencia quedó activada y oculta.")
 
     def _revisar_actualizacion(self):
         try:
@@ -304,12 +379,19 @@ class App(tk.Tk):
         threading.Thread(target=trabajo, daemon=True).start()
 
     def _cargar_licencia(self):
+        import datetime
         try:
             with open(ARCHIVO_LICENCIA, encoding="utf-8") as f:
-                clave = f.read().strip()
+                contenido = f.read().strip()
+            if "|" in contenido:
+                clave, fecha_txt = contenido.split("|", 1)
+                fecha = datetime.date.fromisoformat(fecha_txt.strip())
+            else:
+                clave, fecha = contenido, datetime.date.today()
             if clave_valida(clave):
                 self.lic_estado.config(text="Licencia activada ✓")
-        except OSError:
+                self.lic_vence.config(text=texto_vigencia(clave, fecha))
+        except (OSError, ValueError):
             pass
 
     def _progreso(self, valor):
@@ -336,7 +418,7 @@ class App(tk.Tk):
         def trabajo():
             try:
                 ruta = clip_engine.download_video(
-                    fuente, os.path.expanduser("~/ChipeoClip/descargas"),
+                    fuente, self._carpeta_descargas(),
                     progress=self._progreso)
                 self.resultado.config(text=f"Video completo guardado en:\n{ruta}")
             except Exception as e:
@@ -352,11 +434,11 @@ class App(tk.Tk):
 
         def trabajo():
             try:
-                salida = os.path.expanduser("~/ChipeoClip/clips")
+                salida = self._carpeta_clips()
                 if tipo == "link":
                     self.estado.config(text="Descargando el video…")
                     entrada = clip_engine.download_video(
-                        fuente, os.path.expanduser("~/ChipeoClip/descargas"),
+                        fuente, self._carpeta_descargas(),
                         progress=self._progreso,
                         live_from_start=(self.modo == "envivo"))
                 else:
@@ -370,7 +452,8 @@ class App(tk.Tk):
                         clip_count=self.cantidad.get(),
                         cam_position=self.cam_pos.get(),
                         watermark_image=self.marca_path,
-                        progress=self._progreso)
+                        progress=self._progreso,
+                        calidad=self.calidad.get())
                 else:
                     self.estado.config(text="Cortando tus clips…")
                     clips = clip_engine.make_clips(
@@ -379,7 +462,8 @@ class App(tk.Tk):
                         clip_count=self.cantidad.get(),
                         vertical=(self.formato.get() == "vertical"),
                         watermark_image=self.marca_path,
-                        progress=self._progreso)
+                        progress=self._progreso,
+                        calidad=self.calidad.get())
                 self._progreso(100)
                 self.estado.config(text="¡Listo! Tus clips están hechos.")
                 self.resultado.config(

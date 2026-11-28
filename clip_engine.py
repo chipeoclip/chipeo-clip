@@ -79,8 +79,22 @@ def _escape_drawtext(text):
     )
 
 
+CALIDADES = {
+    # nombre: (ancho vertical, alto vertical, crf)  -> menos crf = mejor calidad
+    "maxima": (1080, 1920, 18),
+    "alta": (720, 1280, 20),
+    "media": (540, 960, 23),
+}
+
+
+def _dims(vertical, calidad):
+    w, h, crf = CALIDADES.get(calidad, CALIDADES["maxima"])
+    return (w, h, crf) if vertical else (h, w, crf)
+
+
 def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
-                     cam_position="arriba", watermark_image=None, progress=None):
+                     cam_position="arriba", watermark_image=None, progress=None,
+                     calidad="maxima"):
     """
     Modo Gamer: clip vertical 1080x1920. El juego se ve grande y la cámara
     de la persona va en un cuadrito chiquito, sin estirarse ni aplastarse.
@@ -101,19 +115,22 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
         else:
             starts = [last_start * i / (clip_count - 1) for i in range(clip_count)]
 
+    gw, gh, gcrf = _dims(True, calidad)
+    cam_w = max(180, gw // 3)
+    marca_w = max(120, gw // 5)
     y_cam = "30" if cam_position == "arriba" else "H-h-30"
     clips = []
     for i, start in enumerate(starts):
         out_path = os.path.join(out_dir, f"clip_gamer_{i + 1}.mp4")
         filter_complex = (
-            "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
-            "crop=1080:1920,setsar=1[base];"
-            "[0:v]crop=iw/3:ih/3:iw-iw/3:0,scale=360:360,setsar=1[cam];"
+            f"[0:v]scale={gw}:{gh}:force_original_aspect_ratio=increase,"
+            f"crop={gw}:{gh},setsar=1[base];"
+            f"[0:v]crop=iw/3:ih/3:iw-iw/3:0,scale={cam_w}:{cam_w},setsar=1[cam];"
             f"[base][cam]overlay=(W-w)/2:{y_cam}[concam]"
         )
         if watermark_image:
             filter_complex += (
-                ";[1:v]scale=240:-1,format=rgba[marca];"
+                f";[1:v]scale={marca_w}:-1,format=rgba[marca];"
                 "[concam][marca]overlay=(W-w)/2:H-h-40[out]"
             )
             inputs = ["-i", input_path, "-i", watermark_image]
@@ -127,7 +144,7 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
             "-t", str(clip_seconds),
             "-filter_complex", filter_complex,
             "-map", "[out]", "-map", "0:a?",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", str(gcrf),
             "-c:a", "aac", "-b:a", "160k",
             out_path,
         ]
@@ -138,8 +155,50 @@ def make_gamer_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
     return clips
 
 
+def find_best_start(input_path, clip_seconds):
+    """
+    Busca la mejor parte del video: el tramo de clip_seconds donde el
+    audio tiene más energía (más bulla, risas, emoción). Devuelve el
+    segundo donde empieza ese tramo. Si algo falla, devuelve el centro.
+    """
+    total = video_duration_seconds(input_path)
+    if total <= clip_seconds:
+        return 0.0
+    tmp_wav = os.path.join(os.path.dirname(input_path), "_audio_tmp.wav")
+    try:
+        _run(["ffmpeg", "-y", "-v", "error", "-i", input_path,
+              "-vn", "-ac", "1", "-ar", "8000", tmp_wav])
+        import wave
+        import numpy as np
+        with wave.open(tmp_wav, "rb") as w:
+            frames = w.readframes(w.getnframes())
+            rate = w.getframerate()
+        audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+        if len(audio) < rate:
+            return (total - clip_seconds) / 2
+        # Energía por segundo
+        secs = len(audio) // rate
+        energy = np.array([
+            float((audio[i * rate:(i + 1) * rate] ** 2).mean())
+            for i in range(secs)
+        ])
+        win = int(clip_seconds)
+        if secs <= win:
+            return 0.0
+        sums = np.convolve(energy, np.ones(win), mode="valid")
+        return float(int(np.argmax(sums)))
+    except Exception:
+        return (total - clip_seconds) / 2
+    finally:
+        try:
+            os.remove(tmp_wav)
+        except OSError:
+            pass
+
+
 def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
-               vertical=True, watermark_image=None, progress=None):
+               vertical=True, watermark_image=None, progress=None,
+               calidad="maxima"):
     """
     Corta el video en clips repartidos por todo el video.
     - vertical=True  -> 1080x1920 (Reels/TikTok), recorte central a pantalla completa
@@ -155,17 +214,23 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
         starts = [0]
         clip_count = 1
     else:
-        # Reparte los inicios de los clips por todo el video
+        # El primer clip sale de la mejor parte (más energía en el audio);
+        # los demás se reparten por el resto del video.
         last_start = total - clip_seconds
-        if clip_count <= 1:
-            starts = [last_start / 2]
-        else:
-            starts = [last_start * i / (clip_count - 1) for i in range(clip_count)]
+        best = find_best_start(input_path, clip_seconds)
+        starts = [best]
+        if clip_count > 1:
+            otros = [last_start * i / (clip_count - 1) for i in range(clip_count)]
+            for s in otros:
+                if all(abs(s - x) > clip_seconds / 2 for x in starts):
+                    starts.append(s)
+                if len(starts) >= clip_count:
+                    break
+            while len(starts) < clip_count:
+                starts.append(last_start / 2)
+            starts = starts[:clip_count]
 
-    if vertical:
-        w, h = 1080, 1920
-    else:
-        w, h = 1920, 1080
+    w, h, crf = _dims(vertical, calidad)
 
     vf = (
         f"scale={w}:{h}:force_original_aspect_ratio=increase,"
@@ -179,7 +244,7 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
             # La imagen de marca de agua la sube el usuario del programa.
             filter_complex = (
                 f"[0:v]{vf}[base];"
-                "[1:v]scale=240:-1,format=rgba[marca];"
+                f"[1:v]scale={max(120, w // 5)}:-1,format=rgba[marca];"
                 "[base][marca]overlay=(W-w)/2:H-h-40[out]"
             )
             cmd = [
@@ -190,7 +255,7 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                 "-t", str(clip_seconds),
                 "-filter_complex", filter_complex,
                 "-map", "[out]", "-map", "0:a?",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
                 "-c:a", "aac", "-b:a", "160k",
                 out_path,
             ]
@@ -201,7 +266,7 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                 "-i", input_path,
                 "-t", str(clip_seconds),
                 "-vf", vf,
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
                 "-c:a", "aac", "-b:a", "160k",
                 out_path,
             ]
