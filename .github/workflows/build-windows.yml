@@ -1,10 +1,12 @@
-
 name: Crear el programa de Windows (.exe)
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -16,12 +18,22 @@ jobs:
           python-version: "3.12"
       - name: Instalar lo necesario
         run: |
-          pip install pyinstaller yt-dlp
+          pip install pyinstaller yt-dlp pillow
+      - name: Preparar el logo del programa
+        run: |
+          python -c "import base64; open('logo.png','wb').write(base64.b64decode(open('logo_b64.txt').read()))"
+          python -c "from PIL import Image; Image.open('logo.png').save('logo.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
       - name: Crear el .exe
         run: |
-          pyinstaller --onefile --windowed --name ChipeoClip --collect-all yt_dlp chipeoclip.py
+          pyinstaller --onefile --windowed --name ChipeoClip --icon=logo.ico --add-data "logo.png;." --add-data "logo.ico;." --collect-all yt_dlp chipeoclip.py
       - name: Subir el .exe como artefacto descargable
         uses: actions/upload-artifact@v4
         with:
           name: ChipeoClip-Windows
           path: dist/ChipeoClip.exe
+      - name: Publicar el .exe para la actualización automática
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ultima
+          name: ChipeoClip (última versión)
+          files: dist/ChipeoClip.exe
