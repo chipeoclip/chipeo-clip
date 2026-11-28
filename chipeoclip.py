@@ -30,7 +30,7 @@ try:
 except Exception:  # si faltara el motor, el resto del programa abre igual
     fruti_engine = None
 
-VERSION = "1.12"
+VERSION = "1.13"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -195,8 +195,10 @@ def estado_cliente(cliente, hoy=None):
     """Estado de la licencia de un cliente, por su fecha de registro.
 
     Misma lógica de texto_vigencia: el dueño no vence; los clientes
-    tienen 30 días desde su registro. Devuelve dict con activa (bool),
-    vence (fecha o None si no vence), dias_restantes (o None) y texto.
+    tienen los días de su clave desde su registro (los codificados
+    en la serie desde la 1.13; 30 si la clave es de las viejas).
+    Devuelve dict con activa (bool), vence (fecha o None si no
+    vence), dias_restantes (o None) y texto.
     """
     import datetime
     hoy = hoy or datetime.date.today()
@@ -211,7 +213,7 @@ def estado_cliente(cliente, hoy=None):
     if serie.startswith("DUENO"):
         return {"activa": True, "vence": None, "dias_restantes": None,
                 "texto": texto}
-    vence = fecha + datetime.timedelta(days=DIAS_LICENCIA)
+    vence = fecha + datetime.timedelta(days=dias_vigencia_de(clave))
     dias = (vence - hoy).days
     return {"activa": dias >= 0, "vence": vence, "dias_restantes": dias,
             "texto": texto}
@@ -523,6 +525,112 @@ def clave_fruti_valida(clave):
     return generar_clave_fruti(partes[1]) == clave.strip().upper()
 
 
+# ---------- Claves con días codificados (generador del dueño, 1.13) ----------
+# Desde la 1.13 el dueño puede GENERAR claves cuya SERIE lleva los días
+# de vigencia codificados al final: ...D<dias> (ej: K7X2P9D7 = 7 días).
+# El formato de la clave NO cambia (CC-SERIE-FIRMA / FN-SERIE-FIRMA,
+# con la misma firma de siempre), así que clave_valida() y
+# clave_fruti_valida() no se tocan y TODAS las claves viejas siguen
+# validando igual que antes: sin días codificados valen DIAS_LICENCIA
+# (30 días); la del dueño (serie DUENO...) sigue siendo de por vida.
+
+def dias_de_la_clave(clave):
+    """Días de vigencia codificados en la serie de una clave.
+
+    Devuelve el número de días si la serie termina en D<numero>
+    (ej: ...D7, ...D30, ...D365); None si la clave no lleva días
+    codificados (las claves viejas) o si es la del dueño.
+    """
+    import re
+    partes = (clave or "").strip().upper().split("-")
+    if len(partes) != 3:
+        return None
+    serial = partes[1]
+    if serial.startswith("DUENO"):
+        return None
+    m = re.search(r"D(\d{1,4})$", serial)
+    if not m:
+        return None
+    if len(serial[:m.start()]) < 3:
+        # Antes de la D final debe quedar una serie de verdad.
+        return None
+    dias = int(m.group(1))
+    return dias if dias > 0 else None
+
+
+def dias_vigencia_de(clave):
+    """Días totales de vigencia de una clave: los codificados en su
+    serie si los lleva; si no, DIAS_LICENCIA (30, lo de siempre)."""
+    dias = dias_de_la_clave(clave)
+    return dias if dias is not None else DIAS_LICENCIA
+
+
+def generar_clave_con_dias(dias, tipo="licencia"):
+    """Genera una clave NUEVA de cliente con los días codificados en
+    la serie (ver dias_de_la_clave), para que el programa respete esa
+    duración al activarla. tipo: "licencia" (CC-...) o "fruti"
+    (FN-...). La serie es aleatoria (6 caracteres) + "D" + días, y la
+    firma es la misma de siempre. Devuelve la clave completa."""
+    import secrets
+    try:
+        dias = int(dias)
+    except (TypeError, ValueError):
+        raise ValueError("Los días deben ser un número entero.")
+    if dias <= 0 or dias > 9999:
+        raise ValueError("Los días deben ser entre 1 y 9999.")
+    alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    while True:
+        base = "".join(secrets.choice(alfabeto) for _ in range(6))
+        # La serie generada nunca puede parecer de dueño ni free.
+        if not base.startswith(("DUENO", "FREE")):
+            break
+    serial = f"{base}D{dias}"
+    if tipo == "fruti":
+        return generar_clave_fruti(serial)
+    return generar_clave(serial)
+
+
+def registrar_licencia_generada(clave, nombre="", correo="",
+                                ruta_clientes=None, fecha_registro=None):
+    """Registra en clientes.json una clave recién generada por el
+    dueño (con generar_clave_con_dias). El correo es OPCIONAL aquí;
+    el vencimiento sale de los días codificados en la propia clave
+    (estado_cliente/texto_vigencia ya los leen). Devuelve el dict del
+    cliente. Lanza ValueError si la clave no es válida, el correo
+    (cuando se escribe) no se ve válido, o esa serie ya estaba."""
+    import datetime
+    clave = (clave or "").strip().upper()
+    nombre = (nombre or "").strip()
+    correo = (correo or "").strip()
+    if clave.startswith("FN-"):
+        if not clave_fruti_valida(clave):
+            raise ValueError("Esa clave de Fruti Novela no es válida.")
+        tipo = "fruti"
+    elif clave_valida(clave):
+        tipo = "licencia"
+    else:
+        raise ValueError("Esa clave de licencia no es válida.")
+    if correo and not correo_simple_valido(correo):
+        raise ValueError("Ese correo no se ve válido. Revísalo: debe "
+                         "tener @ y un punto, como nombre@correo.com.")
+    serie = clave.split("-")[1]
+    clientes = cargar_clientes(ruta_clientes)
+    if any(c.get("serie") == serie for c in clientes):
+        raise ValueError(f"Ya hay un cliente con la serie {serie}.")
+    fecha = fecha_registro or datetime.date.today()
+    cliente = {
+        "nombre": nombre or "(sin nombre)",
+        "clave": clave,
+        "serie": serie,
+        "correo": correo,
+        "tipo": tipo,
+        "fecha_registro": fecha.isoformat(),
+    }
+    clientes.append(cliente)
+    guardar_clientes(clientes, ruta_clientes)
+    return cliente
+
+
 # Separadores que el usuario puede poner en su guion para marcar dónde
 # termina un capítulo y empieza el otro: una línea de guiones/iguales, o
 # una línea que empiece con "CAPÍTULO 2", "CAPITULO 2:", etc.
@@ -581,7 +689,8 @@ def texto_vigencia(clave, fecha_activacion):
     serial = partes[1] if len(partes) == 3 else ""
     if serial.startswith("DUENO"):
         return "No vence · Es de por vida"
-    vence = fecha_activacion + datetime.timedelta(days=DIAS_LICENCIA)
+    vence = fecha_activacion + datetime.timedelta(
+        days=dias_vigencia_de(clave))
     quedan = (vence - datetime.date.today()).days
     fecha_txt = f"{vence.day} de {MESES[vence.month - 1]} de {vence.year}"
     if quedan < 0:
@@ -848,7 +957,18 @@ class App(tk.Tk):
         self.correo_label = tk.Label(
             lic, text=self._texto_correo_soporte(), bg=LIC_BG, fg=SUAVE,
             font=("Segoe UI", 8), wraplength=170, justify="left")
-        self.correo_label.pack(anchor="w", padx=10, pady=(0, 8))
+        self.correo_label.pack(anchor="w", padx=10, pady=(0, 4))
+        # Espacio reservado: Telegram y Discord, SIN enlace todavía
+        # (orden del dueño: primero hay que crear el apartado y
+        # configurar el Discord). Por ahora son solo etiquetas.
+        fila_social = tk.Frame(lic, bg=LIC_BG)
+        fila_social.pack(anchor="w", padx=10, pady=(0, 8))
+        tk.Label(fila_social, text="✈ Telegram", bg=LIC_BG, fg=SUAVE,
+                 font=("Segoe UI", 9)).pack(side="left")
+        tk.Label(fila_social, text="🎮 Discord", bg=LIC_BG, fg=SUAVE,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(10, 0))
+        tk.Label(fila_social, text="· Pronto", bg=LIC_BG, fg=SUAVE,
+                 font=("Segoe UI", 8)).pack(side="left", padx=(6, 0))
 
         # ---------- Area principal ----------
         main = tk.Frame(self, bg=BG)
@@ -1665,7 +1785,7 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         win.title("Clientes")
         win.configure(bg=BG)
-        win.geometry("600x620")
+        win.geometry("640x800")
         tk.Label(win, text="👥 Clientes", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16,
                                                      pady=12)
@@ -1679,6 +1799,136 @@ class App(tk.Tk):
                                font=("Segoe UI", 10), wraplength=560,
                                justify="left")
         lbl_general.pack(anchor="w", padx=16)
+
+        # ---------- Generador de licencias (solo dueño, 1.13) ------
+        # Esta ventana ya solo la abre el dueño; se refuerza con la
+        # misma verificación antes de mostrar la sección.
+        if licencia_guardada_es_dueno():
+            tk.Label(win, text="🎁 Generar licencia", bg=BG, fg=TEXTO,
+                     font=("Segoe UI", 11, "bold")).pack(
+                         anchor="w", padx=16, pady=(10, 2))
+            fila_tipo = tk.Frame(win, bg=BG)
+            fila_tipo.pack(fill="x", padx=16)
+            var_tipo_gen = tk.StringVar(value="licencia")
+            tk.Radiobutton(
+                fila_tipo, text="Licencia ChipeoClip",
+                variable=var_tipo_gen, value="licencia", bg=BG,
+                fg=TEXTO, selectcolor=PANEL, activebackground=BG,
+                activeforeground=TEXTO,
+                font=("Segoe UI", 10)).pack(side="left")
+            tk.Radiobutton(
+                fila_tipo, text="Fruti Novela", variable=var_tipo_gen,
+                value="fruti", bg=BG, fg=TEXTO, selectcolor=PANEL,
+                activebackground=BG, activeforeground=TEXTO,
+                font=("Segoe UI", 10)).pack(side="left", padx=10)
+            fila_dias = tk.Frame(win, bg=BG)
+            fila_dias.pack(fill="x", padx=16, pady=(4, 0))
+            tk.Label(fila_dias, text="Días de vigencia:", bg=BG,
+                     fg=TEXTO, font=("Segoe UI", 10)).pack(side="left")
+            var_dias_gen = tk.StringVar(value="30")
+            for _d in ("7", "30", "90", "365"):
+                tk.Radiobutton(
+                    fila_dias, text=_d, variable=var_dias_gen,
+                    value=_d, bg=BG, fg=TEXTO, selectcolor=PANEL,
+                    activebackground=BG, activeforeground=TEXTO,
+                    font=("Segoe UI", 10)).pack(side="left", padx=2)
+            ent_dias_gen = tk.Entry(fila_dias, width=6, bg=PANEL,
+                                    fg=TEXTO, insertbackground=TEXTO,
+                                    relief="flat",
+                                    font=("Segoe UI", 10))
+            ent_dias_gen.pack(side="left", padx=(8, 2))
+            tk.Label(fila_dias, text="u otro número de días", bg=BG,
+                     fg=SUAVE, font=("Segoe UI", 9)).pack(side="left")
+            ent_gen_nombre = tk.Entry(win, bg=PANEL, fg=TEXTO,
+                                      insertbackground=TEXTO,
+                                      relief="flat",
+                                      font=("Segoe UI", 10))
+            ent_gen_nombre.pack(fill="x", padx=16, pady=(6, 0), ipady=4)
+            tk.Label(win, text="Nombre del cliente (opcional: si lo "
+                               "escribes, la licencia queda registrada)",
+                     bg=BG, fg=SUAVE, font=("Segoe UI", 9)).pack(
+                         anchor="w", padx=16)
+            ent_gen_correo = tk.Entry(win, bg=PANEL, fg=TEXTO,
+                                      insertbackground=TEXTO,
+                                      relief="flat",
+                                      font=("Segoe UI", 10))
+            ent_gen_correo.pack(fill="x", padx=16, ipady=4)
+            tk.Label(win, text="Correo del cliente (opcional)",
+                     bg=BG, fg=SUAVE, font=("Segoe UI", 9)).pack(
+                         anchor="w", padx=16)
+            lbl_clave_gen = tk.Label(win, text="", bg=PANEL, fg=AZUL,
+                                     font=("Consolas", 14, "bold"))
+            lbl_clave_gen.pack(fill="x", padx=16, pady=(6, 0), ipady=6)
+            clave_generada = {"valor": ""}
+
+            def generar():
+                txt_dias = ent_dias_gen.get().strip()
+                if txt_dias:
+                    try:
+                        dias = int(txt_dias)
+                    except ValueError:
+                        messagebox.showerror(
+                            "Generar licencia",
+                            "El número de días debe ser un número "
+                            "entero, como 7 o 15.")
+                        return
+                else:
+                    dias = int(var_dias_gen.get())
+                try:
+                    nueva = generar_clave_con_dias(
+                        dias, var_tipo_gen.get())
+                except ValueError as e:
+                    messagebox.showerror("Generar licencia", str(e))
+                    return
+                clave_generada["valor"] = nueva
+                lbl_clave_gen.config(text=nueva)
+                nombre = ent_gen_nombre.get().strip()
+                if nombre:
+                    try:
+                        registrar_licencia_generada(
+                            nueva, nombre=nombre,
+                            correo=ent_gen_correo.get())
+                    except ValueError as e:
+                        messagebox.showerror("Generar licencia",
+                                             str(e))
+                        return
+                    registrar_evento(
+                        "licencia_generada",
+                        f"{nombre} · {dias} días · "
+                        f"{var_tipo_gen.get()}")
+                    ent_gen_nombre.delete(0, "end")
+                    ent_gen_correo.delete(0, "end")
+                    refrescar()
+                else:
+                    registrar_evento(
+                        "licencia_generada",
+                        f"(sin registrar) · {dias} días · "
+                        f"{var_tipo_gen.get()}")
+
+            def copiar_generada():
+                if not clave_generada["valor"]:
+                    messagebox.showinfo(
+                        "Generar licencia",
+                        "Primero genera una licencia y luego la "
+                        "copias con este botón.")
+                    return
+                self.clipboard_clear()
+                self.clipboard_append(clave_generada["valor"])
+                messagebox.showinfo(
+                    "Generar licencia",
+                    "Clave copiada. Ya la puedes pegar para "
+                    "mandársela al cliente.")
+
+            fila_gen = tk.Frame(win, bg=BG)
+            fila_gen.pack(fill="x", padx=16, pady=(6, 2))
+            tk.Button(fila_gen, text="🎁 Generar licencia", bg=AZUL,
+                      fg=SOBRE_AZUL, relief="flat",
+                      font=("Segoe UI", 10, "bold"),
+                      command=generar).pack(side="left")
+            tk.Button(fila_gen, text="Copiar clave", bg=PANEL,
+                      fg=TEXTO, relief="flat", font=("Segoe UI", 10),
+                      command=copiar_generada).pack(side="left", padx=8)
+
         lista = tk.Listbox(win, bg=PANEL, fg=TEXTO, relief="flat",
                            font=("Segoe UI", 9),
                            selectbackground=AZUL_OSCURO)
@@ -1795,8 +2045,9 @@ class App(tk.Tk):
                   command=copiar_correos).pack(side="left")
         tk.Label(win, text="Nota honesta: este registro vive en esta "
                            "computadora. El estado de cada cliente se "
-                           "calcula por la vigencia de su licencia (30 "
-                           "días; el dueño no vence); no es presencia en "
+                           "calcula por la vigencia de su licencia (los "
+                           "días que lleve su clave; el dueño no "
+                           "vence); no es presencia en "
                            "tiempo real de otras computadoras.",
                  bg=BG, fg=SUAVE, font=("Segoe UI", 9), wraplength=560,
                  justify="left").pack(anchor="w", padx=16, pady=(0, 10))
