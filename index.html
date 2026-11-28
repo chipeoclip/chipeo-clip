@@ -142,19 +142,27 @@
           <circle cx="420" cy="30" r="5" fill="#4cc9ff"/>
         </svg>
       </div>
+      <!-- CARGA DEL DÍA: la dona muestra el uso del día (videos de hoy
+           contra el límite del día) y cambia de color según la carga:
+           celeste si va fluido (menos del 60%), amarillo si va pesado
+           (60% a 85%) y rojo si está al límite (más del 85%).
+           El porcentaje sale de la cuenta del programa; aquí el valor
+           es de ejemplo y el script de abajo aplica el color. -->
       <div class="panel">
-        <h3>Formatos de salida</h3>
-        <div class="d">Vertical para el teléfono y horizontal para YouTube, con la misma calidad.</div>
+        <h3>Carga del día</h3>
+        <div class="d">El uso de hoy de un vistazo: si la dona se pone roja, están forzando el programa.</div>
         <svg viewBox="0 0 120 120" width="120" height="120" style="display:block;margin:2px auto" aria-hidden="true">
           <circle cx="60" cy="60" r="46" fill="none" stroke="#1e3468" stroke-width="16"/>
-          <circle cx="60" cy="60" r="46" fill="none" stroke="#38bdf8" stroke-width="16" stroke-dasharray="202 289" transform="rotate(-90 60 60)"/>
-          <circle cx="60" cy="60" r="46" fill="none" stroke="#a78bfa" stroke-width="16" stroke-dasharray="72 289" stroke-dashoffset="-209" transform="rotate(-90 60 60)"/>
-          <text x="60" y="66" text-anchor="middle" fill="#eaf2ff" font-size="19" font-weight="800">70%</text>
+          <circle id="dona-carga" cx="60" cy="60" r="46" fill="none" stroke="#facc15" stroke-width="16" stroke-dasharray="202 289" transform="rotate(-90 60 60)"/>
+          <text id="dona-pct" x="60" y="60" text-anchor="middle" fill="#eaf2ff" font-size="19" font-weight="800">70%</text>
+          <text id="dona-estado" x="60" y="78" text-anchor="middle" fill="#93a7d4" font-size="10.5" font-weight="700">PESADO</text>
         </svg>
         <div class="legend">
-          <div><i style="background:#38bdf8"></i>Vertical · Redes sociales</div>
-          <div><i style="background:#a78bfa"></i>Horizontal · YouTube</div>
+          <div><i style="background:#38bdf8"></i>Celeste · Fluido (menos del 60%)</div>
+          <div><i style="background:#facc15"></i>Amarillo · Pesado (60% a 85%)</div>
+          <div><i style="background:#f87171"></i>Rojo · Al límite (más del 85%)</div>
         </div>
+        <div class="d" style="margin-top:8px">Formatos de salida: Vertical · Redes sociales y Horizontal · YouTube, con la misma calidad.</div>
       </div>
     </div>
 
@@ -227,5 +235,24 @@
     <div class="cta">CREAR MIS CLIPS</div>
   </main>
 </div>
+<script>
+// Carga del día: porcentaje de uso de hoy (videos creados hoy contra
+// el límite del día). En la plantilla el valor es de ejemplo; el
+// programa lo calcula con su conteo guardado. La dona cambia de
+// color sola: celeste fluido (<60%), amarillo pesado (60–85%),
+// rojo al límite (>85%).
+(function(){
+  var USO_HOY = 7, LIMITE_DIA = 10;              // ← valores de ejemplo
+  var pct = LIMITE_DIA > 0 ? Math.round(100 * USO_HOY / LIMITE_DIA) : 0;
+  var color = pct > 85 ? '#f87171' : (pct >= 60 ? '#facc15' : '#38bdf8');
+  var estado = pct > 85 ? 'AL LÍMITE' : (pct >= 60 ? 'PESADO' : 'FLUIDO');
+  var dona = document.getElementById('dona-carga');
+  var C = 289; // largo del círculo de la dona
+  dona.setAttribute('stroke', color);
+  dona.setAttribute('stroke-dasharray', (C * pct / 100) + ' ' + C);
+  document.getElementById('dona-pct').textContent = pct + '%';
+  document.getElementById('dona-estado').textContent = estado;
+})();
+</script>
 </body>
 </html>
