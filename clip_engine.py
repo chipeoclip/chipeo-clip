@@ -2687,6 +2687,21 @@ def find_best_start(input_path, clip_seconds):
     total = video_duration_seconds(input_path)
     if total <= clip_seconds:
         return 0.0
+    # IA (1.23): primero manda el CEREBRO de momentos —
+    # transcribe lo que se DIJO con Whisper y elige por
+    # el CONTENIDO (risas, frases fuertes, emoción), no
+    # solo por el ruido. La transcripción queda en caché,
+    # así que repetir el video no cuesta otra vez. Si la
+    # IA no está o no pudo, se sigue con el método de
+    # energía de siempre, intacto.
+    try:
+        import ia_local
+        r_ia = ia_local.mejor_inicio_ia(
+            input_path, clip_seconds, duracion_total=total)
+        if r_ia is not None:
+            return float(r_ia[0])
+    except Exception:
+        pass
     tmp_wav = os.path.join(os.path.dirname(input_path), "_audio_tmp.wav")
     try:
         _run([FFMPEG, "-y", "-v", "error", "-i", input_path,
@@ -2732,6 +2747,28 @@ def find_best_start(input_path, clip_seconds):
             os.remove(tmp_wav)
         except OSError:
             pass
+
+
+def subtitulos_ia(input_path, out_dir):
+    """Crea el .srt de un video transcribiendo lo que se
+    habla con la IA local (Whisper, 1.23) y lo deja en
+    out_dir/subs.srt — el mismo nombre que la app ya
+    busca en la carpeta de descargas del modo. Devuelve
+    la ruta o None si la IA no está o no se dijo nada.
+    Son subtítulos DE VERDAD: lo que la persona dijo,
+    con sus tiempos. La transcripción queda en caché."""
+    try:
+        import ia_local
+        datos = ia_local.transcribir(input_path)
+        if not datos.get("ok") or not datos.get("segmentos"):
+            return None
+        os.makedirs(out_dir, exist_ok=True)
+        ruta = os.path.join(out_dir, "subs.srt")
+        if ia_local.guardar_srt(datos["segmentos"], ruta):
+            return ruta
+    except Exception:
+        pass
+    return None
 
 
 def make_styled_video(input_path, out_dir, estilo="caricatura", vertical=True,
@@ -3508,7 +3545,7 @@ def detectar_camara(input_path, on_evento=None):
                 try:
                     zona = frame_rgb.crop(
                         (cx, cy, cx + cw, cy + ch))
-                    if _centro_cara_piel(zona) is not None:
+                    if _centro_cara_ia_o_piel(zona) is not None:
                         return True
                 except Exception as e:
                     # 1.22: el fallo de la búsqueda de piel
@@ -3704,6 +3741,22 @@ def _centro_cara_piel(img):
     return (sx / sw / esc, sy / sw / esc)
 
 
+def _centro_cara_ia_o_piel(zona):
+    """(cx, cy) de la cara en la zona (imagen PIL): PRIMERO
+    la IA de verdad (YuNet, 1.23 — reconoce la cara y da
+    su centro exacto); si la IA no está instalada o no ve
+    una cara clara, el tono de piel de siempre (1.16).
+    Nunca lanza error."""
+    try:
+        import ia_local
+        c = ia_local.centro_cara_en_zona(zona)
+        if c is not None:
+            return c
+    except Exception:
+        pass
+    return _centro_cara_piel(zona)
+
+
 def _detectar_cara_en_rect(input_path, rect, carpeta_tmp):
     """(cx, cy) de la cara DENTRO del recuadro de la facecam,
     en coordenadas del video completo; None si no se ve una
@@ -3726,7 +3779,7 @@ def _detectar_cara_en_rect(input_path, rect, carpeta_tmp):
             with Image.open(tmp) as im:
                 zona = im.convert("RGB").crop(
                     (rx, ry, rx + rw, ry + rh))
-            centro = _centro_cara_piel(zona)
+            centro = _centro_cara_ia_o_piel(zona)
         except Exception:
             centro = None
         if centro:
@@ -3779,7 +3832,7 @@ def _centro_cara_en_rect_en(input_path, rect, segundo,
         with Image.open(tmp) as im:
             zona = im.convert("RGB").crop(
                 (rx, ry, rx + rw, ry + rh))
-        centro = _centro_cara_piel(zona)
+        centro = _centro_cara_ia_o_piel(zona)
     except Exception:
         return None
     finally:

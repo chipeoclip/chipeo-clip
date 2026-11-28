@@ -7,8 +7,24 @@ MP4 por capítulo, con voces en español por personaje (edge-tts; respaldo
 Google TTS) y subtítulos grandes estilo podcast con la palabra actual
 resaltada en amarillo.
 
-ESTILO VISUAL (1.16, lo que el dueño aprobó con foto en mano):
-- estilo="realista" (POR DEFECTO): cada línea de diálogo se ilustra
+ESTILO VISUAL (1.23, formato investigado de las Fruti Novelas
+que pegan millones — ver research_notes/fruti-novelas-formatos):
+- estilo="animado" (POR DEFECTO desde 1.23): el capítulo se
+  planifica en 8 escenas de ~8 s (~64 s), gancho con el
+  conflicto en los primeros 3 s, giro al ~60 %, cliffhanger
+  final en silencio con «Continuará…» + pregunta, subtítulos
+  karaoke con la palabra activa en amarillo, una voz fija por
+  personaje y personajes 3D tipo Pixar de cuerpo completo con
+  cabeza de fruta. El MOVIMIENTO es real, con dos vías:
+  (a) si el usuario configura su clave de video en
+  fruti_realista.json, cada escena se genera como CLIP DE
+  VIDEO con IA (boca y gestos del propio generador);
+  (b) sin clave, animación local de marionetas: los personajes
+  (fichas recortadas) se mueven cuadro a cuadro sobre la placa
+  del escenario — entran, gesticulan según la emoción, la boca
+  sigue la envolvente de su voz, hay lágrimas animadas y
+  punch-in en el giro. NADA de foto quieta con zoom.
+- estilo="realista" (motor 1.16, LEGADO): cada línea de diálogo se ilustra
   con una imagen REALISTA tipo render 3D de película (frutas con
   cuerpo, ropa y expresiones, escena con ambiente y luz cálida
   cinematográfica), generada por internet con el proveedor
@@ -637,13 +653,16 @@ def _descargar_bytes(url, timeout=120, datos=None, headers=None):
         return r.read(), r.status
 
 
-def _proveedor_pollinations(prompt, ruta_salida):
+def _proveedor_pollinations(prompt, ruta_salida, semilla=None):
     """Gratis sin clave. Devuelve True si dejó una imagen
     válida en ruta_salida. Respeta el límite gratis (1 imagen
     cada ~45 s): si el servicio pide esperar, espera y
-    reintenta (hasta ~3 esperas)."""
+    reintenta (hasta ~3 esperas). `semilla` permite pedir una
+    variante distinta del mismo prompt (las fichas lo usan
+    cuando una generación sale mala)."""
     import urllib.parse
-    semilla = int(_clave_escena(prompt)[:6], 16) % 100000
+    if semilla is None:
+        semilla = int(_clave_escena(prompt)[:6], 16) % 100000
     url = ("https://image.pollinations.ai/prompt/"
            + urllib.parse.quote(prompt, safe="")
            + f"?width=720&height=1280&nologo=true&seed={semilla}")
@@ -814,9 +833,13 @@ def _subtitulo_foto(img, texto, progreso):
 
 
 # ---------------------------------------------------------------- motor
-def producir_capitulo(guion_texto, salida_mp4, calidad="1080",
-                      titulo="", estilo="realista"):
-    """Produce el MP4 vertical de un capítulo. Devuelve dict con datos."""
+def _producir_capitulo_legado(guion_texto, salida_mp4, calidad="1080",
+                              titulo="", estilo="realista"):
+    """Motor ANTERIOR (1.16): escenas realistas quietas con Ken
+    Burns o dibujo clásico. Queda SOLO como respaldo interno:
+    el dueño rechazó este resultado porque "son imágenes, no
+    se mueve". El motor vigente es producir_capitulo() al
+    final de este archivo (formato investigado, 1.23)."""
     if isinstance(calidad, (tuple, list)):
         W, H = int(calidad[0]), int(calidad[1])
     else:
@@ -1020,6 +1043,1171 @@ def producir_capitulo(guion_texto, salida_mp4, calidad="1080",
     return {"salida": salida_mp4, "ancho": W, "alto": H,
             "duracion_seg": round(dur_total, 2),
             "lineas": len(dialogos)}
+
+
+def main():
+    if len(sys.argv) < 3:
+        print("Uso: python fruti_engine.py <guion.txt> <salida.mp4> "
+              "[1080|2k|4k]")
+        return 2
+    with open(sys.argv[1], encoding="utf-8") as f:
+        guion = f.read()
+    calidad = sys.argv[3] if len(sys.argv) > 3 else "1080"
+    info = producir_capitulo(guion, sys.argv[2], calidad)
+    print(info)
+    return 0
+
+
+# (El arranque como script vive al FINAL del archivo, en el
+# motor 1.23; este bloque era el del motor legado.)
+
+
+# ================================================================
+# MOTOR 1.23 — EL FORMATO INVESTIGADO, TAL CUAL
+# (research_notes/fruti-novelas-formatos-20261128-0926)
+# ================================================================
+# Capítulo de ~64 s: 8 escenas de ~8 s (si el guion trae menos
+# líneas, variante ultracorta de 4 escenas, también del formato).
+# Gancho: el conflicto ya estalló en la escena 1 (primeros 3 s).
+# Giro en la escena del ~60 % con punch-in y golpe musical.
+# Cierre: primer plano en SILENCIO de ~3.5 s con «Continuará…»
+# y pregunta abierta, SIN mostrar la reacción completa.
+# Subtítulos karaoke grandes con la palabra activa en amarillo.
+# Una voz fija por personaje (ficha de voz pegada en cada TTS).
+# Personajes: cuerpo completo, cabeza/cara de su fruta, piel
+# del color de la fruta, un poquito llenitos, 3D tipo Pixar.
+#
+# MOVIMIENTO REAL — dos vías, en este orden por escena:
+# (a) VIDEO IA: si fruti_realista.json trae clave de video
+#     (video_api_key o api_key, video_api_url, video_modelo),
+#     cada escena se pide como CLIP DE VIDEO al generador
+#     (gen.pollinations.ai/video: Veo/Seedance/Wan; la boca y
+#     los gestos los hace el propio generador). Sin clave ese
+#     servicio responde 401: NO hay video IA gratis anónimo.
+# (b) ANIMACIÓN LOCAL de marionetas 2.5D: placa del escenario
+#     SIN personajes + fichas de personaje recortadas que se
+#     mueven cuadro a cuadro (entran a escena, bob de respiro,
+#     gestos por emoción: enojo tiembla y se inclina, llanto
+#     con lágrimas que caen, risa rebota, sorpresa pega un
+#     salto de escala; la BOCA se abre siguiendo la envolvente
+#     real de su voz). No es una foto con zoom: los personajes
+#     se desplazan, rotan y gesticulan en cada cuadro.
+# (c) Si ni la ficha se pudo generar, esa escena cae al
+#     dibujo clásico animado (que también se mueve: boca,
+#     rebote y parpadeo ya existían ahí).
+
+FPS_N = 24               # el formato se exporta fluido (24 fps)
+ESCENAS_OBJETIVO = 8
+ESCENA_SEG = 8.0         # 8 escenas x ~8 s = ~64 s por capítulo
+PAUSA_EN_ESCENA = 0.35
+CLIFF_SEG = 3.5          # silencio final con «Continuará…»
+
+# ---- Fichas de personaje (investigación §3 y §5) -------------
+# Descripción visual EXACTA, copiada palabra por palabra en
+# cada prompt de imagen y de video: así el personaje no cambia
+# de cara entre escenas (el error nº 1 del formato).
+FICHAS_3D = {
+    "FRESA": ("Fresa, the victim heroine: an anthropomorphic "
+              "strawberry woman, full human-like body, slightly "
+              "chubby, glossy red skin with tiny seeds, green "
+              "leafy hair, big expressive eyes, wearing a modest "
+              "elegant dress, one fixed outfit for the whole saga"),
+    "BANANA": ("Banana, the unfaithful heartthrob: an "
+               "anthropomorphic banana man, full human-like body, "
+               "slightly chubby, yellow banana-peel skin with the "
+               "peel falling as hair, wearing an open shirt and "
+               "dark pants, one fixed outfit for the whole saga"),
+    "NARANJA": ("Naranja, the betrayed wife: an anthropomorphic "
+                "orange woman, full human-like body, slightly "
+                "chubby, bright orange skin, curly green leaf "
+                "hair, wearing a pretty floral dress, one fixed "
+                "outfit for the whole saga"),
+    "PIÑA": ("Piña, the rival: an anthropomorphic pineapple "
+             "woman, full human-like body, slightly chubby, "
+             "golden spiky skin, green crown leaves as hair, "
+             "wearing a tropical dress, one fixed outfit for "
+             "the whole saga"),
+    "CEREZA": ("Cereza, the scheming rival: an anthropomorphic "
+               "cherry woman, full human-like body, slightly "
+               "chubby, shiny deep-red skin, a green stem with "
+               "two leaves as hair ornament, wearing a red dress, "
+               "one fixed outfit for the whole saga"),
+    "AGUACATE": ("Aguacate, the rich villain: an anthropomorphic "
+                 "avocado man, full human-like body, slightly "
+                 "chubby, dark green bumpy skin with a lighter "
+                 "green belly, wearing a white suit and gold "
+                 "watch, one fixed outfit for the whole saga"),
+    "UVA": ("Uva, the grandmother keeper of secrets: an "
+            "anthropomorphic grape elderly woman, full "
+            "human-like body, slightly chubby, purple skin, "
+            "curly cluster hair, wearing glasses and a shawl, "
+            "one fixed outfit for the whole saga"),
+    "LIMON": ("Limón, the plotter: an anthropomorphic lemon "
+              "man, full human-like body, slightly chubby, "
+              "bright yellow textured skin, wearing a vest and "
+              "bow tie, one fixed outfit for the whole saga"),
+    "LIMÓN": ("Limón, the plotter: an anthropomorphic lemon "
+              "man, full human-like body, slightly chubby, "
+              "bright yellow textured skin, wearing a vest and "
+              "bow tie, one fixed outfit for the whole saga"),
+    "MANGO": ("Mango, the charming rival: an anthropomorphic "
+              "mango man, full human-like body, slightly chubby, "
+              "orange-yellow gradient skin, wearing a blue suit, "
+              "one fixed outfit for the whole saga"),
+    "COCO": ("Coco, the show host: an anthropomorphic coconut "
+             "man, full human-like body, slightly chubby, brown "
+             "hairy coconut skin, wearing a purple suit and "
+             "holding a microphone, one fixed outfit for the "
+             "whole saga"),
+    "SANDIA": ("Sandía, the mother who hides the family secret: "
+               "an anthropomorphic watermelon woman, full "
+               "human-like body, slightly chubby, green striped "
+               "skin, wearing a house dress and apron, one fixed "
+               "outfit for the whole saga"),
+    "SANDÍA": ("Sandía, the mother who hides the family secret: "
+               "an anthropomorphic watermelon woman, full "
+               "human-like body, slightly chubby, green striped "
+               "skin, wearing a house dress and apron, one fixed "
+               "outfit for the whole saga"),
+    "MANZANA": ("Manzana, the green-apple host: an "
+                "anthropomorphic green apple woman, full "
+                "human-like body, slightly chubby, shiny green "
+                "skin with a brown stem and one leaf, wearing a "
+                "presenter blazer, one fixed outfit for the "
+                "whole saga"),
+    "MELON": ("Melón, the father: an anthropomorphic melon man, "
+              "full human-like body, slightly chubby, green "
+              "striped round skin, wearing a shirt and mustache, "
+              "one fixed outfit for the whole saga"),
+    "MELÓN": ("Melón, the father: an anthropomorphic melon man, "
+              "full human-like body, slightly chubby, green "
+              "striped round skin, wearing a shirt and mustache, "
+              "one fixed outfit for the whole saga"),
+}
+# Boca relativa dentro del recorte del personaje (x, y, ancho),
+# en fracciones del recorte ya recortado por su alfa. Vale para
+# fichas de frente, cuerpo completo: la cabeza va arriba.
+BOCA_REL_DEFECTO = (0.50, 0.165, 0.13)
+OJOS_REL_Y = 0.115
+
+# Voz fija por personaje (ficha de voz, investigación §5):
+# misma voz edge-tts en TODOS los capítulos de la saga.
+VOCES.update({
+    "FRESA": "es-DO-RamonaNeural",     # dominicana, víctima dulce
+    "BANANA": "es-DO-EmilioNeural",    # dominicano, galán
+    "CEREZA": "es-ES-ElviraNeural",
+    "AGUACATE": "es-ES-AlvaroNeural",  # grave, villano rico
+    "UVA": "es-ES-ElviraNeural",
+    "LIMON": "es-MX-JorgeNeural",
+    "LIMÓN": "es-MX-JorgeNeural",
+    "MANGO": "es-MX-JorgeNeural",
+    "COCO": "es-ES-AlvaroNeural",
+    "SANDIA": "es-MX-BeatrizNeural",
+    "SANDÍA": "es-MX-BeatrizNeural",
+    "MANZANA": "es-MX-DaliaNeural",
+})
+_PITCH.update({
+    "CEREZA": 1.22, "AGUACATE": 0.78, "UVA": 1.02,
+    "LIMON": 0.95, "LIMÓN": 0.95, "MANGO": 0.88, "COCO": 0.92,
+    "SANDIA": 1.08, "SANDÍA": 1.08, "MANZANA": 1.12,
+})
+# Descripción de voz que se pega en el prompt de VIDEO IA.
+VOCES_PROMPT = {
+    "FRESA": "young woman, sweet and trembling voice",
+    "BANANA": "man around 30, nervous charming voice",
+    "NARANJA": "adult woman, hurt and dramatic voice",
+    "PIÑA": "adult woman, confident theatrical voice",
+    "CEREZA": "young woman, cold mocking voice",
+    "AGUACATE": "older rich man, deep commanding voice",
+    "UVA": "elderly woman, slow solemn voice",
+    "LIMON": "older man, slow scheming voice",
+    "LIMÓN": "older man, slow scheming voice",
+}
+
+
+def _ficha_desc(personaje):
+    return FICHAS_3D.get(
+        personaje,
+        f"{personaje.title()}, an anthropomorphic "
+        f"{personaje.lower()} fruit character, full human-like "
+        "body, slightly chubby, skin with the color and texture "
+        "of the fruit, one fixed outfit for the whole saga")
+
+
+# ---- Planificación del capítulo (investigación §2 y §10) -----
+def planificar_capitulo(dialogos):
+    """Agrupa las líneas en escenas del formato: hasta 2 por
+    escena, 8 escenas máx. (variante ultracorta de 4 si el
+    guion es corto). Devuelve dict con escenas (índices de
+    línea), cuál es el GIRO (~60 %) y los tiempos objetivo."""
+    n = len(dialogos)
+    n_esc = min(ESCENAS_OBJETIVO, max(1, (n + 1) // 2))
+    escenas = [[] for _ in range(n_esc)]
+    for i in range(n):
+        esc = min(n_esc - 1, i * n_esc // max(1, n))
+        escenas[esc].append(i)
+    # Giro al ~60 % del capítulo (índice de escena, base 0):
+    # en 8 escenas es la escena 5 (índice 4), como la receta;
+    # en la ultracorta de 4, la escena 3 (índice 2).
+    giro = min(n_esc - 2, max(1, int(n_esc * 0.6))) \
+        if n_esc > 2 else None
+    return {"escenas": escenas, "giro": giro, "n_escenas": n_esc}
+
+
+def _emocion_mov(texto):
+    """Emoción de MOVIMIENTO según la línea (para los gestos
+    de la animación local y el prompt de video)."""
+    t = " " + texto.lower() + " "
+    if any(p in t for p in ("llor", "lágrima", "lagrima",
+                            "triste", "perdí", "perdi")):
+        return "llanto"
+    if "jaja" in t or "ja ja" in t or "ríe" in t or "rie " in t:
+        return "risa"
+    if any(p in t for p in (" amor ", "quiero", "beso",
+                            "perdón", "perdon", "corazón",
+                            "corazon")):
+        return "amor"
+    if "!" in texto or "¡" in texto:
+        return "enojo"
+    if "?" in texto:
+        return "sorpresa"
+    return "normal"
+
+
+# ---- Audio: envolvente, música y golpes (investigación §5) ---
+def _envolvente_wav(ruta_wav, n_frames):
+    """RMS por cuadro de video de un wav 16-bit mono, 0..1."""
+    import array
+    import wave
+    try:
+        with wave.open(ruta_wav, "rb") as w:
+            n = w.getnframes()
+            datos = array.array("h")
+            datos.frombytes(w.readframes(n))
+    except Exception:
+        return [0.0] * max(1, n_frames)
+    if not len(datos) or n_frames <= 0:
+        return [0.0] * max(1, n_frames)
+    env = []
+    for f in range(n_frames):
+        a = int(f * len(datos) / n_frames)
+        b = max(a + 1, int((f + 1) * len(datos) / n_frames))
+        seg = datos[a:b]
+        rms = math.sqrt(sum(int(s) * int(s) for s in seg)
+                        / max(1, len(seg))) / 32768.0
+        env.append(min(1.0, rms * 2.6))
+    # suavizar (media móvil de 3)
+    sua = []
+    for i, v in enumerate(env):
+        vec = env[max(0, i - 1):i + 2]
+        sua.append(sum(vec) / len(vec))
+    return sua
+
+
+def _escribir_wav(ruta, muestras, rate=44100):
+    import array
+    import wave
+    datos = array.array("h")
+    datos.fromlist([max(-32767, min(32767, int(m))) for m in muestras])
+    with wave.open(ruta, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(datos.tobytes())
+
+
+_SIN_TABLA = [math.sin(2 * math.pi * i / 2048.0) for i in range(2048)]
+
+
+def _tono(freq, t):
+    return _SIN_TABLA[int((freq * t) % 1.0 * 2048) % 2048]
+
+
+def _musica_novela(ruta, dur_seg):
+    """Fondo suave de novela sintetizado en casa (arpegios
+    Am–F–C–G con pad), como pide el formato: bajito bajo el
+    diálogo. Sin derechos de autor: son tonos generados."""
+    rate = 44100
+    acordes = [(220.0, 261.63, 329.63), (174.61, 220.0, 261.63),
+               (130.81, 164.81, 196.0), (196.0, 246.94, 293.66)]
+    paso = 0.42
+    n = int(dur_seg * rate)
+    muestras = [0.0] * n
+    idx_nota = 0
+    t0 = 0.0
+    while t0 < dur_seg:
+        ac = acordes[(idx_nota // 3) % len(acordes)]
+        freq = ac[idx_nota % 3] * (2 if idx_nota % 6 >= 3 else 1)
+        ini = int(t0 * rate)
+        largo = int(paso * 1.8 * rate)
+        for j in range(largo):
+            pos = ini + j
+            if pos >= n:
+                break
+            env = math.sin(math.pi * j / largo) ** 1.5
+            muestras[pos] += 5200 * env * _tono(freq, j / rate)
+        idx_nota += 1
+        t0 += paso
+    # pad grave de cada acorde, muy suave
+    for pos in range(n):
+        t = pos / rate
+        ac = acordes[int(t / (paso * 3)) % len(acordes)]
+        muestras[pos] += 900 * _tono(ac[0] / 2, t)
+    fundido = int(0.8 * rate)
+    for i in range(min(fundido, n)):
+        muestras[i] *= i / fundido
+        muestras[n - 1 - i] *= i / fundido
+    _escribir_wav(ruta, muestras, rate)
+
+
+def _golpe_dramatico(ruta):
+    """Sting de telenovela (0.8 s): racimo disonante que cae.
+    Se pone en el giro y en el cliffhanger (investigación §5)."""
+    rate = 44100
+    n = int(0.8 * rate)
+    muestras = []
+    for i in range(n):
+        t = i / rate
+        env = math.exp(-4.5 * t)
+        v = sum(_tono(f, t) for f in (466.16, 622.25, 739.99))
+        muestras.append(9000 * env * v / 3.0)
+    _escribir_wav(ruta, muestras, rate)
+
+
+def _silencio_wav(ruta, dur_seg):
+    subprocess.run([_ffmpeg(), "-y", "-v", "error", "-f", "lavfi",
+                    "-i", "anullsrc=r=44100:cl=mono", "-t",
+                    f"{max(0.05, dur_seg):.3f}", ruta], check=True)
+
+
+def _armar_audio_formato(segmentos, plan, tmp):
+    """Arma la pista completa del formato: voces con los
+    tiempos del plan (cada escena dura lo suyo, con su relleno
+    de reacción), música bajita debajo y sting en el giro y
+    en el cliffhanger. Devuelve (ruta_wav, lineas_t, total)."""
+    piezas = []          # (ruta, dur) en orden
+    lineas_t = []        # (personaje, texto, t_ini, dur, wav)
+    t = 0.0
+    giro_t = None
+    for ei, indices in enumerate(plan["escenas"]):
+        ini_escena = t
+        if ei == plan.get("giro"):
+            giro_t = t
+        for li in indices:
+            personaje, texto, dur, wav = segmentos[li]
+            piezas.append((wav, dur))
+            lineas_t.append((personaje, texto, t, dur, wav))
+            t += dur
+            piezas.append((None, PAUSA_EN_ESCENA))
+            t += PAUSA_EN_ESCENA
+        # relleno de reacción hasta la duración de la escena
+        objetivo = ESCENA_SEG
+        if ei == len(plan["escenas"]) - 1:
+            objetivo = max(objetivo, (t - ini_escena) + CLIFF_SEG)
+        relleno = objetivo - (t - ini_escena)
+        if relleno > 0.05:
+            piezas.append((None, relleno))
+            t += relleno
+    total = t
+    cliff_t = total - CLIFF_SEG
+    # concatenar piezas (silencios generados por duración)
+    lista = os.path.join(tmp, "lista_formato.txt")
+    sil_cache = {}
+    with open(lista, "w", encoding="utf-8") as f:
+        for ruta, dur in piezas:
+            if ruta is None:
+                clave = round(dur, 2)
+                if clave not in sil_cache:
+                    r = os.path.join(tmp, f"sil_{clave}.wav")
+                    _silencio_wav(r, dur)
+                    sil_cache[clave] = r
+                ruta = sil_cache[clave]
+            f.write(f"file '{ruta}'\n")
+    voz = os.path.join(tmp, "voz_formato.wav")
+    subprocess.run([_ffmpeg(), "-y", "-v", "error", "-f", "concat",
+                    "-safe", "0", "-i", lista, "-c", "copy", voz],
+                   check=True)
+    musica = os.path.join(tmp, "musica.wav")
+    _musica_novela(musica, total)
+    golpe = os.path.join(tmp, "sting.wav")
+    _golpe_dramatico(golpe)
+    # mezcla: voz manda; música a -20 dB aprox; stings con delay
+    entradas = ["-i", voz, "-i", musica]
+    filtros = ["[1:a]volume=0.14[mus]"]
+    partes = ["[0:a]", "[mus]"]
+    n_in = 2
+    for momento, vol in ((giro_t, 0.55), (cliff_t, 0.5)):
+        if momento is None:
+            continue
+        entradas += ["-i", golpe]
+        ms = int(momento * 1000)
+        filtros.append(
+            f"[{n_in}:a]adelay={ms}|{ms},volume={vol}[s{n_in}]")
+        partes.append(f"[s{n_in}]")
+        n_in += 1
+    filtros.append(
+        "".join(partes) + f"amix=inputs={len(partes)}:"
+        "duration=first:dropout_transition=0,"
+        "volume=1.6,alimiter=limit=0.94[a]")
+    salida = os.path.join(tmp, "audio_formato.wav")
+    subprocess.run([_ffmpeg(), "-y", "-v", "error", *entradas,
+                    "-filter_complex", ";".join(filtros),
+                    "-map", "[a]", "-t", f"{total:.2f}", salida],
+                   check=True)
+    return salida, lineas_t, total, giro_t, cliff_t
+
+
+# ---- Placas y fichas (imágenes base de la animación) ----------
+def _dir_fichas():
+    d = os.path.join(os.path.expanduser("~"), "ChipeoClip",
+                     "fruti_fichas")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _dir_placas():
+    d = os.path.join(os.path.expanduser("~"), "ChipeoClip",
+                     "fruti_placas")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def prompt_placa(texto_escena):
+    """Placa del escenario SIN personajes (la animación pone
+    los personajes encima, moviéndose)."""
+    return ("Photorealistic 3D animated movie background plate, "
+            "Pixar style, cinematic warm lighting, vertical "
+            f"composition: {_escenario_3d(texto_escena)}, EMPTY "
+            "scene, absolutely no characters, no people, no "
+            "fruit characters, no text, no letters")
+
+
+def _pedir_imagen(prompt, ruta, intentos=3, semilla=None):
+    """Pide una imagen al proveedor gratuito con reintentos:
+    su cola a veces devuelve «espera» y a la siguiente entra.
+    Devuelve True si el archivo quedó en disco."""
+    for i in range(intentos):
+        if os.path.isfile(ruta):
+            return True
+        # primero la vía con clave del usuario (modelos buenos);
+        # si no hay clave o falla, la gratuita anónima
+        if _proveedor_imagen_gen(prompt, ruta):
+            return True
+        _proveedor_pollinations(prompt, ruta, semilla=semilla)
+        if os.path.isfile(ruta):
+            return True
+        if i < intentos - 1:
+            time.sleep(12)
+    return os.path.isfile(ruta)
+
+
+def obtener_placa(texto_escena, W, H):
+    """La placa del escenario a WxH, o None si no se pudo."""
+    prompt = prompt_placa(texto_escena)
+    ruta = os.path.join(_dir_placas(),
+                        "placa_" + _clave_escena(prompt) + ".jpg")
+    if not os.path.isfile(ruta):
+        _pedir_imagen(prompt, ruta)
+    if not os.path.isfile(ruta):
+        return None
+    try:
+        with Image.open(ruta) as img:
+            return _cover_escena(img, W, H)
+    except Exception:
+        return None
+
+
+# Fruta y ropa en corto, para el prompt de ficha: el modelo
+# gratuito anónimo (sana) es pequeño y con prompts largos se
+# pierde — devuelve montones de frutas sin cuerpo. El prompt
+# corto y directo le funciona mejor; la descripción larga de
+# FICHAS_3D queda para los modelos buenos (con clave) y para
+# los prompts de video/escena, que sí la aprovechan.
+FICHAS_CORTAS = {
+    "FRESA": ("strawberry", "a pretty dress"),
+    "BANANA": ("banana", "an open shirt and dark pants"),
+    "NARANJA": ("orange", "a floral dress"),
+    "PIÑA": ("pineapple", "a tropical dress"),
+    "CEREZA": ("cherry", "a red dress"),
+    "AGUACATE": ("avocado", "a white suit"),
+    "UVA": ("grape", "glasses and a shawl"),
+    "LIMON": ("lemon", "a vest and a bow tie"),
+    "LIMÓN": ("lemon", "a vest and a bow tie"),
+    "MANGO": ("mango", "a blue suit"),
+    "COCO": ("coconut", "a purple suit"),
+    "SANDIA": ("watermelon", "a house dress and apron"),
+    "SANDÍA": ("watermelon", "a house dress and apron"),
+    "MANZANA": ("green apple", "a presenter blazer"),
+    "MELON": ("melon", "a shirt"),
+    "MELÓN": ("melon", "a shirt"),
+}
+
+
+def prompt_ficha(personaje):
+    """La ficha del personaje (investigación §3/§10): cuerpo
+    completo, de frente, fondo blanco puro para recortarlo,
+    expresión neutra, la MISMA descripción en toda la saga.
+    La cabeza se pide como LA FRUTA GIGANTE: con redacción
+    suave el modelo dibuja una persona humana, que es justo
+    lo que el dueño rechazó."""
+    fruta, ropa = FICHAS_CORTAS.get(
+        personaje, (personaje.lower(), "nice clothes"))
+    return (f"Cute 3D Pixar character: a {fruta} character "
+            f"whose HEAD IS A GIANT {fruta.upper()} with a cute "
+            f"face on the fruit, chubby human-like body wearing "
+            f"{ropa}, full body front view standing, arms at "
+            "the sides, solid pure white background, character "
+            "design sheet, no text")
+
+
+def _recortar_fondo_blanco(img):
+    """Quita el fondo de la ficha y devuelve el RGBA del
+    personaje recortado por su silueta. El fondo se detecta
+    por el COLOR DE LAS ESQUINAS (blanco, gris de estudio o
+    el que haya salido) y el alfa es la distancia de color a
+    ese fondo, con curva suave y un pelín de desenfoque:
+    funciona aunque el generador no dé blanco puro."""
+    from PIL import ImageFilter
+    rgb = img.convert("RGB")
+    w, h = rgb.size
+    esquinas = [rgb.getpixel((4, 4)), rgb.getpixel((w - 5, 4)),
+                rgb.getpixel((4, h - 5)),
+                rgb.getpixel((w - 5, h - 5))]
+    fondo = tuple(sorted(c[i] for c in esquinas)[1]
+                  for i in range(3))
+    px = rgb.load()
+    alfa = Image.new("L", (w, h), 0)
+    pa = alfa.load()
+    for y in range(h):
+        for x in range(w):
+            r, g, b = px[x, y]
+            dist = max(abs(r - fondo[0]), abs(g - fondo[1]),
+                       abs(b - fondo[2]))
+            a = (dist - 18) / (95 - 18)
+            pa[x, y] = max(0, min(255, int(a * 255)))
+    alfa = alfa.filter(ImageFilter.GaussianBlur(1.2))
+    rgba = rgb.convert("RGBA")
+    rgba.putalpha(alfa)
+    caja = alfa.getbbox()
+    if caja:
+        rgba = rgba.crop(caja)
+    return rgba
+
+
+def _proveedor_imagen_gen(prompt, ruta_salida):
+    """Imágenes por la cuenta del usuario (gen.pollinations.ai
+    con su clave, modelos buenos: z-image, flux, gptimage…).
+    Es la vía de CALIDAD para fichas y placas cuando el
+    usuario configuró su clave en fruti_realista.json
+    (api_key / video_api_key e imagen_modelo opcional)."""
+    import urllib.parse
+    cfg = _config_realista()
+    clave = cfg.get("api_key") or cfg.get("video_api_key") or ""
+    if not clave:
+        return False
+    base = (cfg.get("video_api_url")
+            or "https://gen.pollinations.ai").rstrip("/")
+    modelo = cfg.get("imagen_modelo") or "z-image"
+    url = (base + "/image/" + urllib.parse.quote(prompt, safe="")
+           + f"?model={modelo}&width=720&height=1280")
+    try:
+        datos, _st = _descargar_bytes(
+            url, timeout=300,
+            headers={"Authorization": f"Bearer {clave}"})
+    except Exception:
+        return False
+    if datos[:2] == b"\xff\xd8" or datos[:8].startswith(b"\x89PNG"):
+        with open(ruta_salida, "wb") as f:
+            f.write(datos)
+        return True
+    return False
+
+
+def _recorte_valido(recorte):
+    """Un recorte sirve si el fondo SÍ se pudo quitar: al
+    menos 10 % de píxeles transparentes y la silueta no ocupa
+    todo el cuadro (si ocupa todo, no había fondo blanco y
+    la «ficha» es una foto cualquiera)."""
+    try:
+        alfa = recorte.split()[3]
+        hist = alfa.histogram()
+        total = recorte.width * recorte.height
+        transparentes = sum(hist[:41]) / max(1, total)
+        return transparentes >= 0.10
+    except Exception:
+        return False
+
+
+def obtener_ficha(personaje):
+    """El recorte RGBA del personaje (cuerpo completo), o
+    None si ninguna generación sirvió. El modelo gratis a
+    veces ignora el fondo blanco o dibuja otra cosa: se
+    prueban hasta 3 semillas y solo se acepta un recorte
+    válido; la caché lleva la clave del prompt para que un
+    cambio de redacción invalide las fichas viejas."""
+    prompt = prompt_ficha(personaje)
+    clave = _clave_escena(prompt)
+    ruta_png = os.path.join(
+        _dir_fichas(),
+        "ficha_" + personaje.lower() + "_" + clave[:8] + ".png")
+    if os.path.isfile(ruta_png):
+        try:
+            return Image.open(ruta_png).convert("RGBA")
+        except Exception:
+            pass
+    semilla0 = int(clave[:6], 16) % 100000
+    for intento in range(3):
+        ruta_jpg = os.path.join(
+            _dir_fichas(),
+            f"ficha_{clave}_{intento}.jpg")
+        if not os.path.isfile(ruta_jpg):
+            # intentos=1 por semilla: el proveedor ya reintenta
+            # por dentro, y si su cola gratis está caída, la
+            # escena debe caer al respaldo sin colgar el capítulo
+            _pedir_imagen(prompt, ruta_jpg, intentos=1,
+                          semilla=semilla0 + intento * 7919)
+        if not os.path.isfile(ruta_jpg):
+            continue
+        try:
+            with Image.open(ruta_jpg) as img:
+                recorte = _recortar_fondo_blanco(img)
+        except Exception:
+            continue
+        if recorte.width < 40 or recorte.height < 40:
+            continue
+        if not _recorte_valido(recorte):
+            continue
+        try:
+            recorte.save(ruta_png)
+        except Exception:
+            pass
+        return recorte
+    return None
+
+
+# ---- Vía (a): clips de VIDEO IA por escena --------------------
+def _config_video():
+    """Clave de video del usuario (fruti_realista.json):
+    {"video_api_key": "...", "video_api_url":
+     "https://gen.pollinations.ai", "video_modelo": "wan-fast"}
+    Sin clave no hay video IA: el servicio responde 401."""
+    cfg = _config_realista()
+    clave = cfg.get("video_api_key") or cfg.get("api_key") or ""
+    return {
+        "clave": clave,
+        "url": (cfg.get("video_api_url")
+                or "https://gen.pollinations.ai").rstrip("/"),
+        "modelo": cfg.get("video_modelo") or "wan-fast",
+    }
+
+
+def prompt_clip_video(personajes_escena, lineas, texto_escena):
+    """Prompt del clip de UNA escena (investigación §10.7):
+    fichas palabra por palabra, acción lenta y estable,
+    diálogo entre comillas con su voz, y el cierre literal
+    «sin subtítulos, sin música, sin texto»."""
+    descs = "; ".join(_ficha_desc(p) for p in personajes_escena)
+    dialogo = " ".join(
+        f'{p} says in Spanish, '
+        f'{VOCES_PROMPT.get(p, "natural voice")}: "{t}"'
+        for p, t in lineas)
+    return ("3D Pixar style animated soap opera scene, vertical "
+            f"9:16, in {_escenario_3d(texto_escena)}: {descs}. "
+            "The characters act the scene with expressive faces, "
+            "moving mouths in sync with the dialogue, natural "
+            f"gestures, slow and stable camera, knees-up framing. "
+            f"{dialogo}. No subtitles, no music, no on-screen "
+            "text, no letters.")
+
+
+def _proveedor_video(prompt, ruta_salida, dur_seg):
+    """Pide UN clip de video al generador configurado.
+    Devuelve True si dejó un MP4 válido en ruta_salida."""
+    import urllib.parse
+    cfg = _config_video()
+    if not cfg["clave"]:
+        return False
+    dur = max(4, min(10, int(round(dur_seg))))
+    url = (cfg["url"] + "/video/"
+           + urllib.parse.quote(prompt, safe="")
+           + f"?model={cfg['modelo']}&duration={dur}"
+             "&aspectRatio=9:16&audio=false")
+    try:
+        datos, _st = _descargar_bytes(
+            url, timeout=600,
+            headers={"Authorization": f"Bearer {cfg['clave']}"})
+    except Exception:
+        return False
+    if len(datos) > 50000 and b"ftyp" in datos[:16]:
+        with open(ruta_salida, "wb") as f:
+            f.write(datos)
+        return True
+    return False
+
+
+def obtener_clip_video(ei, personajes_escena, lineas,
+                       texto_escena, dur_seg):
+    """El clip de video IA de la escena, con caché, o None."""
+    prompt = prompt_clip_video(personajes_escena, lineas,
+                               texto_escena)
+    d = os.path.join(os.path.expanduser("~"), "ChipeoClip",
+                     "fruti_clips_video")
+    os.makedirs(d, exist_ok=True)
+    ruta = os.path.join(d, "clip_" + _clave_escena(prompt)
+                        + ".mp4")
+    if os.path.isfile(ruta):
+        return ruta
+    if _proveedor_video(prompt, ruta, dur_seg):
+        return ruta
+    return None
+
+
+# ---- Rótulos y subtítulos del formato -------------------------
+def _rotulo_superior(img, serie, parte):
+    W, H = img.size
+    k = W / 1080.0
+    d = ImageDraw.Draw(img, "RGBA")
+    fuente = _fuente(40 * k)
+    texto = f"{serie} · Parte {parte}"
+    ancho = d.textlength(texto, font=fuente)
+    x0 = (W - ancho) / 2 - 22 * k
+    d.rounded_rectangle([x0, 26 * k, x0 + ancho + 44 * k,
+                         26 * k + 64 * k], radius=int(30 * k),
+                        fill=(0, 0, 0, 130))
+    d.text(((W - ancho) / 2, 34 * k), texto, font=fuente,
+           fill=(255, 240, 200))
+
+
+def _overlay_formato(img, t_abs, ctx):
+    """Lo que va ENCIMA de cualquier escena (venga de video IA
+    o de la animación local): rótulo fijo de la serie, karaoke
+    de la línea activa y, en el cliffhanger, el oscurecido con
+    «Continuará…» + pregunta (sin mostrar la reacción)."""
+    _rotulo_superior(img, ctx["serie"], ctx["parte"])
+    if t_abs >= ctx["cliff_t"] + 0.3:
+        from PIL import ImageEnhance
+        img.paste(ImageEnhance.Brightness(img).enhance(0.45),
+                  (0, 0))
+        W, H = img.size
+        k = W / 1080.0
+        d = ImageDraw.Draw(img, "RGBA")
+        fuente_fin = _fuente(105 * k)
+        texto_fin = "Continuará…"
+        ancho_fin = d.textlength(texto_fin, font=fuente_fin)
+        d.text(((W - ancho_fin) / 2, H * 0.42), texto_fin,
+               font=fuente_fin, fill=(255, 225, 120))
+        fuente_p = _fuente(52 * k)
+        preg = ctx["pregunta"]
+        ancho_p = d.textlength(preg, font=fuente_p)
+        d.text(((W - ancho_p) / 2, H * 0.42 + 150 * k), preg,
+               font=fuente_p, fill=(255, 255, 255))
+        return
+    for personaje, texto, ini, dur, _wav in ctx["lineas_t"]:
+        if ini <= t_abs < ini + dur:
+            _subtitulo_foto(img, texto,
+                            (t_abs - ini) / dur if dur else 0.0)
+            break
+
+
+def _args_encoder():
+    try:
+        from clip_engine import args_encoder as _ae
+        return _ae(18)
+    except Exception:
+        return ["-c:v", "libx264", "-preset", "veryfast",
+                "-crf", "18"]
+
+
+def _abrir_encoder(ruta_seg, W, H):
+    cmd = [_ffmpeg(), "-y", "-v", "error", "-f", "rawvideo",
+           "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r",
+           str(FPS_N), "-i", "-", *_args_encoder(),
+           "-pix_fmt", "yuv420p", "-an", ruta_seg]
+    return subprocess.Popen(cmd, stdin=subprocess.PIPE)
+
+
+# ---- Vía (a): segmento desde un clip de video IA --------------
+def _segmento_desde_clip(clip, ruta_seg, W, H, dur_seg, ini_abs,
+                         ctx):
+    """Decodifica el clip (en bucle si es más corto que la
+    escena), le quema rótulo + karaoke y lo deja como segmento
+    de la escena. El movimiento es el del propio generador."""
+    n_frames = int(dur_seg * FPS_N)
+    dec = subprocess.Popen(
+        [_ffmpeg(), "-v", "error", "-stream_loop", "-1", "-i",
+         clip, "-vf",
+         f"scale={W}:{H}:force_original_aspect_ratio=increase,"
+         f"crop={W}:{H},fps={FPS_N}",
+         "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        stdout=subprocess.PIPE)
+    enc = _abrir_encoder(ruta_seg, W, H)
+    tam = W * H * 3
+    try:
+        for f in range(n_frames):
+            datos = dec.stdout.read(tam)
+            if len(datos) < tam:
+                break
+            img = Image.frombytes("RGB", (W, H), datos)
+            _overlay_formato(img, ini_abs + f / FPS_N, ctx)
+            enc.stdin.write(img.tobytes())
+    finally:
+        try:
+            dec.stdout.close()
+        except Exception:
+            pass
+        dec.wait()
+        enc.stdin.close()
+        enc.wait()
+    return enc.returncode == 0 and os.path.isfile(ruta_seg)
+
+
+# ---- Vía (b): animación local de marionetas 2.5D --------------
+def _preparar_variante(recorte, alto_px):
+    escala = alto_px / recorte.height
+    return recorte.resize(
+        (max(2, int(recorte.width * escala)), int(alto_px)),
+        Image.LANCZOS)
+
+
+def _dibujar_boca(img, cx, cy, ancho, apertura):
+    """Boca animada: se abre según la envolvente de la voz
+    (apertura 0..1). Oscura con lengua, como en los hits."""
+    if apertura < 0.03:
+        alto = max(2.0, ancho * 0.03)
+    else:
+        alto = ancho * (0.06 + 0.30 * apertura)
+    d = ImageDraw.Draw(img, "RGBA")
+    d.ellipse([cx - ancho / 2, cy - alto / 2, cx + ancho / 2,
+               cy + alto / 2], fill=(80, 20, 25, 255),
+              outline=(40, 10, 10, 255))
+    if apertura > 0.25:
+        d.ellipse([cx - ancho * 0.28, cy + alto * 0.08,
+                   cx + ancho * 0.28, cy + alto / 2],
+                  fill=(225, 105, 115, 255))
+
+
+def _dibujar_lagrimas(img, cx_ojos, cy_ojos, sep, t_rel, k):
+    """Lágrimas que CAEN de verdad: dos gotas por ojo bajando
+    en ciclo mientras dura la línea de llanto."""
+    d = ImageDraw.Draw(img, "RGBA")
+    for s in (-1, 1):
+        for fase in (0.0, 0.5):
+            ciclo = (t_rel * 1.4 + fase) % 1.0
+            x = cx_ojos + s * sep
+            y = cy_ojos + ciclo * 95 * k
+            r = (7 - 3 * ciclo) * k
+            alfa = int(215 * (1.0 - ciclo * 0.6))
+            d.ellipse([x - r, y - r * 1.35, x + r, y + r * 1.35],
+                      fill=(150, 205, 255, alfa))
+
+
+def _segmento_marioneta(ruta_seg, W, H, placa, reparto, lineas,
+                        ini_abs, dur_seg, ctx, es_giro):
+    """reparto: {personaje: recorte RGBA}. lineas: lista de
+    (personaje, texto, t_ini_rel, dur, env[]). Los personajes
+    se MUEVEN: entran, respiran, gesticulan por emoción y la
+    boca sigue la voz. La placa solo se desplaza un pelín
+    (parallax de fondo, no es el movimiento principal)."""
+    k = W / 1080.0
+    n_frames = int(dur_seg * FPS_N)
+    if placa is None:
+        placa = _fondo(W, H)
+    placa_g = placa.resize((int(W * 1.05), int(H * 1.05)),
+                           Image.LANCZOS)
+    # variantes por personaje: grande (hablando) y normal
+    variantes = {}
+    for p, rec in reparto.items():
+        variantes[p] = {
+            "grande": _preparar_variante(rec, int(H * 0.80)),
+            "normal": _preparar_variante(rec, int(H * 0.63)),
+        }
+    orden = list(reparto.keys())
+    enc = _abrir_encoder(ruta_seg, W, H)
+    try:
+        for f in range(n_frames):
+            t_rel = f / FPS_N
+            t_abs = ini_abs + t_rel
+            en_cliff = t_abs >= ctx["cliff_t"]
+            # fondo con parallax mínimo (2 % en toda la escena)
+            px = int((placa_g.width - W) * (0.3 + 0.4
+                                            * t_rel / max(1e-6, dur_seg)))
+            py = int((placa_g.height - H) * 0.4)
+            img = placa_g.crop((px, py, px + W, py + H)).copy()
+            # quién habla ahora
+            hablante = None
+            env_act = 0.0
+            emocion_act = "normal"
+            t_linea = 0.0
+            for (p, texto, ini, dur, env) in lineas:
+                if ini <= t_rel < ini + dur:
+                    hablante = p
+                    t_linea = t_rel - ini
+                    idx = min(len(env) - 1, int(t_linea * FPS_N))
+                    env_act = env[idx] if env else 0.0
+                    emocion_act = _emocion_mov(texto)
+                    break
+            # posiciones: hablante al centro y grande; el resto
+            # a los lados, más chicos (máx. 3, como el formato)
+            puestos = {}
+            otros = [p for p in orden if p != hablante]
+            if hablante:
+                puestos[hablante] = (0.50, "grande")
+            lados = [(0.17, "normal"), (0.83, "normal")]
+            for p, (lx, tam) in zip(otros, lados):
+                puestos[p] = (lx, tam)
+            if not hablante and orden:
+                puestos[orden[0]] = (0.50, "grande")
+                for p, (lx, tam) in zip(orden[1:], lados):
+                    puestos[p] = (lx, tam)
+            # dibujar primero los de los lados, el centro encima
+            for p in sorted(puestos, key=lambda x:
+                            0 if puestos[x][1] == "normal" else 1):
+                cx_frac, tam = puestos[p]
+                var = variantes[p][tam]
+                vw, vh = var.size
+                fase = (len(p) % 5) * 0.7
+                # entrada a escena: se desliza desde su lado
+                entrada = min(1.0, t_rel / 0.7)
+                entrada = 1.0 - (1.0 - entrada) ** 2
+                dx_entrada = (1.0 - entrada) * (90 if cx_frac < 0.5
+                                                else -90) * k
+                if cx_frac == 0.5:
+                    dx_entrada = 0.0
+                es_hablante = (p == hablante)
+                bob = math.sin(t_rel * (4.4 if es_hablante
+                                        else 1.7) + fase) \
+                    * (7 if es_hablante else 4) * k
+                tilt = math.sin(t_rel * 1.3 + fase) * 1.0
+                dx = dx_entrada
+                dy = bob
+                if es_hablante and not en_cliff:
+                    if emocion_act == "enojo":
+                        tilt = 3.0 * math.sin(t_rel * 2.2)
+                        dx += math.sin(t_linea * 28.0) * 3.0 * k \
+                            * max(0.0, 1.0 - t_linea)
+                        dy += 3 * k
+                    elif emocion_act == "llanto":
+                        dx += math.sin(t_linea * 24.0) * 2.0 * k
+                        dy += 9 * k
+                    elif emocion_act == "risa":
+                        dy -= abs(math.sin(t_linea * 6.0)) * 15 * k
+                        tilt = math.sin(t_linea * 6.0) * 3.0
+                    elif emocion_act == "sorpresa" and t_linea < 0.22:
+                        dy -= 16 * k * (1.0 - t_linea / 0.22)
+                    elif emocion_act == "amor":
+                        tilt = math.sin(t_rel * 1.8 + fase) * 2.6
+                cx = cx_frac * W + dx
+                base_y = H * 0.985 + dy
+                pieza = var
+                if tilt:
+                    pieza = var.rotate(tilt, resample=Image.BICUBIC,
+                                       center=(var.width / 2,
+                                               var.height * 0.85))
+                x0 = int(cx - pieza.width / 2)
+                y0 = int(base_y - pieza.height)
+                img.paste(pieza, (x0, y0), pieza)
+                if es_hablante and not en_cliff:
+                    bx, by, bw_frac = BOCA_REL_DEFECTO
+                    boca_cx = x0 + pieza.width * bx
+                    boca_cy = y0 + pieza.height * by
+                    _dibujar_boca(img, boca_cx, boca_cy,
+                                  pieza.width * bw_frac, env_act)
+                    if emocion_act == "llanto":
+                        _dibujar_lagrimas(
+                            img, boca_cx,
+                            y0 + pieza.height * OJOS_REL_Y,
+                            pieza.width * 0.085, t_linea, k)
+            # punch-in del GIRO: zoom rápido al entrar la escena
+            if es_giro and t_rel < 0.30:
+                z = 1.0 + 0.10 * (t_rel / 0.30)
+                nw, nh = int(W * z), int(H * z)
+                img = img.resize((nw, nh), Image.LANCZOS).crop(
+                    ((nw - W) // 2, (nh - H) // 2,
+                     (nw - W) // 2 + W, (nh - H) // 2 + H))
+            _overlay_formato(img, t_abs, ctx)
+            enc.stdin.write(img.tobytes())
+    finally:
+        enc.stdin.close()
+        enc.wait()
+    return enc.returncode == 0 and os.path.isfile(ruta_seg)
+
+
+# ---- Vía (c): segmento clásico animado (último respaldo) ------
+def _segmento_clasico(ruta_seg, W, H, personajes, lineas,
+                      ini_abs, dur_seg, ctx):
+    k = W / 1080.0
+    n_frames = int(dur_seg * FPS_N)
+    fondo = _fondo(W, H)
+    enc = _abrir_encoder(ruta_seg, W, H)
+    try:
+        for f in range(n_frames):
+            t_rel = f / FPS_N
+            img = fondo.copy()
+            hablante = None
+            for (p, _t, ini, dur, _e) in lineas:
+                if ini <= t_rel < ini + dur:
+                    hablante = p
+                    break
+            visibles = ([hablante] if hablante else []) \
+                + [p for p in personajes if p != hablante][:2]
+            posiciones = {1: [(0.50, 0.47)],
+                          2: [(0.30, 0.47), (0.72, 0.47)],
+                          3: [(0.20, 0.47), (0.50, 0.44),
+                              (0.80, 0.47)]}
+            pos = posiciones[max(1, len(visibles))]
+            for (px, py), nombre_p in zip(pos, visibles):
+                es = (nombre_p == hablante)
+                r = (165 if es else 130) * k
+                rebote = math.sin(t_rel * (4.2 if es else 2.0)
+                                  + len(nombre_p)) \
+                    * (9 if es else 5) * k
+                parpadeo = (int(t_rel * 2 + len(nombre_p)) % 7 == 0)
+                _dibujar_personaje(img, nombre_p, px * W,
+                                   py * H + rebote, r, es, t_rel,
+                                   parpadeo)
+            _overlay_formato(img, ini_abs + t_rel, ctx)
+            enc.stdin.write(img.tobytes())
+    finally:
+        enc.stdin.close()
+        enc.wait()
+    return enc.returncode == 0 and os.path.isfile(ruta_seg)
+
+
+# ---- Motor vigente (1.23) --------------------------------------
+def producir_capitulo(guion_texto, salida_mp4, calidad="1080",
+                      titulo="", estilo="animado", parte=1,
+                      pregunta_final=None, serie="FRUTI NOVELA"):
+    """Produce el capítulo en el FORMATO INVESTIGADO.
+
+    estilo="animado" (defecto): 8 escenas x ~8 s, gancho en
+    los primeros 3 s, giro al ~60 %, cliffhanger en silencio
+    con «Continuará…», karaoke amarillo, voces fijas y
+    movimiento real (video IA si hay clave configurada;
+    si no, animación local de marionetas 2.5D).
+    estilo="realista"/"clasico": motor legado 1.16 (respaldo).
+    Devuelve dict con datos, incl. "movimiento" por escena.
+    """
+    if estilo in ("realista", "clasico"):
+        return _producir_capitulo_legado(
+            guion_texto, salida_mp4, calidad=calidad,
+            titulo=titulo, estilo=estilo)
+    if isinstance(calidad, (tuple, list)):
+        W, H = int(calidad[0]), int(calidad[1])
+    else:
+        W, H = CALIDADES[str(calidad).lower()]
+    titulo_guion, dialogos = parse_guion(guion_texto)
+    if not dialogos:
+        raise ValueError("El guion no tiene líneas "
+                         "'PERSONAJE: diálogo'.")
+    titulo = titulo or titulo_guion
+    plan = planificar_capitulo(dialogos)
+    pregunta = (pregunta_final or "¿QUÉ PASARÁ AHORA?").strip()
+
+    with tempfile.TemporaryDirectory(prefix="fruti23_") as tmp:
+        segmentos = generar_voces(dialogos, tmp)
+        (audio, lineas_t, total, giro_t,
+         cliff_t) = _armar_audio_formato(segmentos, plan, tmp)
+        ctx = {"serie": serie, "parte": parte,
+               "pregunta": pregunta, "cliff_t": cliff_t,
+               "lineas_t": lineas_t}
+        # tiempos de cada escena (inicio y duración reales)
+        esc_tiempos = []
+        t_acum = 0.0
+        # recalcular igual que _armar_audio_formato
+        for ei, indices in enumerate(plan["escenas"]):
+            ini = t_acum
+            dur_lineas = sum(
+                segmentos[li][2] + PAUSA_EN_ESCENA
+                for li in indices)
+            objetivo = ESCENA_SEG
+            if ei == len(plan["escenas"]) - 1:
+                objetivo = max(objetivo, dur_lineas + CLIFF_SEG)
+            dur_esc = max(objetivo, dur_lineas)
+            esc_tiempos.append((ini, dur_esc))
+            t_acum += dur_esc
+        # envolventes por línea (para la boca de la marioneta)
+        envs = {}
+        for (p, texto, ini, dur, wav) in lineas_t:
+            envs[(p, round(ini, 3))] = _envolvente_wav(
+                wav, max(1, int(dur * FPS_N)))
+        hay_clave_video = bool(_config_video()["clave"])
+        rutas_seg = []
+        movimiento = {}
+        for ei, indices in enumerate(plan["escenas"]):
+            ini_esc, dur_esc = esc_tiempos[ei]
+            pers_escena = []
+            lineas_rel = []
+            texto_escena = ""
+            for li in indices:
+                p, texto, t_ini, dur, wav = lineas_t[li]
+                if p not in pers_escena:
+                    pers_escena.append(p)
+                texto_escena += " " + texto
+                lineas_rel.append(
+                    (p, texto, t_ini - ini_esc, dur,
+                     envs.get((p, round(t_ini, 3)), [])))
+            ruta_seg = os.path.join(tmp, f"seg_{ei:02d}.mp4")
+            hecho = False
+            # (a) VIDEO IA por escena
+            if hay_clave_video and not hecho:
+                clip = obtener_clip_video(
+                    ei, pers_escena,
+                    [(p, t) for (p, t, _i, _d, _e) in lineas_rel],
+                    texto_escena, dur_esc)
+                if clip and _segmento_desde_clip(
+                        clip, ruta_seg, W, H, dur_esc, ini_esc,
+                        ctx):
+                    hecho = True
+                    movimiento[ei + 1] = "video_ia"
+            # (b) ANIMACIÓN LOCAL de marionetas
+            if not hecho:
+                reparto = {}
+                for p in pers_escena[:3]:
+                    rec = obtener_ficha(p)
+                    if rec is not None:
+                        reparto[p] = rec
+                if reparto:
+                    placa = obtener_placa(texto_escena, W, H)
+                    if _segmento_marioneta(
+                            ruta_seg, W, H, placa, reparto,
+                            lineas_rel, ini_esc, dur_esc, ctx,
+                            es_giro=(ei == plan.get("giro"))):
+                        hecho = True
+                        movimiento[ei + 1] = "animacion_local"
+            # (c) clásico animado (último respaldo)
+            if not hecho:
+                if _segmento_clasico(ruta_seg, W, H, pers_escena,
+                                     lineas_rel, ini_esc, dur_esc,
+                                     ctx):
+                    hecho = True
+                    movimiento[ei + 1] = "clasico"
+            if not hecho:
+                raise RuntimeError(
+                    f"No se pudo renderizar la escena {ei + 1}.")
+            rutas_seg.append(ruta_seg)
+        # unir segmentos y poner el audio del formato
+        lista = os.path.join(tmp, "lista_seg.txt")
+        with open(lista, "w", encoding="utf-8") as f:
+            for r in rutas_seg:
+                f.write(f"file '{r}'\n")
+        video_solo = os.path.join(tmp, "video_solo.mp4")
+        subprocess.run([_ffmpeg(), "-y", "-v", "error", "-f",
+                        "concat", "-safe", "0", "-i", lista,
+                        "-c", "copy", video_solo], check=True)
+        subprocess.run([_ffmpeg(), "-y", "-v", "error", "-i",
+                        video_solo, "-i", audio, "-c:v", "copy",
+                        "-c:a", "aac", "-b:a", "160k",
+                        "-t", f"{total:.2f}", salida_mp4],
+                       check=True)
+    return {"salida": salida_mp4, "ancho": W, "alto": H,
+            "duracion_seg": round(total, 2),
+            "lineas": len(dialogos),
+            "escenas": plan["n_escenas"],
+            "giro_escena": (plan["giro"] + 1
+                            if plan.get("giro") is not None
+                            else None),
+            "movimiento": movimiento,
+            "formato": "investigado_1.23"}
 
 
 def main():

@@ -46,7 +46,7 @@ try:
 except Exception:  # sin el módulo, se cae al comportamiento 1.17
     seguridad_pc = None
 
-VERSION = "1.22"
+VERSION = "1.23"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -2545,7 +2545,25 @@ class VisorVideo:
                                 self.modo, "subs.srt")
         except Exception:
             return None, anim
-        return (cand if os.path.isfile(cand) else None), anim
+        if os.path.isfile(cand):
+            return cand, anim
+        # IA (1.23): el interruptor está en Sí pero el video
+        # no trajo subtítulos: la IA transcribe lo que se
+        # habla (Whisper local) y crea el subs.srt de
+        # verdad, para que el texto SÍ salga — la queja
+        # del dueño en la 1.16 era justo esta: subtítulos
+        # activados que no salían. Si la IA no está o no
+        # pudo, se devuelve None como siempre.
+        try:
+            fuente = getattr(self, "fuente", None)
+            if fuente and os.path.isfile(fuente):
+                gen = clip_engine.subtitulos_ia(
+                    fuente, os.path.dirname(cand))
+                if gen:
+                    return gen, anim
+        except Exception:
+            pass
+        return None, anim
 
     # ---------- Crear el clip desde el punto visto ----------
     def _crear_clip_sync(self):
@@ -6879,6 +6897,19 @@ class App(tk.Tk):
                       command=activar).pack(padx=16, pady=10)
             return
 
+        tk.Label(win, text="El formato de las frutinovelas que "
+                           "pegan, tal cual: capítulos de ~64 s en "
+                           "8 escenas de ~8 s, gancho con el "
+                           "conflicto en los primeros 3 s, giro al "
+                           "60 %, final en silencio con "
+                           "«Continuará…», subtítulos karaoke con "
+                           "la palabra en amarillo, y personajes "
+                           "3D de cuerpo completo con su fruta, "
+                           "que se mueven, gesticulan y hablan "
+                           "cada uno con su voz fija.",
+                 bg=BG, fg=SUAVE, justify="left",
+                 wraplength=500).pack(anchor="w", padx=16,
+                                      pady=(2, 4))
         tk.Label(win, text="¿Cuántos capítulos quieres?",
                  bg=BG, fg=TEXTO, font=("Segoe UI", 12)).pack(anchor="w",
                                                               padx=16, pady=6)
@@ -7027,7 +7058,8 @@ class App(tk.Tk):
                                  "esto puede tardar unos minutos."))
                         salida = os.path.join(carpeta, f"capitulo_{i}.mp4")
                         info = fruti_engine.producir_capitulo(
-                            guion_cap, salida, calidad=calidad)
+                            guion_cap, salida, calidad=calidad,
+                            parte=i)
                         hechos.append(info)
                         registrar_evento("fruti_capitulo", salida)
                         avisar_clip_listo(salida, "frutinovela")

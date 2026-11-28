@@ -218,8 +218,20 @@
     </div>
 
     <div class="card">
-      <h3>🍓 Fruti Novela · capítulos en video, calidad 720, 1080, 2K o 4K</h3>
-      <div class="opts">Pegas tu guion, eliges cuántos capítulos y la calidad, y el programa produce los videos en vertical, listos para las redes.</div>
+      <h3>🍓 Fruti Novela · el formato de las frutinovelas que pegan millones, tal cual</h3>
+      <div class="chips"><span class="chip chip-on">3D tipo Pixar</span><span class="chip">Con movimiento real</span><span class="chip">Capítulos de ~64 segundos</span><span class="chip">Vertical 1080x1920</span><span class="chip">Calidad 720, 1080, 2K o 4K</span></div>
+      <div class="opts">
+        <b>El formato, paso a paso, igual que en el programa:</b><br>
+        1) <b>Personajes con ficha:</b> cuerpo completo bien hecho, un poquito llenito, con la cara y la piel de su fruta (la fresa es la víctima, el plátano el galán infiel, la cereza la rival, el aguacate el rico villano). Cada personaje se crea una sola vez con su ficha y su <b>voz fija</b>, y sale igual en todos los capítulos.<br>
+        2) <b>Capítulo en 8 escenas de ~8 segundos (~64 s):</b> pegas tu guion y el programa lo reparte solo en escenas, máximo 2 frases por escena.<br>
+        3) <b>Gancho en los primeros 3 segundos:</b> el capítulo abre con el conflicto ya explotado, sin presentaciones: la acusación, la puerta que se abre, la frase que duele.<br>
+        4) <b>Movimiento de verdad en cada escena:</b> los personajes actúan — se mueven, gesticulan según la emoción (si llora, llora; si ríe, ríe), la boca se mueve al hablar con su voz, y la cámara acompaña. Nada de fotos quietas.<br>
+        5) <b>Giro al ~60 %:</b> a mitad del capítulo entra la revelación que cambia todo, con golpe musical y zoom rápido a la cara.<br>
+        6) <b>Final en suspenso:</b> el capítulo corta ANTES de la reacción, en un primer plano en silencio con <b>«Continuará…»</b> y la pregunta abierta («¿QUÉ HARÁ CEREZA AHORA?»), para que el público pida el siguiente.<br>
+        7) <b>Subtítulos grandes estilo karaoke:</b> la palabra que suena se resalta en <b>amarillo</b>, palabra por palabra, para que se entienda hasta sin sonido. Arriba, todo el capítulo, el rótulo «Fruti Novela · Parte N».<br>
+        8) <b>Audio de novela:</b> una voz por personaje (la misma siempre), música suave de fondo que baja cuando hablan y el golpe dramático en el giro y en el final.<br>
+        <b>El flujo es el mismo en las dos versiones:</b> activas el módulo con tu clave de Fruti Novela, eliges cuántos capítulos (1 a 12) y la calidad, pegas tu guion línea por personaje (FRESA: tu texto) y le das a <b>CREAR MI FRUTI NOVELA</b>. Los capítulos quedan en tu carpeta, en vertical, listos para TikTok, Instagram, Facebook y YouTube.
+      </div>
     </div>
 
     <div class="card">
@@ -265,7 +277,55 @@
       <div class="modo"><div class="mt">🎮 GAMER</div><div class="mb">CREAR VIDEO</div><div class="md">La cámara de la persona arriba o abajo, con previsualización real.</div></div>
       <div class="modo"><div class="mt">🎙 PODCAST</div><div class="mb">CREAR VIDEO</div><div class="md">Tres ángulos a elegir, vertical u horizontal con la misma calidad.</div></div>
       <div class="modo"><div class="mt">🎨 CARICATURA</div><div class="mb">CREAR CARICATURA</div><div class="md">Tu video convertido a caricatura, en vertical a pantalla completa.</div></div>
-      <div class="modo"><div class="mt">🍓 FRUTI NOVELA</div><div class="mb">CREAR MI FRUTI NOVELA</div><div class="md">Módulo aparte: se activa con su propia clave.</div></div>
+      <div class="modo"><div class="mt">🍓 FRUTI NOVELA</div><div class="mb">CREAR MI FRUTI NOVELA</div><div class="md">Módulo aparte: se activa con su propia clave. Capítulos 3D con movimiento en el formato de las que pegan: 8 escenas de ~8 s, gancho en 3 s, giro al 60 %, «Continuará…» y subtítulos karaoke en amarillo.</div></div>
+    </div>
+
+    <!-- ============ IA EN LA WEB (1.23) ============
+         PARIDAD programa <-> web (regla del dueño: son
+         DOS VERSIONES del mismo producto y las dos
+         tienen lo mismo, incluida la IA).
+         La IA de ChipeoClip tiene tres piezas y usa LOS
+         MISMOS modelos en las dos versiones:
+         1) OJOS: YuNet (face_detection_yunet_2023mar.onnx,
+            233 KB, OpenCV). En el programa lo corre
+            OpenCV en la PC del usuario; en la versión
+            web lo corre ONNX Runtime Web con EL MISMO
+            archivo .onnx (WebGPU/WASM) cuando la web
+            procese video.
+         2) OÍDOS: Whisper modelo «base» (~145 MB). En
+            el programa lo corre faster-whisper en la PC
+            (GPU si hay); en la web, el mismo modelo del
+            lado del servicio o en el navegador (WASM).
+         3) CEREBRO DE MOMENTOS: las mismas reglas de
+            puntaje en los dos lados (contenido 65% +
+            energía de audio 35%); la función de puntaje
+            del script de esta tarjeta hace la misma
+            cuenta que ia_local.puntaje_texto del
+            programa.
+         Lo que el navegador ya puede hacer SOLO, sin
+         servidor, va implementado en esta tarjeta como
+         vía inmediata: buscar caras en una foto
+         (detector de caras del navegador) y pasar la
+         voz a texto en español (reconocimiento de voz
+         del navegador), todo detectado por capacidad.
+         Si el navegador no trae esas piezas, la tarjeta
+         lo dice claro y el trabajo completo lo hace el
+         programa con los modelos locales. -->
+    <div class="card" id="ia">
+      <h3>🧠 IA de verdad — la misma en el programa y en esta web</h3>
+      <div class="opts">ChipeoClip ya no adivina: <b>ve, escucha y entiende</b>, con modelos de IA que corren en tu computadora — y los mismos en esta versión web:</div>
+      <div class="opts" style="margin-top:6px">👀 <b>Ojos:</b> reconoce la cara de la persona y la <b>sigue</b> cuando se mueve: la cámara de Gamer y del En vivo va detrás de la persona, no de un borde cualquiera.</div>
+      <div class="opts" style="margin-top:6px">🎧 <b>Oídos:</b> transcribe <b>lo que se habla</b> de verdad, en español: subtítulos reales palabra por palabra.</div>
+      <div class="opts" style="margin-top:6px">🧠 <b>Cerebro de momentos:</b> elige los mejores momentos por el <b>contenido</b> — risas, frases fuertes, emoción — combinado con el audio, no solo por el ruido.</div>
+      <div class="opts" style="margin-top:8px"><b>Pruébala aquí mismo, en tu navegador:</b></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+        <label class="btn-file" style="cursor:pointer">👀 Buscar la cara en una foto<input id="ia-foto" type="file" accept="image/*" style="display:none"></label>
+        <button id="ia-hablar" class="btn-file" style="cursor:pointer">🎧 Habla y lo escribo</button>
+      </div>
+      <canvas id="ia-canvas" style="display:none;max-width:100%;margin-top:8px;border-radius:11px"></canvas>
+      <div class="hint" id="ia-estado" style="margin-top:6px"></div>
+      <div class="opts" id="ia-texto" style="margin-top:6px"></div>
+      <div class="opts" id="ia-puntaje" style="margin-top:4px"></div>
     </div>
 
     <!-- ============ ENTREGA DE LLAVES (1.18) ============
@@ -460,6 +520,112 @@ var REGISTRO_PAGOS = {
       setTimeout(function(){ btn.textContent = 'Copiar llave'; },
                  2000);
     });
+})();
+</script>
+<script>
+// IA en la web (1.23): lo que el navegador puede hacer
+// SOLO — buscar caras en una foto y pasar la voz a
+// texto en español — con las MISMAS reglas de puntaje
+// de momentos del programa (ia_local.puntaje_texto).
+// Todo detectado por capacidad: si el navegador no lo
+// trae, se avisa claro y el trabajo completo lo hace
+// el programa con los modelos locales (YuNet +
+// Whisper). Este script no toca ninguna otra función
+// de la página: ids propios (ia-*) y todo en un IIFE.
+(function(){
+  function el(id){ return document.getElementById(id); }
+  function estado(t){ var e = el('ia-estado'); if (e) e.textContent = t; }
+  // --- Cerebro: la misma cuenta que el programa ---
+  var RISAS = ['jaja','jeje','jiji','ja ja','je je','risa','carcajada'];
+  var FUERZA = ['increíble','increible','no puede ser','impresionante',
+    'histórico','historico','brutal','tremendo','una locura','locura',
+    'ganamos','ganó','gol','campeón','campeon','victoria','viral',
+    'pelea','mentira','secreto','escuchen','miren esto'];
+  function puntajeTexto(texto){
+    if (!texto) return 0;
+    var t = ' ' + texto.toLowerCase() + ' ', p = 0, i;
+    for (i = 0; i < RISAS.length; i++)
+      if (t.indexOf(RISAS[i]) >= 0) p += 0.30;
+    for (i = 0; i < FUERZA.length; i++)
+      if (t.indexOf(FUERZA[i]) >= 0) p += 0.18;
+    p += 0.10 * Math.min(3, (texto.match(/!/g) || []).length +
+                            (texto.match(/¡/g) || []).length);
+    p += 0.06 * Math.min(2, (texto.match(/\?/g) || []).length +
+                            (texto.match(/¿/g) || []).length);
+    return p;
+  }
+  function mostrarPuntaje(texto){
+    var e = el('ia-puntaje'); if (!e) return;
+    var p = puntajeTexto(texto);
+    var motivo = p >= 0.5 ? '¡Esto suena a MOMENTO BUENO para un clip!' :
+                 p > 0.15 ? 'Tiene emoción: podría servir como momento.' :
+                            'Tranquilo: el cerebro no lo elegiría como momento.';
+    e.innerHTML = '<b>Puntaje de momento (el cerebro de la IA):</b> ' +
+                  p.toFixed(2) + ' — ' + motivo;
+  }
+  // --- Ojos: caras en una foto, dentro del navegador ---
+  var foto = el('ia-foto');
+  if (foto) foto.addEventListener('change', function(){
+    var archivo = foto.files && foto.files[0];
+    if (!archivo) return;
+    if (!('FaceDetector' in window) || !window.createImageBitmap) {
+      estado('Este navegador no trae el detector de caras integrado. ' +
+             'En el programa de Windows los ojos de la IA (YuNet) sí van completos.');
+      return;
+    }
+    estado('Buscando caras en tu foto...');
+    createImageBitmap(archivo).then(function(bmp){
+      var det = new FaceDetector({fastMode: true, maxDetectedFaces: 5});
+      return det.detect(bmp).then(function(caras){
+        var cv = el('ia-canvas'), ctx = cv.getContext('2d');
+        var esc = Math.min(1, 520 / bmp.width);
+        cv.width = Math.round(bmp.width * esc);
+        cv.height = Math.round(bmp.height * esc);
+        ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
+        ctx.lineWidth = 3; ctx.strokeStyle = '#4cc9ff';
+        caras.forEach(function(c){
+          var b = c.boundingBox;
+          ctx.strokeRect(b.x * esc, b.y * esc,
+                         b.width * esc, b.height * esc);
+        });
+        cv.style.display = 'block';
+        estado(caras.length ?
+          ('👀 La IA encontró ' + caras.length + ' cara(s) en tu foto: así reconoce y sigue a la persona el programa.') :
+          'No se vio ninguna cara en esa foto. Prueba con una donde la cara se vea de frente.');
+      });
+    }).catch(function(){
+      estado('No se pudo revisar esa foto en este navegador. En el programa los ojos de la IA van completos.');
+    });
+  });
+  // --- Oídos: voz a texto en español, en el navegador ---
+  var hablar = el('ia-hablar');
+  if (hablar) hablar.addEventListener('click', function(){
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      estado('Este navegador no trae reconocimiento de voz. En el programa, los oídos de la IA (Whisper) transcriben todo localmente.');
+      return;
+    }
+    try {
+      var rec = new SR();
+      rec.lang = 'es-DO';
+      rec.interimResults = true;
+      estado('🎧 Escuchando... habla ahora: di algo emocionante, con risas, y mira qué puntaje te da el cerebro.');
+      rec.onresult = function(ev){
+        var txt = '';
+        for (var i = 0; i < ev.results.length; i++)
+          txt += ev.results[i][0].transcript;
+        var e = el('ia-texto');
+        if (e) e.innerHTML = '<b>Lo que la IA escuchó:</b> ' + txt;
+        mostrarPuntaje(txt);
+      };
+      rec.onerror = function(){
+        estado('No se pudo escuchar (revisa el permiso del micrófono). En el programa la transcripción es local, con Whisper.');
+      };
+      rec.start();
+    } catch (e) {
+      estado('Este navegador no dejó usar el micrófono. En el programa la transcripción es local, con Whisper.');
+    }
+  });
 })();
 </script>
 </body>

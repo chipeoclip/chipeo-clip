@@ -1,3 +1,8 @@
 yt-dlp
 pillow
 edge-tts
+# IA local (1.23): ojos — YuNet corre sobre OpenCV;
+# oídos — Whisper local (faster-whisper/CTranslate2).
+# El dueño autorizó el peso: «no importa lo que pese».
+opencv-python-headless
+faster-whisper
