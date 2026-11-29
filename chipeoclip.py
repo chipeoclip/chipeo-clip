@@ -46,7 +46,7 @@ try:
 except Exception:  # sin el módulo, se cae al comportamiento 1.17
     seguridad_pc = None
 
-VERSION = "1.23"
+VERSION = "1.24"
 URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
 URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
@@ -359,6 +359,74 @@ _ESQUINA_TXT_A_CLAVE = {
 }
 _ESQUINA_CLAVE_A_TXT = {v: k for k, v in _ESQUINA_TXT_A_CLAVE.items()}
 _CAM_TAMANOS = {"Chica": 0.25, "Normal": 0.33, "Grande": 0.45}
+
+
+def _combo_opciones(parent, variable, opciones, width=18, font=None,
+                    command=None, formato_libre=None):
+    """Lista desplegable (1.24) que reemplaza un grupo de
+    circulitos (radio buttons), como pidió el dueño con foto:
+    igual que el «Tamaño: Normal» de la marca de agua, él abre
+    la lista y selecciona. `opciones` es una lista de
+    (texto_visible, valor_interno): la variable sigue
+    guardando EXACTAMENTE el mismo valor interno de siempre
+    (compatibilidad total con la configuración guardada), y
+    si el valor cambia por otro camino (cargar el estado de
+    un modo, el campo de segundos escritos), la lista se
+    actualiza sola para mostrar lo que vale. `command` se
+    llama tras cada elección, como el command de los radios.
+    `formato_libre` (opcional) convierte un valor que no
+    está en la lista en el texto a mostrar (p. ej. los
+    segundos escritos a mano en Duración)."""
+    pares = [(str(texto), valor) for texto, valor in opciones]
+    textos = [t for t, _v in pares]
+    mapa = dict(pares)
+    try:
+        actual = variable.get()
+    except tk.TclError:
+        actual = None
+    inicial = next((t for t, v in pares if v == actual), None)
+    if inicial is None and formato_libre is not None \
+            and actual is not None:
+        try:
+            inicial = formato_libre(actual)
+        except Exception:
+            inicial = None
+    if inicial is None:
+        inicial = textos[0] if textos else ""
+    txt = tk.StringVar(value=inicial)
+    combo = ttk.Combobox(parent, textvariable=txt, values=textos,
+                         state="readonly", width=width,
+                         font=font or ("Segoe UI", 10))
+
+    def _al_elegir(_e=None):
+        elegido = txt.get()
+        if elegido in mapa:
+            variable.set(mapa[elegido])
+            if command is not None:
+                command()
+
+    combo.bind("<<ComboboxSelected>>", _al_elegir)
+
+    def _refrescar(*_args):
+        try:
+            v = variable.get()
+        except tk.TclError:
+            return
+        for t, val in pares:
+            if val == v:
+                if txt.get() != t:
+                    txt.set(t)
+                return
+        if formato_libre is not None:
+            try:
+                libre = formato_libre(v)
+            except Exception:
+                return
+            if txt.get() != libre:
+                txt.set(libre)
+
+    variable.trace_add("write", _refrescar)
+    return combo
 
 # Letras elegibles para los subtítulos/textos (1.22, punto
 # G): el listado de fuentes (las que trae Windows), los
@@ -3349,10 +3417,16 @@ class App(tk.Tk):
         tk.Label(g1, text="Duración del clip:", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left")
         self.duracion = tk.IntVar(value=30)
-        for seg in (20, 30, 40, 60):
-            tk.Radiobutton(g1, text=f"{seg}s", variable=self.duracion, value=seg,
-                           bg=BG, fg=TEXTO, selectcolor=PANEL,
-                           activebackground=BG).pack(side="left", padx=3)
+        # Desplegable (1.24): antes eran circulitos 20s/30s/
+        # 40s/60s; ahora UNA lista como el «Tamaño» de la
+        # marca de agua. El campo de segundos escritos sigue
+        # abajo, ligado a la misma variable: si escribe un
+        # número, manda ese número.
+        _combo_opciones(
+            g1, self.duracion,
+            [("20s", 20), ("30s", 30), ("40s", 40), ("60s", 60)],
+            width=6, font=("Segoe UI", 11),
+            formato_libre=lambda v: f"{v}s").pack(side="left", padx=3)
         tk.Label(g1, text="Cantidad:", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left", padx=(10, 0))
         self.cantidad = tk.IntVar(value=3)
@@ -3373,37 +3447,31 @@ class App(tk.Tk):
         g2 = tk.Frame(fila2, bg=BG)
         g2.pack(side="left", padx=(14, 0))
         self.formato = tk.StringVar(value="vertical")
-        tk.Radiobutton(g2, text="Vertical · Redes sociales (teléfono)",
-                       variable=self.formato, value="vertical",
-                       bg=BG, fg=TEXTO, selectcolor=PANEL,
-                       activebackground=BG).pack(side="left", padx=(0, 3))
-        tk.Radiobutton(g2, text="Para YouTube (horizontal)",
-                       variable=self.formato, value="horizontal",
-                       bg=BG, fg=TEXTO, selectcolor=PANEL,
-                       activebackground=BG).pack(side="left")
+        _combo_opciones(
+            g2, self.formato,
+            [("Vertical · Redes sociales (teléfono)", "vertical"),
+             ("Para YouTube (horizontal)", "horizontal")],
+            width=34, font=("Segoe UI", 11)).pack(side="left")
         g3 = tk.Frame(fila2, bg=BG)
         g3.pack(side="left", padx=(14, 0))
         tk.Label(g3, text="Calidad:", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left")
         self.calidad = tk.StringVar(value="maxima")
-        for texto, valor in [("Máxima", "maxima"), ("Alta", "alta"), ("Media", "media")]:
-            tk.Radiobutton(g3, text=texto, variable=self.calidad, value=valor,
-                           bg=BG, fg=TEXTO, selectcolor=PANEL,
-                           activebackground=BG).pack(side="left", padx=2)
+        _combo_opciones(
+            g3, self.calidad,
+            [("Máxima", "maxima"), ("Alta", "alta"),
+             ("Media", "media")],
+            width=9, font=("Segoe UI", 11)).pack(side="left", padx=2)
         self._grupos_fila2 = [g1, g2, g3]
 
         self.fila_gamer = tk.Frame(main, bg=BG)
         tk.Label(self.fila_gamer, text="Modo Gamer · ¿Dónde va la cámara?:", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left")
         self.cam_pos = tk.StringVar(value="arriba")
-        tk.Radiobutton(self.fila_gamer, text="Arriba", variable=self.cam_pos, value="arriba",
-                       bg=BG, fg=TEXTO, selectcolor=PANEL,
-                       activebackground=BG,
-                       ).pack(side="left", padx=3)
-        tk.Radiobutton(self.fila_gamer, text="Abajo", variable=self.cam_pos, value="abajo",
-                       bg=BG, fg=TEXTO, selectcolor=PANEL,
-                       activebackground=BG,
-                       ).pack(side="left")
+        _combo_opciones(
+            self.fila_gamer, self.cam_pos,
+            [("Arriba", "arriba"), ("Abajo", "abajo")],
+            width=8, font=("Segoe UI", 11)).pack(side="left", padx=3)
         tk.Button(self.fila_gamer, text="Ver cómo queda", bg=AZUL_OSCURO, fg="white",
                   relief="flat", command=self._ver_preview_gamer).pack(side="left", padx=10)
         self.preview_label = tk.Label(main, bg=BG)
@@ -3449,20 +3517,21 @@ class App(tk.Tk):
         # pequeña se apilan en vertical (responsivo 1.17).
         self._g_podcast = tk.Frame(self.fila_podcast, bg=BG)
         self._g_podcast.pack(side="left")
+        # Desplegable (1.24): antes eran 4 circulitos; ahora
+        # una lista. La lista queda en _radios_podcast para
+        # que el reapilado responsivo la trate como antes.
         self._radios_podcast = []
-        for texto, valor in [("Dos personas · mitad y mitad", "mitad"),
-                             ("Dos personas · una arriba, otra abajo",
-                              "duo"),
-                             ("Grupo · el que habla en un cuadrito", "grupo"),
-                             ("El que habla grande · grupo en un cuadrito",
-                              "hablante")]:
-            r = tk.Radiobutton(self._g_podcast, text=texto,
-                               variable=self.angulo_podcast, value=valor,
-                               bg=BG, fg=TEXTO, selectcolor=PANEL,
-                               activebackground=BG,
-                               command=self._angulo_cambio)
-            r.pack(side="left", padx=3)
-            self._radios_podcast.append(r)
+        _combo_ang = _combo_opciones(
+            self._g_podcast, self.angulo_podcast,
+            [("Dos personas · mitad y mitad", "mitad"),
+             ("Dos personas · una arriba, otra abajo", "duo"),
+             ("Grupo · el que habla en un cuadrito", "grupo"),
+             ("El que habla grande · grupo en un cuadrito",
+              "hablante")],
+            width=38, font=("Segoe UI", 11),
+            command=self._angulo_cambio)
+        _combo_ang.pack(side="left", padx=3)
+        self._radios_podcast.append(_combo_ang)
         self._btn_preview_podcast = tk.Button(
             self.fila_podcast, text="Ver cómo queda", bg=AZUL_OSCURO,
             fg="white", relief="flat",
@@ -3478,14 +3547,11 @@ class App(tk.Tk):
                  bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left")
         self.duo_arriba = tk.StringVar(value="izquierda")
-        tk.Radiobutton(self.fila_podcast2, text="La de la izquierda",
-                       variable=self.duo_arriba, value="izquierda",
-                       bg=BG, fg=TEXTO, selectcolor=PANEL,
-                       activebackground=BG).pack(side="left", padx=3)
-        tk.Radiobutton(self.fila_podcast2, text="La de la derecha",
-                       variable=self.duo_arriba, value="derecha",
-                       bg=BG, fg=TEXTO, selectcolor=PANEL,
-                       activebackground=BG).pack(side="left")
+        _combo_opciones(
+            self.fila_podcast2, self.duo_arriba,
+            [("La de la izquierda", "izquierda"),
+             ("La de la derecha", "derecha")],
+            width=17, font=("Segoe UI", 11)).pack(side="left", padx=3)
 
         fila3 = tk.Frame(main, bg=BG)
         fila3.pack(fill="x", pady=6)
@@ -3551,16 +3617,12 @@ class App(tk.Tk):
         g_texto2.pack(side="left")
         tk.Label(g_texto2, text="Animación:", bg=BG,
                  fg=SUAVE, font=("Segoe UI", 11)).pack(side="left")
-        for _valor, _etiqueta in (
-                ("completo", "Completo"),
-                ("color", "Cambiando de color"),
-                ("apareciendo", "Apareciendo")):
-            tk.Radiobutton(
-                g_texto2, text=_etiqueta,
-                variable=self.texto_anim, value=_valor,
-                bg=BG, fg=TEXTO, selectcolor=PANEL,
-                activebackground=BG, activeforeground=TEXTO,
-                font=("Segoe UI", 10)).pack(side="left", padx=2)
+        _combo_opciones(
+            g_texto2, self.texto_anim,
+            [("Completo", "completo"),
+             ("Cambiando de color", "color"),
+             ("Apareciendo", "apareciendo")],
+            width=19, font=("Segoe UI", 10)).pack(side="left", padx=2)
         # Letras elegibles (1.22, punto G): fuente, tamaño
         # y color del texto de los clips. Es un ajuste de
         # TODA la app (no por modo) y queda guardado.
@@ -5324,14 +5386,13 @@ class App(tk.Tk):
         var_pos = tk.StringVar(value="abajo-derecha")
         fila_pos = tk.Frame(win, bg=BG)
         fila_pos.pack(fill="x", padx=16)
-        for texto_pos, valor_pos in [("Abajo · derecha", "abajo-derecha"),
-                                     ("Abajo · izquierda", "abajo-izquierda"),
-                                     ("Arriba · derecha", "arriba-derecha"),
-                                     ("Arriba · izquierda", "arriba-izquierda")]:
-            tk.Radiobutton(fila_pos, text=texto_pos, variable=var_pos,
-                           value=valor_pos, bg=BG, fg=TEXTO,
-                           selectcolor=PANEL,
-                           activebackground=BG).pack(side="left", padx=2)
+        _combo_opciones(
+            fila_pos, var_pos,
+            [("Abajo · derecha", "abajo-derecha"),
+             ("Abajo · izquierda", "abajo-izquierda"),
+             ("Arriba · derecha", "arriba-derecha"),
+             ("Arriba · izquierda", "arriba-izquierda")],
+            width=18, font=("Segoe UI", 10)).pack(side="left", padx=2)
         fila_tiempos = tk.Frame(win, bg=BG)
         fila_tiempos.pack(fill="x", padx=16, pady=4)
         tk.Label(fila_tiempos, text="Segundos en pantalla:", bg=BG,
@@ -5569,12 +5630,11 @@ class App(tk.Tk):
 
         fila_tema = tk.Frame(win, bg=BG)
         fila_tema.pack(anchor="w", padx=16)
-        for valor, texto in [("oscuro", "Oscuro"), ("claro", "Claro")]:
-            tk.Radiobutton(fila_tema, text=texto, variable=var_tema,
-                           value=valor, command=cambiar_tema, bg=BG,
-                           fg=TEXTO, selectcolor=PANEL, activebackground=BG,
-                           activeforeground=TEXTO,
-                           font=("Segoe UI", 10)).pack(side="left", padx=4)
+        _combo_opciones(
+            fila_tema, var_tema,
+            [("Oscuro", "oscuro"), ("Claro", "claro")],
+            width=10, font=("Segoe UI", 10),
+            command=cambiar_tema).pack(side="left", padx=4)
 
         tk.Label(win, text="Correo del programa (contacto y soporte):",
                  bg=BG, fg=TEXTO, font=("Segoe UI", 11, "bold")).pack(
@@ -5840,17 +5900,11 @@ class App(tk.Tk):
             fila_tipo = tk.Frame(win, bg=BG)
             fila_tipo.pack(fill="x", padx=16)
             var_tipo_gen = tk.StringVar(value="licencia")
-            tk.Radiobutton(
-                fila_tipo, text="Licencia ChipeoClip",
-                variable=var_tipo_gen, value="licencia", bg=BG,
-                fg=TEXTO, selectcolor=PANEL, activebackground=BG,
-                activeforeground=TEXTO,
-                font=("Segoe UI", 10)).pack(side="left")
-            tk.Radiobutton(
-                fila_tipo, text="Fruti Novela", variable=var_tipo_gen,
-                value="fruti", bg=BG, fg=TEXTO, selectcolor=PANEL,
-                activebackground=BG, activeforeground=TEXTO,
-                font=("Segoe UI", 10)).pack(side="left", padx=10)
+            _combo_opciones(
+                fila_tipo, var_tipo_gen,
+                [("Licencia ChipeoClip", "licencia"),
+                 ("Fruti Novela", "fruti")],
+                width=20, font=("Segoe UI", 10)).pack(side="left")
             # 1.18: el TIPO de licencia que se crea (rol) y la
             # huella de la computadora del cliente, si la clave
             # va amarrada a su PC.
@@ -5860,15 +5914,13 @@ class App(tk.Tk):
                      fg=TEXTO, font=("Segoe UI", 10)).pack(
                          side="left")
             var_rol_gen = tk.StringVar(value="usuario")
-            for _valor, _texto in (("usuario", "Usuario"),
-                                   ("administrador", "Administrador"),
-                                   ("dueno", "Dueño")):
-                tk.Radiobutton(
-                    fila_rol, text=_texto, variable=var_rol_gen,
-                    value=_valor, bg=BG, fg=TEXTO,
-                    selectcolor=PANEL, activebackground=BG,
-                    activeforeground=TEXTO,
-                    font=("Segoe UI", 10)).pack(side="left", padx=2)
+            _combo_opciones(
+                fila_rol, var_rol_gen,
+                [("Usuario", "usuario"),
+                 ("Administrador", "administrador"),
+                 ("Dueño", "dueno")],
+                width=16, font=("Segoe UI", 10)).pack(side="left",
+                                                      padx=2)
             fila_huella = tk.Frame(win, bg=BG)
             fila_huella.pack(fill="x", padx=16, pady=(4, 0))
             tk.Label(fila_huella,
@@ -5891,12 +5943,13 @@ class App(tk.Tk):
             tk.Label(fila_dias, text="Días de vigencia:", bg=BG,
                      fg=TEXTO, font=("Segoe UI", 10)).pack(side="left")
             var_dias_gen = tk.StringVar(value="30")
-            for _d in ("7", "30", "90", "365"):
-                tk.Radiobutton(
-                    fila_dias, text=_d, variable=var_dias_gen,
-                    value=_d, bg=BG, fg=TEXTO, selectcolor=PANEL,
-                    activebackground=BG, activeforeground=TEXTO,
-                    font=("Segoe UI", 10)).pack(side="left", padx=2)
+            _combo_opciones(
+                fila_dias, var_dias_gen,
+                [("7", "7"), ("30", "30"), ("90", "90"),
+                 ("365", "365")],
+                width=7, font=("Segoe UI", 10),
+                formato_libre=lambda v: str(v)).pack(side="left",
+                                                     padx=2)
             ent_dias_gen = tk.Entry(fila_dias, width=6, bg=PANEL,
                                     fg=TEXTO, insertbackground=TEXTO,
                                     relief="flat",
@@ -6551,6 +6604,50 @@ class App(tk.Tk):
                                               "prueba; la actualización automática "
                                               "funciona en el .exe instalado.")
             return
+        # Candado de instancia única (1.24). Causa raíz del
+        # bucle de consolas que vio el dueño probando el
+        # salto 1.22→1.23: _actualizar NO tenía ninguna
+        # guarda y lo pueden disparar tres caminos (el
+        # botón del banner, la revisión manual y el
+        # vigilante de reposo); cada disparo escribía el
+        # MISMO .bat y lanzaba su propio cmd, y cada .bat
+        # que terminaba relanzaba el .exe mientras otro
+        # seguía esperando → consolas que se cerraban y
+        # abrían otra vez. Ahora: una sola actualización
+        # en curso, marcada con un archivo de bloqueo en
+        # TEMP (PID + hora); el .bat borra el bloqueo al
+        # terminar, y un bloqueo de más de 10 minutos se
+        # considera abandonado (p. ej. se apagó la PC).
+        lock_upd = os.path.join(os.environ.get("TEMP", "."),
+                                "chipeo_update.lock")
+        if getattr(self, "_actualizando", False):
+            self._texto_descarga(
+                "Ya hay una actualización en curso; "
+                "espera a que termine…")
+            return
+        try:
+            if os.path.isfile(lock_upd):
+                with open(lock_upd, encoding="utf-8") as f:
+                    _partes = f.read().split()
+                _t_lock = float(_partes[1]) if len(_partes) > 1 \
+                    else 0
+                if time.time() - _t_lock < 600:
+                    self._texto_descarga(
+                        "Ya hay una actualización en curso; "
+                        "espera a que termine…")
+                    registrar_evento(
+                        "actualizacion",
+                        "Actualización duplicada bloqueada "
+                        "por el candado (1.24).")
+                    return
+        except Exception:
+            pass
+        self._actualizando = True
+        try:
+            with open(lock_upd, "w", encoding="utf-8") as f:
+                f.write(f"{os.getpid()} {time.time():.0f}")
+        except Exception:
+            pass
         self._texto_descarga(
             "Descargando actualización… 0% · no cierres el programa.")
 
@@ -6653,11 +6750,16 @@ class App(tk.Tk):
                 #    camino de FALLO — que NO reabría el
                 #    programa — antes de que el .exe quedara
                 #    libre. Cerrado y sin reabrir.
-                # Ahora: el .bat nace DESACOPLADO (DETACHED_
-                # PROCESS + grupo nuevo, sin consola ni
-                # tuberías del padre) y su PID queda EXCLUIDO
-                # del cierre limpio (clip_engine.excluir_
-                # proceso): nada del cierre lo puede matar.
+                # Ahora: el .bat nace sin consola visible y
+                # su PID queda EXCLUIDO del cierre limpio
+                # (clip_engine.excluir_proceso): nada del
+                # cierre lo puede matar. (En la 1.24 se
+                # quitó DETACHED_PROCESS: con esa bandera
+                # Windows le daba a cmd una consola NUEVA y
+                # visible — la de la foto del dueño — y se
+                # pasó a CREATE_NO_WINDOW a secas; también
+                # se agregó el candado de instancia única y
+                # la espera por PID exacto, ver más abajo.)
                 # El .bat: (a) espera EN BUCLE con tasklist a
                 # que el proceso viejo desaparezca de verdad
                 # (las esperas son con `ping`, que funciona
@@ -6687,13 +6789,25 @@ class App(tk.Tk):
                     f'set "DESTINO={actual}"',
                     f'set "PREP={prep}"',
                     f'set "NOMBRE={nombre_exe}"',
+                    f'set "LOCK={lock_upd}"',
+                    f'set "PIDVIEJO={os.getpid()}"',
                     f"set ESPERADO={real}",
                     'echo. >> "%LOG%"',
                     'echo [%date% %time%] Actualizando ChipeoClip '
-                    '(actualizador 1.22) >> "%LOG%"',
+                    '(actualizador 1.24) >> "%LOG%"',
                     "set /a espera=0",
                     ":esperar_cierre",
-                    'tasklist /fi "imagename eq %NOMBRE%" 2>nul '
+                    # Espera por PID (1.24): antes esperaba a
+                    # que desapareciera CUALQUIER proceso con
+                    # el nombre del .exe; si otro .bat (o el
+                    # propio relanzamiento) abría el programa
+                    # mientras tanto, el bucle quedaba mirando
+                    # al proceso equivocado hasta agotar las
+                    # 90 vueltas y luego instalaba y relanzaba
+                    # sobre la marcha: el bucle de ventanas.
+                    # Ahora espera SOLO a que muera el PID
+                    # exacto del programa que lo lanzó.
+                    'tasklist /fi "PID eq %PIDVIEJO%" /nh 2>nul '
                     '| find /i "%NOMBRE%" >nul',
                     "if errorlevel 1 goto copiar",
                     "set /a espera+=1",
@@ -6704,6 +6818,10 @@ class App(tk.Tk):
                     "ping -n 2 127.0.0.1 >nul",
                     "goto esperar_cierre",
                     ":copiar",
+                    # Un respiro para que el cargador de
+                    # PyInstaller (el proceso padre del .exe)
+                    # suelte el archivo antes de copiar.
+                    "ping -n 3 127.0.0.1 >nul",
                     'echo [%date% %time%] El programa viejo ya '
                     'no esta corriendo; copiando el nuevo '
                     '>> "%LOG%"',
@@ -6746,6 +6864,7 @@ class App(tk.Tk):
                     '(intento !intentos!): se abre la version '
                     'nueva >> "%LOG%"',
                     'del "%NUEVO%" 2>nul',
+                    'del "%LOCK%" 2>nul',
                     'start "" "%DESTINO%"',
                     'del "%~f0"',
                     "exit /b 0",
@@ -6756,6 +6875,7 @@ class App(tk.Tk):
                     'dejarte sin programa. Revisa este log '
                     '>> "%LOG%"',
                     'del "%PREP%" 2>nul',
+                    'del "%LOCK%" 2>nul',
                     'start "" "%DESTINO%"',
                     'del "%~f0"',
                     "exit /b 1",
@@ -6768,10 +6888,23 @@ class App(tk.Tk):
                 reportar("Instalando la actualización…")
                 flags_upd = 0
                 if os.name == "nt":
+                    # SIN DETACHED_PROCESS (corregido en
+                    # 1.24): con esa bandera Windows le da a
+                    # cmd.exe una consola NUEVA y VISIBLE
+                    # (en Windows 11 la abre Windows
+                    # Terminal, con la pestaña titulada con
+                    # el comando en curso: la foto del dueño
+                    # mostraba «find /i "ChipeoClip.exe"»),
+                    # y CREATE_NO_WINDOW quedaba anulado.
+                    # Como el programa es una app de ventana
+                    # sin consola, CREATE_NO_WINDOW a secas
+                    # hace que cmd nazca SIN consola alguna;
+                    # y sobrevive al cierre del programa
+                    # porque el cierre limpio solo mata los
+                    # procesos registrados en el motor, y
+                    # este PID queda excluido más abajo.
                     flags_upd = (
-                        getattr(subprocess, "DETACHED_PROCESS",
-                                0x00000008)
-                        | getattr(subprocess,
+                        getattr(subprocess,
                                   "CREATE_NEW_PROCESS_GROUP",
                                   0x00000200)
                         | getattr(subprocess, "CREATE_NO_WINDOW",
@@ -6791,11 +6924,12 @@ class App(tk.Tk):
                     pass
                 registrar_evento(
                     "actualizacion",
-                    "Actualizador 1.22 lanzado desacoplado "
-                    f"(PID {proc_upd.pid}); el .bat espera el "
-                    "cierre, reemplaza el .exe y reabre el "
-                    "programa (si algo falla, reabre el de "
-                    "antes y lo deja en actualizacion.log).")
+                    "Actualizador 1.24 lanzado sin ventana "
+                    f"(PID {proc_upd.pid}); el .bat espera a "
+                    "que muera este PID, reemplaza el .exe y "
+                    "reabre el programa (si algo falla, "
+                    "reabre el de antes y lo deja en "
+                    "actualizacion.log).")
                 # Un respiro para que el texto "Instalando…" se
                 # alcance a ver antes de que el programa se
                 # cierre; el cierre es el LIMPIO (1.20): mata
@@ -6803,6 +6937,14 @@ class App(tk.Tk):
                 # el .bat pueda reemplazar el .exe sin trabarse.
                 self.after(600, self._cerrar_y_destruir)
             except _DescargaIncompleta as e:
+                # Candado (1.24): la descarga falló y no se
+                # lanzó ningún .bat: se libera para poder
+                # reintentar.
+                self._actualizando = False
+                try:
+                    os.remove(lock_upd)
+                except Exception:
+                    pass
                 # 1.17: NO se instaló nada (el reemplazo nunca se
                 # intentó): el programa sigue como estaba y el
                 # aviso dice qué pasó y qué revisar, en español.
@@ -6819,6 +6961,11 @@ class App(tk.Tk):
                 self.after(0, lambda: messagebox.showerror(
                     "Actualización incompleta", mensaje))
             except Exception as e:
+                self._actualizando = False
+                try:
+                    os.remove(lock_upd)
+                except Exception:
+                    pass
                 mensaje = f"No se pudo descargar la actualización: {e}"
                 self.after(0, lambda: messagebox.showerror(
                     "Actualizar", mensaje))
@@ -6928,13 +7075,13 @@ class App(tk.Tk):
         calidad_fruti = tk.StringVar(value="1080")
         fila_calidad = tk.Frame(win, bg=BG)
         fila_calidad.pack(anchor="w", padx=16)
-        for valor, texto in calidades_fruti:
-            # Una opción por fila: con 4 calidades no caben en una sola
-            # línea dentro de la ventana.
-            tk.Radiobutton(fila_calidad, text=texto, variable=calidad_fruti,
-                           value=valor, bg=BG, fg=TEXTO, selectcolor=PANEL,
-                           activebackground=BG,
-                           font=("Segoe UI", 11)).pack(anchor="w")
+        # Desplegable (1.24): calidades_fruti viene como
+        # (valor, texto); la lista muestra el texto y guarda
+        # el valor de siempre.
+        _combo_opciones(
+            fila_calidad, calidad_fruti,
+            [(texto, valor) for valor, texto in calidades_fruti],
+            width=34, font=("Segoe UI", 11)).pack(anchor="w")
         tk.Label(win, text="Pega o escribe tu guion aquí "
                            "(una línea por personaje, así: FRESA: tu texto):",
                  bg=BG, fg=TEXTO, font=("Segoe UI", 12)).pack(anchor="w",
