@@ -1584,7 +1584,7 @@ MODOS_TRABAJO = ("normal", "envivo", "gamer", "podcast",
                  "caricatura", "fotonovela")
 
 # Etiqueta del botón principal según el modo (dictada por el
-# dueño palabra por palabra, 1.15). Fotonovela no recibió
+# dueño palabra por palabra, 1.15). Fruti Novela no recibió
 # etiqueta nueva: se queda con la de siempre. Fruti Novela no
 # usa este botón (tiene el suyo propio, CREAR MI FRUTI NOVELA).
 _ETIQUETA_BOTON_MODO = {
@@ -3000,7 +3000,7 @@ class VisorVideo:
         hilo del botón y las pruebas). Con inicio y fin: el clip
         dura fin − inicio. Solo con inicio: dura lo configurado
         en el modo desde ahí. El acabado es el del modo (formato,
-        marca, patrocinio); en Caricatura/Fotonovela el tramo se
+        marca, patrocinio); en Caricatura/Fruti Novela el tramo se
         convierte con el estilo del modo."""
         est = self.est
         salida = os.path.join(self.app._carpeta_clips(), self.modo)
