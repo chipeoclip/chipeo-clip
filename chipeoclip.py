@@ -1808,7 +1808,7 @@ class VisorVideo:
     PASO_MS = 350
     _NOMBRES = {"normal": "Cortar", "envivo": "En vivo",
                 "gamer": "Gamer", "podcast": "Podcast",
-                "caricatura": "Caricatura", "fotonovela": "Fotonovela"}
+                "caricatura": "Caricatura", "fotonovela": "Fruti Novela"}
 
     @staticmethod
     def _fmt(segundos):
@@ -1841,7 +1841,7 @@ class VisorVideo:
         if w < 50 or h < 50:
             return
         self.ALTO = h
-        nuevo_ancho = max(360, min(720, w))
+        nuevo_ancho = max(360, min(1080, w))
         if abs(nuevo_ancho - self.ANCHO) >= 60:
             self.ANCHO = nuevo_ancho
             # El canal de frames extrae al ancho viejo: se
@@ -1893,7 +1893,10 @@ class VisorVideo:
         # frames pre-extraídos por UN ffmpeg continuo.
         self._pipe_dir = None
         self._pipe_proc = None
-        self._pipe_fps = 15
+        # Fluidez (1.24, punto G): el canal extrae a 24 fps
+        # (antes 15) y el bucle pinta cada 40 ms: el video se
+        # ve a su velocidad normal, no como fotos sueltas.
+        self._pipe_fps = 24
         self._pipe_idx = -1
         self._pipe_disponibles = 0
         self._pipe_ultima_lista = 0.0
@@ -1904,6 +1907,24 @@ class VisorVideo:
         carpeta = os.path.join(app._carpeta_clips(), modo)
         os.makedirs(carpeta, exist_ok=True)
         self._frame_png = os.path.join(carpeta, "_visor_frame.png")
+        # Sonido del visor (1.24, punto C/G): el visor era
+        # MUDO — solo mostraba frames — y por eso los clips
+        # «no se oían» dentro del programa aunque el archivo
+        # sí trae su audio. Ahora el audio del video suena
+        # DENTRO del visor, sincronizado con el reloj: se
+        # extrae a un .wav por tramos y se reproduce con el
+        # reproductor del sistema operativo (winsound en
+        # Windows, sin ventanas ni programas externos).
+        self._audio_wav = os.path.join(carpeta, "_visor_audio.wav")
+        self._audio_inicio = None   # reloj donde empezó el tramo
+        self._audio_dur = 0.0       # segundos del tramo actual
+        self._audio_extrayendo = False
+        self._fuente_tiene_audio = None
+        try:
+            import winsound as _ws
+            self._winsound = _ws
+        except Exception:
+            self._winsound = None
 
         win = tk.Toplevel(app)
         self.win = win
@@ -1916,15 +1937,15 @@ class VisorVideo:
         # la CALIDAD real del clip; el área de la imagen se
         # estira con la ventana (responsivo) y la extracción
         # de frames sigue ese ancho.
-        self.ANCHO = 540
-        self.ALTO = 640
+        self.ANCHO = 700
+        self.ALTO = 760
         try:
             alto_ventana = min(
-                840, max(620, win.winfo_screenheight() - 70))
+                900, max(680, win.winfo_screenheight() - 60))
         except Exception:
-            alto_ventana = 840
-        win.geometry(f"560x{alto_ventana}")
-        win.minsize(420, 600)
+            alto_ventana = 900
+        win.geometry(f"720x{alto_ventana}")
+        win.minsize(480, 620)
         win.protocol("WM_DELETE_WINDOW", self.cerrar)
         self.marco_img = tk.Frame(win, bg="black")
         self.marco_img.pack(fill="both", expand=True,
@@ -2166,6 +2187,7 @@ class VisorVideo:
                  "atrás con los botones y crea el clip desde "
                  "el momento que quieras.")
         self._iniciar_pipeline()
+        self._audio_sincronizar()
 
     # ---------- Reproducción fluida de archivos (1.16) -------
     # Antes el visor sacaba UN frame por proceso de ffmpeg
@@ -2229,6 +2251,78 @@ class VisorVideo:
             shutil.rmtree(self._pipe_dir, ignore_errors=True)
             self._pipe_dir = None
 
+    # ---------- Sonido del visor (1.24) ----------
+    # Tramos de 60 s: extraer un tramo largo tardaba más
+    # que el margen de desfase y el sonido no arrancaba
+    # nunca (bucle de re-extracción); 60 s se extraen en
+    # ~1 s y el vigilante encadena el siguiente tramo.
+    _AUDIO_TRAMO = 60.0  # segundos por tramo de audio
+
+    def _audio_parar(self):
+        """Detiene el sonido del visor (si está sonando)."""
+        if self._winsound is not None:
+            try:
+                self._winsound.PlaySound(None, 0)
+            except Exception:
+                pass
+        self._audio_inicio = None
+        self._audio_dur = 0.0
+
+    def _audio_sincronizar(self):
+        """(Re)arranca el sonido en el punto del reloj: se
+        extrae el tramo de audio desde ahí en un hilo y,
+        cuando está listo, la cola lo pone a sonar. En vivo
+        no lleva sonido por esta vía (el buffer se ve, como
+        siempre). Sin winsound (fuera de Windows) no suena
+        nada y el visor sigue igual que siempre."""
+        self._audio_parar()
+        if self._winsound is None or self.es_vivo \
+                or not self.fuente or not self.reproduciendo \
+                or self.cerrado:
+            return
+        if self._fuente_tiene_audio is None:
+            try:
+                self._fuente_tiene_audio = \
+                    clip_engine._tiene_audio(self.fuente)
+            except Exception:
+                self._fuente_tiene_audio = False
+        if not self._fuente_tiene_audio:
+            return
+        if self._audio_extrayendo:
+            return
+        self._audio_extrayendo = True
+        inicio = max(0.0, self.reloj)
+        fuente, wav = self.fuente, self._audio_wav
+
+        def extraer():
+            try:
+                subprocess.run(
+                    [clip_engine.FFMPEG, "-y", "-v", "error",
+                     "-ss", f"{inicio:.2f}", "-i", fuente,
+                     "-vn", "-t", f"{self._AUDIO_TRAMO:.0f}",
+                     "-c:a", "pcm_s16le", "-ar", "44100",
+                     "-ac", "2", wav],
+                    check=True, capture_output=True,
+                    creationflags=clip_engine._sin_ventana())
+                self._cola_ui.put(("audio_listo", inicio))
+            except Exception:
+                pass
+            finally:
+                self._audio_extrayendo = False
+
+        threading.Thread(target=extraer, daemon=True).start()
+
+    def _audio_vigilar(self):
+        """Si el tramo de audio se está acabando y el video
+        sigue, se extrae el siguiente tramo desde el reloj
+        (el sonido no se corta a mitad de un clip largo)."""
+        if self._audio_inicio is None or not self.reproduciendo:
+            return
+        if self.reloj > self._audio_inicio + self._audio_dur - 1.5 \
+                and (self.duracion <= 0
+                     or self.reloj < self.duracion - 0.5):
+            self._audio_sincronizar()
+
     def _mostrar_frame_pipeline(self):
         """Pinta el frame pre-extraído que toca según el
         reloj. Si el extractor aún no llegó a ese frame,
@@ -2271,9 +2365,23 @@ class VisorVideo:
         try:
             from PIL import Image, ImageTk
             with Image.open(ruta) as im:
-                im = im.convert("RGB")
-                im.thumbnail((self.ANCHO, self.ALTO))
-                self._foto = ImageTk.PhotoImage(im)
+                # Los frames ya salen del extractor al ancho
+                # del visor y en RGB: convertir/copiar de más
+                # en cada frame era parte de la lentitud.
+                if im.mode != "RGB":
+                    im = im.convert("RGB")
+                if im.width > self.ANCHO or im.height > self.ALTO:
+                    im.thumbnail((self.ANCHO, self.ALTO))
+                # Pegar sobre la MISMA imagen de Tk en vez
+                # de crear una PhotoImage nueva por frame:
+                # crearla era el cuello de botella del
+                # pintado (la imagen se veía a tirones).
+                if self._foto is not None \
+                        and self._foto.width() == im.width \
+                        and self._foto.height() == im.height:
+                    self._foto.paste(im)
+                else:
+                    self._foto = ImageTk.PhotoImage(im)
             self.lbl_img.config(image=self._foto, text="")
             self._pipe_idx = idx
             self.lbl_tiempo.config(
@@ -2375,6 +2483,33 @@ class VisorVideo:
                 elif tipo == "descarga_error":
                     self.lbl_img.config(text="No se pudo bajar")
                     self.lbl_estado.config(text=evento[1])
+                elif tipo == "audio_listo":
+                    # El tramo de audio ya se extrajo: a
+                    # sonar desde su punto, si el visor sigue
+                    # reproduciendo y el reloj no se fue muy
+                    # lejos del inicio del tramo.
+                    _t, inicio = evento
+                    if self.reproduciendo and not self.cerrado \
+                            and self._winsound is not None \
+                            and abs(self.reloj - inicio) < \
+                            self._AUDIO_TRAMO:
+                        desfase = max(0.0, self.reloj - inicio)
+                        self._audio_inicio = inicio
+                        self._audio_dur = self._AUDIO_TRAMO
+                        if desfase > 4.0:
+                            # Llegó MUY tarde (extracción
+                            # lenta): se re-extrae desde el
+                            # reloj. Con tramos de 60 s esto
+                            # es raro; el margen viejo de 1 s
+                            # hacía que el sonido no arrancara
+                            # nunca en PCs lentas.
+                            self._audio_sincronizar()
+                        else:
+                            self._winsound.PlaySound(
+                                self._audio_wav,
+                                self._winsound.SND_FILENAME
+                                | self._winsound.SND_ASYNC
+                                | self._winsound.SND_NODEFAULT)
                 elif tipo == "aviso_clip":
                     _t, texto, cual = evento
                     self.lbl_estado.config(text=texto)
@@ -2424,6 +2559,7 @@ class VisorVideo:
                                       self.duracion)
                 else:
                     self.reloj += dt
+                self._audio_vigilar()
             elif self.edad > 0:
                 # Viendo algo de atrás: el borde en vivo se va
                 # acercando en tiempo real.
@@ -2440,7 +2576,7 @@ class VisorVideo:
         # el frame más reciente» y la decodificación por
         # gráfica, el en vivo se ve fluido en vez de
         # frizado.
-        paso = 90 if (not self.es_vivo and self.fuente) \
+        paso = 40 if (not self.es_vivo and self.fuente) \
             else (200 if self.es_vivo else self.PASO_MS)
         try:
             self._tick_id = self.win.after(paso, self._bucle)
@@ -2541,6 +2677,9 @@ class VisorVideo:
             text="⏸ Pausa" if self.reproduciendo else "▶ Seguir")
         if self.reproduciendo:
             self._pedir_frame()
+            self._audio_sincronizar()
+        else:
+            self._audio_parar()
 
     _NOMBRES_SALTO = {30: "30 s", 300: "5 min", 1800: "30 min"}
 
@@ -2583,6 +2722,9 @@ class VisorVideo:
         else:
             tope = self.duracion if self.duracion > 0 else 1e9
             self.reloj = min(max(0.0, self.reloj + delta), tope)
+            if self.reproduciendo:
+                # El sonido salta con la imagen.
+                self._audio_sincronizar()
         self._pedir_frame()
 
     def _volver_al_vivo(self):
@@ -2986,6 +3128,11 @@ class VisorVideo:
         """Cierra el visor. NO detiene el monitor del en vivo:
         el en vivo sigue mirando y sacando clips por su cuenta."""
         self.cerrado = True
+        self._audio_parar()
+        try:
+            os.remove(self._audio_wav)
+        except Exception:
+            pass
         self._detener_pipeline()
         if self._tick_id is not None:
             try:
@@ -3036,7 +3183,7 @@ class App(tk.Tk):
                 "cuadrito, sin estirarse."),
             "podcast": _estado_modo_nuevo("Modo Podcast"),
             "caricatura": _estado_modo_nuevo("Modo Caricatura"),
-            "fotonovela": _estado_modo_nuevo("Modo Fotonovela"),
+            "fotonovela": _estado_modo_nuevo("Modo Fruti Novela"),
         }
         # Duración del En vivo recordada (1.22): la última
         # que el dueño escribió en su selector de segundos
@@ -3205,7 +3352,7 @@ class App(tk.Tk):
                         ("🎮 Gamer", "gamer"),
                         ("🎙 Podcast", "podcast"),
                         ("🎨 Caricatura", "caricatura"),
-                        ("📖 Fotonovela", "fotonovela")]),
+                        ("📖 Fruti Novela", "fotonovela")]),
             ("HERRAMIENTAS", [("Descargar", "descargar"),
                               ("Mis clips", "misclips"),
                               ("Carátula", "caratula"),
@@ -3785,6 +3932,15 @@ class App(tk.Tk):
         self._resp_job = None
         self.bind("<Configure>", self._al_redimensionar)
 
+        # Fruti Novela INTEGRADA (1.24, punto F): el panel
+        # vive en el área principal desde el arranque
+        # (escondido hasta que se entra a su modo).
+        self._main = main
+        self._fruti_visible = False
+        self._fruti_esclavos = []
+        self._fruti_modo_previo = "normal"
+        self._construir_panel_fruti()
+
     # ---------- Vista previa incrustada: el reproductor ----------
     def _vista_tick(self):
         """Reloj del panel incrustado: avanza el video del
@@ -4278,6 +4434,12 @@ class App(tk.Tk):
         return None
 
     def _cambiar_modo(self, modo):
+        # 1.24 (punto F): si el panel de Fruti Novela está
+        # ocupando el área principal y se va a OTRO sitio, el
+        # área se restaura tal cual estaba antes de seguir.
+        if modo != "frutinovela" \
+                and getattr(self, "_fruti_visible", False):
+            self._salir_fruti()
         if modo == "limpiar":
             self._limpiar_todo()
             return
@@ -4309,7 +4471,10 @@ class App(tk.Tk):
             self._abrir_publicar()
             return
         if modo == "frutinovela":
-            self._abrir_frutinovela()
+            # 1.24 (punto F): Fruti Novela ya NO abre una
+            # ventana aparte: se entra a su panel dentro de
+            # la ventana principal, como un modo más.
+            self._entrar_fruti()
             return
         if modo == "historial":
             self._abrir_historial()
@@ -4428,7 +4593,7 @@ class App(tk.Tk):
         elif modo not in ("gamer",):
             self.estado.config(
                 text="Esa parte se conecta en la siguiente fase. Por ahora usa Cortar, "
-                     "En vivo, Gamer, Caricatura o Fotonovela.")
+                     "En vivo, Gamer, Caricatura o Fruti Novela.")
         # Si este modo ya tenía trabajo o progreso guardado, manda
         # SU texto de estado, no el texto de bienvenida del modo.
         if modo in MODOS_TRABAJO:
@@ -5246,7 +5411,7 @@ class App(tk.Tk):
                 "Ver",
                 "El botón Ver es para los modos que trabajan con "
                 "un video o un en vivo: Cortar, En vivo, Gamer, "
-                "Podcast, Caricatura y Fotonovela.")
+                "Podcast, Caricatura y Fruti Novela.")
             return
         self._guardar_estado_modo(modo)
         est = self._estado_modo(modo)
@@ -7001,116 +7166,133 @@ class App(tk.Tk):
         except Exception:
             self.fruti_activa = False
 
-    def _abrir_frutinovela(self):
-        win = tk.Toplevel(self)
-        win.title("Fruti Novela")
-        win.configure(bg=BG)
-        win.geometry("540x720")
-        tk.Label(win, text="🍓 Fruti Novela", bg=BG, fg=TEXTO,
-                 font=("Segoe UI", 16, "bold")).pack(anchor="w", padx=16,
-                                                      pady=(14, 2))
-        if not self.fruti_activa:
-            tk.Label(win, text="Esta opción se compra aparte.\n"
-                               "Si ya la compraste, escribe tu clave de "
-                               "Fruti Novela:",
-                     bg=BG, fg=SUAVE, justify="left").pack(anchor="w",
-                                                            padx=16, pady=6)
-            entrada = tk.Entry(win, show="•", font=("Segoe UI", 12))
-            entrada.pack(fill="x", padx=16, pady=6)
+    # ---------- Fruti Novela INTEGRADA (1.24, punto F) ----------
+    # Antes Fruti Novela se abría como una VENTANA APARTE
+    # (Toplevel) y el dueño lo rechazó: tiene que vivir en la
+    # ventana principal, como un modo más, igual que Podcast,
+    # Gamer o En vivo. Su panel se construye una vez dentro del
+    # área principal (`main`); al entrar al modo se esconden
+    # las filas del área de trabajo (guardando su empaque para
+    # restaurarlas tal cual al salir) y se muestra el panel.
+    # La llave propia y todas sus funciones quedan igual.
+    def _construir_panel_fruti(self):
+        panel = tk.Frame(self._main, bg=BG)
+        self.panel_fruti = panel
+        tk.Label(panel, text="🍓 Fruti Novela", bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 16, "bold")).pack(
+                     anchor="w", padx=16, pady=(14, 2))
 
-            def activar():
-                clave = entrada.get().strip().upper()
-                if not clave_fruti_valida(clave):
-                    messagebox.showerror("Fruti Novela",
-                                         "Esa clave no sirve. Revísala.")
-                    return
-                try:
-                    os.makedirs(os.path.dirname(ARCHIVO_FRUTINOVELA),
-                                exist_ok=True)
-                    with open(ARCHIVO_FRUTINOVELA, "w",
-                              encoding="utf-8") as f:
-                        f.write(clave)
-                except Exception:
-                    messagebox.showerror("Fruti Novela",
-                                         "No se pudo guardar la clave.")
-                    return
-                self.fruti_activa = True
-                entrada.delete(0, "end")
-                win.destroy()
-                self._abrir_frutinovela()
+        # --- Vista de activación (sin llave todavía) ---
+        vista_clave = tk.Frame(panel, bg=BG)
+        self._fruti_vista_clave = vista_clave
+        tk.Label(vista_clave,
+                 text="Esta opción se compra aparte.\n"
+                      "Si ya la compraste, escribe tu clave de "
+                      "Fruti Novela:",
+                 bg=BG, fg=SUAVE, justify="left").pack(
+                     anchor="w", padx=16, pady=6)
+        entrada = tk.Entry(vista_clave, show="•",
+                           font=("Segoe UI", 12))
+        entrada.pack(fill="x", padx=16, pady=6)
+        self._fruti_entrada_clave = entrada
 
-            tk.Button(win, text="Activar Fruti Novela", bg=AZUL, fg=SOBRE_AZUL,
-                      font=("Segoe UI", 12, "bold"),
-                      command=activar).pack(padx=16, pady=10)
-            return
+        def activar():
+            clave = entrada.get().strip().upper()
+            if not clave_fruti_valida(clave):
+                messagebox.showerror("Fruti Novela",
+                                     "Esa clave no sirve. Revísala.")
+                return
+            try:
+                os.makedirs(os.path.dirname(ARCHIVO_FRUTINOVELA),
+                            exist_ok=True)
+                with open(ARCHIVO_FRUTINOVELA, "w",
+                          encoding="utf-8") as f:
+                    f.write(clave)
+            except Exception:
+                messagebox.showerror("Fruti Novela",
+                                     "No se pudo guardar la clave.")
+                return
+            self.fruti_activa = True
+            entrada.delete(0, "end")
+            self._refrescar_panel_fruti()
 
-        tk.Label(win, text="El formato de las frutinovelas que "
-                           "pegan, tal cual: capítulos de ~64 s en "
-                           "8 escenas de ~8 s, gancho con el "
-                           "conflicto en los primeros 3 s, giro al "
-                           "60 %, final en silencio con "
-                           "«Continuará…», subtítulos karaoke con "
-                           "la palabra en amarillo, y personajes "
-                           "3D de cuerpo completo con su fruta, "
-                           "que se mueven, gesticulan y hablan "
-                           "cada uno con su voz fija.",
+        tk.Button(vista_clave, text="Activar Fruti Novela",
+                  bg=AZUL, fg=SOBRE_AZUL,
+                  font=("Segoe UI", 12, "bold"),
+                  command=activar).pack(padx=16, pady=10)
+
+        # --- Vista de creación (con la llave activa) ---
+        vista_crear = tk.Frame(panel, bg=BG)
+        self._fruti_vista_crear = vista_crear
+        tk.Label(vista_crear,
+                 text="El formato de las frutinovelas que "
+                      "pegan, tal cual: capítulos de ~64 s en "
+                      "8 escenas de ~8 s, gancho con el "
+                      "conflicto en los primeros 3 s, giro al "
+                      "60 %, final en silencio con "
+                      "«Continuará…», subtítulos karaoke con "
+                      "la palabra en amarillo, y personajes "
+                      "3D de cuerpo completo con su fruta, "
+                      "que se mueven, gesticulan y hablan "
+                      "cada uno con su voz fija.",
                  bg=BG, fg=SUAVE, justify="left",
                  wraplength=500).pack(anchor="w", padx=16,
                                       pady=(2, 4))
-        tk.Label(win, text="¿Cuántos capítulos quieres?",
-                 bg=BG, fg=TEXTO, font=("Segoe UI", 12)).pack(anchor="w",
-                                                              padx=16, pady=6)
-        capitulos = tk.Spinbox(win, from_=1, to=12, width=6,
-                               font=("Segoe UI", 12))
+        tk.Label(vista_crear, text="¿Cuántos capítulos quieres?",
+                 bg=BG, fg=TEXTO, font=("Segoe UI", 12)).pack(
+                     anchor="w", padx=16, pady=6)
+        capitulos = tk.Spinbox(vista_crear, from_=1, to=12,
+                               width=6, font=("Segoe UI", 12))
         capitulos.pack(anchor="w", padx=16)
-        tk.Label(win, text="Calidad del video:",
-                 bg=BG, fg=TEXTO, font=("Segoe UI", 12)).pack(anchor="w",
-                                                              padx=16,
-                                                              pady=(12, 4))
-        # Valor interno que entiende fruti_engine -> texto para el usuario
+        self._fruti_capitulos = capitulos
+        tk.Label(vista_crear, text="Calidad del video:",
+                 bg=BG, fg=TEXTO, font=("Segoe UI", 12)).pack(
+                     anchor="w", padx=16, pady=(12, 4))
+        # Valor interno que entiende fruti_engine -> texto
+        # para el usuario.
         calidades_fruti = [("720", "720 · Rápida"),
                            ("1080", "1080 · Vertical (Reels y Shorts)"),
                            ("2k", "2K · Más calidad, tarda más"),
                            ("4k", "4K · La mejor calidad, tarda mucho más")]
         calidad_fruti = tk.StringVar(value="1080")
-        fila_calidad = tk.Frame(win, bg=BG)
+        self._fruti_calidad = calidad_fruti
+        fila_calidad = tk.Frame(vista_crear, bg=BG)
         fila_calidad.pack(anchor="w", padx=16)
-        # Desplegable (1.24): calidades_fruti viene como
-        # (valor, texto); la lista muestra el texto y guarda
-        # el valor de siempre.
         _combo_opciones(
             fila_calidad, calidad_fruti,
             [(texto, valor) for valor, texto in calidades_fruti],
             width=34, font=("Segoe UI", 11)).pack(anchor="w")
-        tk.Label(win, text="Pega o escribe tu guion aquí "
-                           "(una línea por personaje, así: FRESA: tu texto):",
-                 bg=BG, fg=TEXTO, font=("Segoe UI", 12)).pack(anchor="w",
-                                                              padx=16,
-                                                              pady=(12, 4))
-        caja = tk.Text(win, height=12, font=("Segoe UI", 11), wrap="word")
+        tk.Label(vista_crear,
+                 text="Pega o escribe tu guion aquí "
+                      "(una línea por personaje, así: "
+                      "FRESA: tu texto):",
+                 bg=BG, fg=TEXTO, font=("Segoe UI", 12)).pack(
+                     anchor="w", padx=16, pady=(12, 4))
+        caja = tk.Text(vista_crear, height=12,
+                       font=("Segoe UI", 11), wrap="word")
         caja.pack(fill="both", expand=True, padx=16)
-        estado_fruti = tk.Label(win, text="", bg=BG, fg=AZUL,
-                                font=("Segoe UI", 11, "bold"), justify="left",
-                                wraplength=480)
+        self._fruti_caja = caja
+        estado_fruti = tk.Label(vista_crear, text="", bg=BG,
+                                fg=AZUL,
+                                font=("Segoe UI", 11, "bold"),
+                                justify="left", wraplength=480)
         estado_fruti.pack(anchor="w", padx=16, pady=(8, 0))
+        self._fruti_estado = estado_fruti
 
-        # Entrega hilo→pantalla por COLA (1.22, auditoría):
-        # esta ventana llamaba win.after() desde el hilo de
-        # producción — el MISMO patrón que dejó el visor de
-        # la 1.19 colgado para siempre. Ahora el hilo solo
-        # deja la función en la cola y un bombeo que corre
-        # en el hilo de la ventana la ejecuta.
-        _fruti_cola = queue.Queue()
+        # Entrega hilo→pantalla por COLA (como el resto del
+        # programa desde la 1.20/1.22): el hilo de producción
+        # SOLO deja funciones en la cola y el bombeo, que
+        # corre en el hilo de la ventana principal, las
+        # ejecuta. El bombeo vive mientras el panel está
+        # visible.
+        self._fruti_cola = queue.Queue()
 
         def _fruti_bombear():
-            try:
-                if not win.winfo_exists():
-                    return
-            except Exception:
+            if not getattr(self, "_fruti_visible", False):
                 return
             while True:
                 try:
-                    fn = _fruti_cola.get_nowait()
+                    fn = self._fruti_cola.get_nowait()
                 except queue.Empty:
                     break
                 try:
@@ -7118,27 +7300,27 @@ class App(tk.Tk):
                 except Exception:
                     pass
             try:
-                win.after(150, _fruti_bombear)
+                self.after(150, _fruti_bombear)
             except Exception:
                 pass
 
-        win.after(150, _fruti_bombear)
-
-        def _fruti_ui(fn):
-            _fruti_cola.put(fn)
+        self._fruti_bombear = _fruti_bombear
 
         def crear():
-            # Todo lo de la pantalla se lee aquí, en el hilo principal.
+            # Todo lo de la pantalla se lee aquí, en el hilo
+            # principal.
             guion = caja.get("1.0", "end").strip()
             if not guion:
-                messagebox.showerror("Fruti Novela",
-                                     "Primero pega o escribe tu guion.")
+                messagebox.showerror(
+                    "Fruti Novela",
+                    "Primero pega o escribe tu guion.")
                 return
             if fruti_engine is None:
                 messagebox.showerror(
                     "Fruti Novela",
-                    "Falta el motor de la Fruti Novela en este programa. "
-                    "Actualiza ChipeoClip a la última versión.")
+                    "Falta el motor de la Fruti Novela en este "
+                    "programa. Actualiza ChipeoClip a la "
+                    "última versión.")
                 return
             try:
                 _titulo, dialogos = fruti_engine.parse_guion(guion)
@@ -7147,9 +7329,11 @@ class App(tk.Tk):
             if not dialogos:
                 messagebox.showerror(
                     "Fruti Novela",
-                    "Tu guion no tiene líneas que el programa entienda.\n"
-                    "Escribe una línea por personaje, así:\n"
-                    "FRESA: ¡Banana! ¡Te vi hablando con la Piña!\n"
+                    "Tu guion no tiene líneas que el programa "
+                    "entienda.\nEscribe una línea por "
+                    "personaje, así:\n"
+                    "FRESA: ¡Banana! ¡Te vi hablando con la "
+                    "Piña!\n"
                     "BANANA: No es lo que tú crees...")
                 return
             try:
@@ -7158,24 +7342,26 @@ class App(tk.Tk):
                 n = 3
             n = max(1, min(12, n))
             calidad = calidad_fruti.get()
-            carpeta = os.path.join(self.carpeta_base, "fruti_novela")
+            carpeta = os.path.join(self.carpeta_base,
+                                   "fruti_novela")
             try:
                 os.makedirs(carpeta, exist_ok=True)
                 import datetime
                 nombre = ("pedido_" +
-                          datetime.datetime.now().strftime("%Y%m%d_%H%M%S") +
-                          ".txt")
+                          datetime.datetime.now().strftime(
+                              "%Y%m%d_%H%M%S") + ".txt")
                 with open(os.path.join(carpeta, nombre), "w",
                           encoding="utf-8") as f:
-                    f.write(f"Capítulos: {n}\nCalidad: {calidad}\n\n"
-                            f"GUION:\n{guion}\n")
+                    f.write(f"Capítulos: {n}\nCalidad: "
+                            f"{calidad}\n\nGUION:\n{guion}\n")
             except Exception:
-                messagebox.showerror("Fruti Novela",
-                                     "No se pudo guardar tu pedido.")
+                messagebox.showerror(
+                    "Fruti Novela", "No se pudo guardar tu pedido.")
                 return
 
-            # El mismo tope diario de la versión gratis aplica a
-            # los capítulos: cada capítulo cuenta como un video.
+            # El mismo tope diario de la versión gratis
+            # aplica a los capítulos: cada capítulo cuenta
+            # como un video.
             puede, info = puede_crear_video_hoy(self.config_datos)
             if not puede:
                 registrar_evento(
@@ -7184,64 +7370,194 @@ class App(tk.Tk):
                     f"{info['usados']}/{info['limite']} videos hoy")
                 messagebox.showwarning(
                     "Límite de hoy",
-                    "Llegaste al límite de hoy: la versión gratis "
-                    f"deja crear hasta {info['limite']} videos por "
-                    "día.\n\nVuelve mañana o activa tu licencia "
-                    "para seguir creando sin límite de videos por día.")
+                    "Llegaste al límite de hoy: la versión "
+                    f"gratis deja crear hasta {info['limite']} "
+                    "videos por día.\n\nVuelve mañana o activa "
+                    "tu licencia para seguir creando sin "
+                    "límite de videos por día.")
                 return
 
             boton_crear.config(state="disabled")
             estado_fruti.config(text="Empezando la producción…")
 
+            def _fruti_ui(fn):
+                self._fruti_cola.put(fn)
+
+            # Progreso de UNO EN UNO (regla del dueño): el
+            # motor reporta el % de cada capítulo y aquí se
+            # pasa por cada entero hasta el % global, sin
+            # saltos, en la etiqueta del panel.
+            ultimo_pct = [-1]
+
+            def _reportar(pct):
+                pct = max(0, min(100, int(pct)))
+
+                def ui(pct=pct):
+                    for v in range(ultimo_pct[0] + 1, pct + 1):
+                        estado_fruti.config(
+                            text="Produciendo tu Fruti "
+                                 f"Novela… {v}%")
+                    if pct > ultimo_pct[0]:
+                        ultimo_pct[0] = pct
+
+                _fruti_ui(ui)
+
             def trabajo():
-                # Hilo de trabajo: NUNCA toca la pantalla directamente;
-                # todo mensaje va por _fruti_ui (after en el hilo principal).
+                # Hilo de trabajo: NUNCA toca la pantalla
+                # directamente; todo mensaje va por _fruti_ui.
                 try:
                     guiones = dividir_guion_en_capitulos(guion, n)
                     hechos = []
-                    for i, guion_cap in enumerate(guiones, start=1):
+                    for i, guion_cap in enumerate(guiones,
+                                                  start=1):
                         _fruti_ui(lambda i=i: estado_fruti.config(
-                            text=f"Produciendo capítulo {i} de {n}… "
-                                 "esto puede tardar unos minutos."))
-                        salida = os.path.join(carpeta, f"capitulo_{i}.mp4")
+                            text=f"Produciendo capítulo {i} de "
+                                 f"{n}… esto puede tardar unos "
+                                 "minutos."))
+                        salida = os.path.join(
+                            carpeta, f"capitulo_{i}.mp4")
                         info = fruti_engine.producir_capitulo(
                             guion_cap, salida, calidad=calidad,
-                            parte=i)
+                            parte=i,
+                            progreso=lambda p, i=i: _reportar(
+                                ((i - 1) + p / 100.0) / n * 100))
                         hechos.append(info)
                         registrar_evento("fruti_capitulo", salida)
                         avisar_clip_listo(salida, "frutinovela")
                         registrar_video_creado_hoy()
                     nombres = "\n".join(
-                        os.path.basename(h["salida"]) for h in hechos)
+                        os.path.basename(h["salida"])
+                        for h in hechos)
                     _fruti_ui(lambda: estado_fruti.config(
-                        text="¡Listo! Tu Fruti Novela quedó hecha."))
+                        text="¡Listo! Tu Fruti Novela quedó "
+                             "hecha."))
                     _fruti_ui(lambda: messagebox.showinfo(
                         "Fruti Novela",
-                        f"¡Listo! Se produjeron {len(hechos)} capítulo(s) "
-                        f"en vertical, listos para Instagram, TikTok, "
-                        f"Facebook y YouTube.\n\n{nombres}\n\n"
+                        f"¡Listo! Se produjeron {len(hechos)} "
+                        f"capítulo(s) en vertical, listos para "
+                        f"Instagram, TikTok, Facebook y "
+                        f"YouTube.\n\n{nombres}\n\n"
                         f"Carpeta donde quedaron:\n{carpeta}"))
                 except Exception as e:
                     detalle = str(e) or e.__class__.__name__
-                    registrar_evento("error", f"Fruti Novela: {detalle}")
+                    registrar_evento(
+                        "error", f"Fruti Novela: {detalle}")
                     _fruti_ui(lambda: estado_fruti.config(
-                        text="Hubo un problema; no se terminó la producción."))
+                        text="Hubo un problema; no se terminó "
+                             "la producción."))
                     _fruti_ui(lambda: messagebox.showerror(
                         "Fruti Novela",
-                        "No se pudo producir tu Fruti Novela.\n\n"
+                        "No se pudo producir tu Fruti "
+                        "Novela.\n\n"
                         f"Detalle: {detalle}\n\n"
-                        "Revisa tu guion y tu conexión a internet "
-                        "(las voces la necesitan) e inténtalo de nuevo. "
-                        "El programa sigue abierto."))
+                        "Revisa tu guion y tu conexión a "
+                        "internet (las voces la necesitan) e "
+                        "inténtalo de nuevo. El programa "
+                        "sigue abierto."))
                 finally:
-                    _fruti_ui(lambda: boton_crear.config(state="normal"))
+                    _fruti_ui(lambda: boton_crear.config(
+                        state="normal"))
 
             threading.Thread(target=trabajo, daemon=True).start()
 
-        boton_crear = tk.Button(win, text="CREAR MI FRUTI NOVELA", bg=AZUL,
-                                fg=SOBRE_AZUL, font=("Segoe UI", 13, "bold"),
-                                command=crear)
+        boton_crear = tk.Button(
+            vista_crear, text="CREAR MI FRUTI NOVELA", bg=AZUL,
+            fg=SOBRE_AZUL, font=("Segoe UI", 13, "bold"),
+            command=crear)
         boton_crear.pack(padx=16, pady=12)
+        self._fruti_boton_crear = boton_crear
+        self._refrescar_panel_fruti()
+
+    def _refrescar_panel_fruti(self):
+        """Muestra la vista que toca dentro del panel: la de
+        la clave si Fruti Novela no está activada, o la de
+        crear si ya tiene su llave."""
+        if getattr(self, "fruti_activa", False):
+            self._fruti_vista_clave.pack_forget()
+            self._fruti_vista_crear.pack(fill="both",
+                                         expand=True)
+        else:
+            self._fruti_vista_crear.pack_forget()
+            self._fruti_vista_clave.pack(fill="both",
+                                         expand=True)
+
+    def _entrar_fruti(self):
+        """Entra al modo Fruti Novela DENTRO de la ventana
+        principal: se guarda el empaque de todo lo que el
+        área principal está mostrando y se cambia por el
+        panel de Fruti Novela."""
+        if getattr(self, "_fruti_visible", False):
+            return
+        try:
+            self._guardar_estado_modo(self.modo)
+        except Exception:
+            pass
+        if self.modo in MODOS_TRABAJO:
+            self._fruti_modo_previo = self.modo
+        esclavos = []
+        for w in self._main.pack_slaves():
+            if w is self.panel_fruti:
+                continue
+            try:
+                info = dict(w.pack_info())
+            except Exception:
+                continue
+            esclavos.append((w, info))
+        self._fruti_esclavos = esclavos
+        for w, _info in esclavos:
+            try:
+                w.pack_forget()
+            except Exception:
+                pass
+        self.panel_fruti.pack(fill="both", expand=True)
+        self.modo = "frutinovela"
+        self._fruti_visible = True
+        self._refrescar_panel_fruti()
+        for m, b in self.botones_modo.items():
+            try:
+                b.config(bg=AZUL if m == "frutinovela" else PANEL,
+                         fg=SOBRE_AZUL if m == "frutinovela"
+                         else SUAVE)
+            except Exception:
+                pass
+        self.estado.config(
+            text="Fruti Novela: todo se hace aquí mismo, en "
+                 "la ventana principal.")
+        try:
+            self.after(150, self._fruti_bombear)
+        except Exception:
+            pass
+
+    def _salir_fruti(self):
+        """Sale del modo Fruti Novela: el área principal
+        vuelve EXACTAMENTE como estaba (mismo empaque de
+        cada fila) y el modo anterior queda restaurado para
+        que _cambiar_modo siga su curso normal."""
+        if not getattr(self, "_fruti_visible", False):
+            return
+        self._fruti_visible = False
+        try:
+            self.panel_fruti.pack_forget()
+        except Exception:
+            pass
+        for w, info in getattr(self, "_fruti_esclavos", []):
+            try:
+                datos = dict(info)
+                master = datos.pop("in", None)
+                if master is not None:
+                    datos["in_"] = master
+                datos.pop("after", None)
+                datos.pop("before", None)
+                w.pack(**datos)
+            except Exception:
+                try:
+                    w.pack(fill="x")
+                except Exception:
+                    pass
+        self._fruti_esclavos = []
+        self.modo = getattr(self, "_fruti_modo_previo",
+                            "normal")
+
 
     def _refrescar_boton_clientes(self):
         """Crea o quita el botón 👥 Clientes según la licencia
@@ -8078,9 +8394,29 @@ class App(tk.Tk):
                             extraer_subtitulos_incrustados(
                                 entrada, datos["descargas"])
                     if not subs:
+                        # 1.24 (punto C): respaldo de
+                        # TRANSCRIPCIÓN — la IA oye lo que se
+                        # habla y escribe la letra. Estaba
+                        # conectado SOLO en el visor: en el
+                        # flujo principal, si el video no
+                        # traía subtítulos, el clip de Podcast
+                        # salía SIN LA LETRA aunque el texto
+                        # estuviera activado (la falla que el
+                        # dueño probó en su PC con la 1.23).
                         set_estado(
-                            "Ese video no traía subtítulos; "
-                            "sigo sin ellos.")
+                            "Ese video no traía subtítulos: "
+                            "los estoy creando oyendo lo que "
+                            "se habla…")
+                        try:
+                            subs = clip_engine.subtitulos_ia(
+                                entrada, datos["descargas"])
+                        except Exception:
+                            subs = None
+                    if not subs:
+                        set_estado(
+                            "No se pudieron crear los "
+                            "subtítulos; sigo sin ellos (queda "
+                            "avisado en el resultado).")
                 # Regla 1.17: si el texto está en Sí y NO hay
                 # subtítulos de ninguna parte, el resultado lo
                 # AVISA (nunca silencio) y queda en el historial.
@@ -8088,9 +8424,11 @@ class App(tk.Tk):
                 if sin_texto:
                     registrar_evento(
                         "sin_subtitulos",
-                        f"modo {datos['modo']}: el video no trae "
-                        f"subtítulos; el trabajo sale SIN texto "
-                        f"aunque la opción está en Sí")
+                        f"modo {datos['modo']}: no se pudieron "
+                        f"crear los subtítulos (ni los del "
+                        f"video, ni la transcripción); el "
+                        f"trabajo sale SIN texto aunque la "
+                        f"opción está en Sí")
                 if datos["modo"] in ("caricatura", "fotonovela"):
                     set_estado(
                         f"Convirtiendo el video a {datos['modo']}…")
@@ -8110,8 +8448,8 @@ class App(tk.Tk):
                                        + salida_video)
                     if sin_texto:
                         texto_resultado += (
-                            "\n⚠ Este video no trae subtítulos; "
-                            "salió sin texto")
+                            "\n⚠ No se pudieron crear los "
+                            "subtítulos; salió sin texto")
                     set_resultado(texto_resultado)
                     self._registrar_resultados_modo(
                         modo_trabajo, [salida_video])
@@ -8215,8 +8553,8 @@ class App(tk.Tk):
                     # El aviso va EN EL RESULTADO, visible
                     # (regla 1.17): nunca sin texto en silencio.
                     texto_resultado += (
-                        "\n⚠ Este video no trae subtítulos; "
-                        "el clip salió sin texto")
+                        "\n⚠ No se pudieron crear los "
+                        "subtítulos; el clip salió sin texto")
                 set_resultado(texto_resultado)
                 # Resultados CON miniatura y botón Ver (1.16):
                 # nada de terminar en una lista de letras.

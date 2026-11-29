@@ -106,8 +106,47 @@ def _fuente(size):
 _RE_LINEA = re.compile(r"^([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ ]{1,20}):\s*(.+)$")
 
 
+# Hablantes que NO son personajes: son ACOTACIONES del
+# guion (dónde es la escena, qué plano, qué música suena).
+# En el capítulo que el dueño probó con la 1.23, esas
+# líneas se NARRABAN como si fueran diálogo («Sala de una
+# casa, de día», «Plano medio de los dos», «Música
+# dramática sube» salían en voz y en el karaoke). Desde
+# la 1.24 las acotaciones NUNCA se hablan ni se
+# subtitulan: solo el diálogo de los personajes.
+_ACOTACIONES = {
+    "ESCENA", "PLANO", "MUSICA", "SONIDO", "CAMARA", "SALA",
+    "INTERIOR", "EXTERIOR", "FONDO", "AMBIENTE", "LUZ",
+    "TITULO", "NOTA", "ACOTACION", "DESCRIPCION", "ACCION",
+    "EFECTO", "TRANSICION", "AMBIENTACION", "DECORADO",
+}
+
+
+def _sin_acentos(s):
+    import unicodedata
+    return "".join(
+        c for c in unicodedata.normalize("NFD", s)
+        if unicodedata.category(c) != "Mn")
+
+
+def _es_acotacion(personaje):
+    """True si el «hablante» de la línea es en realidad
+    una acotación del guion y no un personaje."""
+    p = _sin_acentos(personaje.upper()).strip()
+    if p in _ACOTACIONES:
+        return True
+    # «ESCENA 1», «PLANO MEDIO», «MUSICA DE FONDO»…
+    primera = p.split(" ")[0] if p else ""
+    return primera in _ACOTACIONES
+
+
 def parse_guion(texto):
-    """Devuelve (titulo, [(personaje, dialogo), ...])."""
+    """Devuelve (titulo, [(personaje, dialogo), ...]).
+
+    SOLO entra el DIÁLOGO de los personajes: las
+    acotaciones (escena, plano, música, miradas entre
+    paréntesis) guían lo visual pero jamás se narran ni
+    se subtitulan (corrección 1.24)."""
     titulo = ""
     dialogos = []
     for cruda in texto.splitlines():
@@ -122,7 +161,19 @@ def parse_guion(texto):
             continue
         m = _RE_LINEA.match(linea)
         if m:
-            dialogos.append((m.group(1).strip(), m.group(2).strip()))
+            personaje = m.group(1).strip()
+            if _es_acotacion(personaje):
+                continue
+            dialogo = m.group(2).strip()
+            # Las acotaciones entre paréntesis dentro de la
+            # línea («FRESA: (llorando) ¡No puede ser!») se
+            # quitan de lo que se dice: son indicaciones de
+            # actuación, no palabras del personaje.
+            dialogo = re.sub(r"\([^)]*\)", "", dialogo)
+            dialogo = re.sub(r"\s+", " ", dialogo).strip()
+            if not dialogo:
+                continue
+            dialogos.append((personaje, dialogo))
     return titulo, dialogos
 
 
@@ -2074,9 +2125,32 @@ def _segmento_clasico(ruta_seg, W, H, personajes, lineas,
 
 
 # ---- Motor vigente (1.23) --------------------------------------
+class _Progreso:
+    """Reporta el avance de la producción de UNO EN UNO
+    (0, 1, 2, … 100), como manda la regla del dueño: el
+    callback recibe CADA entero hasta la meta, sin
+    saltos."""
+
+    def __init__(self, callback):
+        self.cb = callback
+        self.ultimo = -1
+
+    def a(self, pct):
+        if not self.cb:
+            return
+        objetivo = max(0, min(100, int(pct)))
+        while self.ultimo < objetivo:
+            self.ultimo += 1
+            try:
+                self.cb(self.ultimo)
+            except Exception:
+                pass
+
+
 def producir_capitulo(guion_texto, salida_mp4, calidad="1080",
                       titulo="", estilo="animado", parte=1,
-                      pregunta_final=None, serie="FRUTI NOVELA"):
+                      pregunta_final=None, serie="FRUTI NOVELA",
+                      progreso=None):
     """Produce el capítulo en el FORMATO INVESTIGADO.
 
     estilo="animado" (defecto): 8 escenas x ~8 s, gancho en
@@ -2102,11 +2176,15 @@ def producir_capitulo(guion_texto, salida_mp4, calidad="1080",
     titulo = titulo or titulo_guion
     plan = planificar_capitulo(dialogos)
     pregunta = (pregunta_final or "¿QUÉ PASARÁ AHORA?").strip()
+    prog = _Progreso(progreso)
+    prog.a(2)
 
     with tempfile.TemporaryDirectory(prefix="fruti23_") as tmp:
         segmentos = generar_voces(dialogos, tmp)
+        prog.a(30)
         (audio, lineas_t, total, giro_t,
          cliff_t) = _armar_audio_formato(segmentos, plan, tmp)
+        prog.a(38)
         ctx = {"serie": serie, "parte": parte,
                "pregunta": pregunta, "cliff_t": cliff_t,
                "lineas_t": lineas_t}
@@ -2185,6 +2263,8 @@ def producir_capitulo(guion_texto, salida_mp4, calidad="1080",
                 raise RuntimeError(
                     f"No se pudo renderizar la escena {ei + 1}.")
             rutas_seg.append(ruta_seg)
+            prog.a(40 + 50 * (ei + 1) / max(1, len(plan["escenas"])))
+        prog.a(94)
         # unir segmentos y poner el audio del formato
         lista = os.path.join(tmp, "lista_seg.txt")
         with open(lista, "w", encoding="utf-8") as f:
@@ -2199,6 +2279,7 @@ def producir_capitulo(guion_texto, salida_mp4, calidad="1080",
                         "-c:a", "aac", "-b:a", "160k",
                         "-t", f"{total:.2f}", salida_mp4],
                        check=True)
+    prog.a(100)
     return {"salida": salida_mp4, "ancho": W, "alto": H,
             "duracion_seg": round(total, 2),
             "lineas": len(dialogos),

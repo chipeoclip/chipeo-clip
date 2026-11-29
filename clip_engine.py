@@ -4020,6 +4020,166 @@ def dims_podcast(calidad="1080", vertical=False):
     return (w_v, h_v, crf) if vertical else (h_v, w_v, crf)
 
 
+def _srt_cues(ruta):
+    """Cues de un .srt: [(inicio_s, fin_s, texto), ...];
+    [] si no hay archivo o no se puede leer."""
+    cues = []
+    try:
+        with open(ruta, encoding="utf-8", errors="ignore") as f:
+            crudo = f.read()
+    except Exception:
+        return cues
+
+    def _t(s):
+        h, m, resto = s.replace(",", ".").split(":")
+        return int(h) * 3600 + int(m) * 60 + float(resto)
+
+    for bloque in re.split(r"\n\s*\n", crudo):
+        lineas = [l.strip() for l in bloque.splitlines() if l.strip()]
+        for i, l in enumerate(lineas):
+            if "-->" in l:
+                try:
+                    a, b = l.split("-->")
+                    ini = _t(a.strip().split()[-1])
+                    fin = _t(b.strip().split()[0])
+                except Exception:
+                    continue
+                cues.append((ini, fin,
+                             " ".join(lineas[i + 1:])))
+                break
+    return cues
+
+
+def _palabras_en_tramo(cues, start, dur):
+    """Palabras que se DICEN dentro de [start, start+dur]
+    según los subtítulos: el portero anti-intros (1.24)."""
+    n = 0
+    for ini, fin, texto in cues:
+        if fin >= start and ini <= start + dur:
+            n += len(texto.split())
+    return n
+
+
+def _detector_caras_disponible():
+    """True si la IA de caras (YuNet) está usable aquí."""
+    try:
+        import ia_local
+        return ia_local._obtener_detector() is not None
+    except Exception:
+        return False
+
+
+def _caras_en_segundo(input_path, segundo, carpeta_tmp):
+    """Caras detectadas en el frame de ese segundo:
+    [(cx, cy, ancho, alto, score), ...] en píxeles del
+    frame; None si la IA de caras no está disponible
+    (sin información, no es lo mismo que «no hay caras»)."""
+    if not _detector_caras_disponible():
+        return None
+    try:
+        import ia_local
+        tmp = os.path.join(
+            carpeta_tmp,
+            f"_caras_{os.getpid()}_{threading.get_ident()}"
+            f"_{segundo:.2f}.png")
+        extraer_frame(input_path, tmp, segundo=max(0.0, segundo))
+        return ia_local.detectar_caras_en_imagen(tmp)
+    except Exception:
+        return []
+    finally:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+
+
+def _tramo_es_hablando(input_path, start, dur, cues,
+                       carpeta_tmp):
+    """¿En este tramo hay PERSONAS HABLANDO? (1.24, punto
+    D: nada de clips de intros, logos ni pantallas sueltas).
+
+    - Si hay subtítulos/transcripción: manda la PALABRA —
+      el tramo debe tener al menos 4 palabras dichas.
+    - Si no hay subtítulos pero la IA de caras está: el
+      tramo debe mostrar al menos una cara en el muestreo.
+    - Si no hay ninguna de las dos informaciones: se
+      acepta (no se puede saber; manda la energía)."""
+    if cues:
+        return _palabras_en_tramo(cues, start, dur) >= 4
+    if _detector_caras_disponible():
+        for frac in (0.3, 0.7):
+            caras = _caras_en_segundo(
+                input_path, start + dur * frac, carpeta_tmp)
+            if caras:
+                return True
+        return False
+    return True
+
+
+def _dos_caras_distintas(input_path, segundos, carpeta_tmp):
+    """Busca DOS personas DISTINTAS en los frames de los
+    segundos dados (1.24, punto E: arriba y abajo no puede
+    salir la misma persona repetida).
+
+    Devuelve:
+    - ("dos", cara_izq, cara_der): dos caras con centros
+      separados por al menos el 18 % del ancho del frame,
+      ordenadas de izquierda a derecha;
+    - ("una", cara): solo se ve una persona;
+    - None: sin información (la IA no está o no vio caras).
+    Cada cara es (cx, cy, ancho, alto, score)."""
+    if not _detector_caras_disponible():
+        return None
+    vw, _vh = _video_dims(input_path)
+    if vw <= 0:
+        return None
+    mejor_una = None
+    for segundo in segundos:
+        caras = [c for c in
+                 (_caras_en_segundo(input_path, segundo,
+                                     carpeta_tmp) or [])
+                 if c[4] >= 0.6]
+        if not caras:
+            continue
+        caras.sort(key=lambda c: c[0])
+        if mejor_una is None:
+            mejor_una = caras[0]
+        # El par con MAYOR separación horizontal manda: son
+        # dos personas distintas de verdad, no la misma cara
+        # detectada dos veces en la misma zona.
+        for i in range(len(caras)):
+            for j in range(i + 1, len(caras)):
+                if caras[j][0] - caras[i][0] >= 0.18 * vw:
+                    return ("dos", caras[i], caras[j])
+    if mejor_una is not None:
+        return ("una", mejor_una)
+    return None
+
+
+def _crop_zona_cara(cara, vw, vh):
+    """Expresión crop de la MITAD del frame centrada en la
+    cara dada (la persona queda en el medio de su mitad,
+    no en un pedazo ciego del frame)."""
+    cropw = max(16, vw // 2)
+    x = int(round(cara[0] - cropw / 2))
+    x = max(0, min(vw - cropw, x))
+    return f"crop={cropw}:{vh}:{x}:0"
+
+
+def _tiene_audio(ruta):
+    """True si el archivo tiene al menos una pista de
+    audio (ffprobe). Ante cualquier duda, False."""
+    try:
+        out = subprocess.run(
+            [FFPROBE, "-v", "error", "-select_streams", "a",
+             "-show_entries", "stream=index", "-of", "csv=p=0",
+             ruta], capture_output=True, text=True,
+            creationflags=_sin_ventana())
+        return bool(out.stdout.strip())
+    except Exception:
+        return False
+
+
 def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                        angulo="mitad", watermark_image=None,
                        watermark_frac=0.20, progress=None,
@@ -4065,19 +4225,56 @@ def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
     else:
         last_start = total - clip_seconds
         best = find_best_start(input_path, clip_seconds)
-        starts = [best]
         candidatos = [last_start * i / (clip_count - 1) if clip_count > 1
                       else last_start / 2 for i in range(max(1, clip_count))]
-        for s in candidatos:
+        # 1.24 (punto D): los clips de Podcast son DE LAS
+        # PERSONAS HABLANDO. La energía sola elegía hasta
+        # la INTRO animada del video (fuego, música, logo)
+        # y el clip salía inútil. Ahora cada candidato pasa
+        # el portero _tramo_es_hablando: con subtítulos
+        # manda la palabra dicha en el tramo; sin ellos,
+        # que se vea al menos una cara. La piscina de
+        # candidatos es el mejor momento + el reparto de
+        # siempre + un barrido del video, en ese orden.
+        import tempfile
+        cues = _srt_cues(subtitle_file) if subtitle_file else []
+        piscina = []
+        for s in [best] + candidatos + [
+                last_start * k / 12 for k in range(13)]:
+            s = max(0.0, min(last_start, float(s)))
+            if all(abs(s - x) > 0.01 for x in piscina):
+                piscina.append(s)
+        carpeta_tmp = tempfile.mkdtemp(prefix="chipeo_pod_")
+        try:
+            hablando, resto = [], []
+            for s in piscina:
+                if len(hablando) >= clip_count:
+                    break
+                if _tramo_es_hablando(input_path, s,
+                                      clip_seconds, cues,
+                                      carpeta_tmp):
+                    hablando.append(s)
+                else:
+                    resto.append(s)
+        finally:
+            try:
+                import shutil
+                shutil.rmtree(carpeta_tmp, ignore_errors=True)
+            except Exception:
+                pass
+        starts = []
+        for s in hablando + resto:
             if len(starts) >= clip_count:
                 break
             if all(abs(s - x) > clip_seconds / 2 for x in starts):
                 starts.append(s)
-        for s in candidatos:
+        for s in hablando + resto:
             if len(starts) >= clip_count:
                 break
             if all(abs(s - x) > 0.01 for x in starts):
                 starts.append(s)
+        if not starts:
+            starts = [best]
         starts = starts[:clip_count]
 
     # El ángulo "duo" sale SIEMPRE en vertical (así lo dictó el
@@ -4086,6 +4283,29 @@ def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
     w, h, crf = dims_podcast(calidad,
                              True if angulo == "duo" else vertical)
     crop_cam = _crop_camara_seguimiento(input_path, starts[0])
+    # 1.24 (punto E): las PERSONAS del dúo y de la mitad
+    # horizontal se buscan con la IA de caras ANTES de
+    # recortar: dos caras DISTINTAS verificadas (nada de
+    # la misma persona repetida arriba y abajo por
+    # recortar mitades ciegas). Sin IA o sin caras, se
+    # recorta como siempre.
+    zonas = None
+    if angulo in ("duo", "mitad"):
+        import tempfile as _tf
+        _tmpz = _tf.mkdtemp(prefix="chipeo_duo_")
+        try:
+            zonas = _dos_caras_distintas(
+                input_path,
+                [starts[0] + clip_seconds / 2,
+                 starts[0] + 1.0,
+                 starts[0] + max(0.0, clip_seconds - 1.0)],
+                _tmpz)
+        finally:
+            try:
+                import shutil as _sh
+                _sh.rmtree(_tmpz, ignore_errors=True)
+            except Exception:
+                pass
     inset_w = w // 3 if vertical else w // 4
     inset_h = inset_w * 9 // 16 if not vertical else inset_w * 16 // 9
     inset_h = min(inset_h, h // 3)
@@ -4103,29 +4323,65 @@ def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
     def _hacer_uno(i, start):
         out_path = os.path.join(out_dir, f"clip_podcast_{i + 1}.mp4")
         if angulo == "duo":
-            # Cada persona en su ZONA del frame (izquierda /
-            # derecha), recortada y llenando su mitad del clip
-            # vertical sin estirarse; el orden (quién va arriba)
-            # lo elige el usuario con duo_arriba.
+            # Cada persona en su ZONA del frame, recortada y
+            # llenando su mitad del clip vertical sin
+            # estirarse; el orden (quién va arriba) lo elige
+            # el usuario con duo_arriba. 1.24 (punto E): si
+            # la IA vio DOS personas distintas, cada recorte
+            # se CENTRA en su persona; si solo vio UNA, ella
+            # va arriba y abajo va el plano general (nunca
+            # la misma persona dos veces).
             mitad_h = (h // 2) - ((h // 2) % 2)
-            fc = (
-                f"[0:v]crop=iw/2:ih:0:0,scale={w}:{mitad_h}:"
-                f"force_original_aspect_ratio=increase,"
-                f"crop={w}:{mitad_h},setsar=1[izq];"
-                f"[0:v]crop=iw/2:ih:iw/2:0,scale={w}:{mitad_h}:"
-                f"force_original_aspect_ratio=increase,"
-                f"crop={w}:{mitad_h},setsar=1[der];"
-            )
-            if duo_arriba == "derecha":
+            vw2, vh2 = _video_dims(input_path)
+            una_sola = bool(zonas and zonas[0] == "una"
+                            and vw2 > 0)
+            if zonas and zonas[0] == "dos" and vw2 > 0:
+                fc = (
+                    f"[0:v]{_crop_zona_cara(zonas[1], vw2, vh2)},"
+                    f"scale={w}:{mitad_h}:"
+                    f"force_original_aspect_ratio=increase,"
+                    f"crop={w}:{mitad_h},setsar=1[izq];"
+                    f"[0:v]{_crop_zona_cara(zonas[2], vw2, vh2)},"
+                    f"scale={w}:{mitad_h}:"
+                    f"force_original_aspect_ratio=increase,"
+                    f"crop={w}:{mitad_h},setsar=1[der];"
+                )
+            elif una_sola:
+                fc = (
+                    f"[0:v]{_crop_zona_cara(zonas[1], vw2, vh2)},"
+                    f"scale={w}:{mitad_h}:"
+                    f"force_original_aspect_ratio=increase,"
+                    f"crop={w}:{mitad_h},setsar=1[izq];"
+                    f"[0:v]scale={w}:{mitad_h}:"
+                    f"force_original_aspect_ratio=increase,"
+                    f"crop={w}:{mitad_h},setsar=1[der];"
+                )
+            else:
+                fc = (
+                    f"[0:v]crop=iw/2:ih:0:0,scale={w}:{mitad_h}:"
+                    f"force_original_aspect_ratio=increase,"
+                    f"crop={w}:{mitad_h},setsar=1[izq];"
+                    f"[0:v]crop=iw/2:ih:iw/2:0,scale={w}:{mitad_h}:"
+                    f"force_original_aspect_ratio=increase,"
+                    f"crop={w}:{mitad_h},setsar=1[der];"
+                )
+            if duo_arriba == "derecha" and not una_sola:
                 fc += "[der][izq]vstack=inputs=2[comp]"
             else:
                 fc += "[izq][der]vstack=inputs=2[comp]"
         elif angulo == "mitad" and not vertical:
+            vw2, vh2 = _video_dims(input_path)
+            if zonas and zonas[0] == "dos" and vw2 > 0:
+                rec_i = _crop_zona_cara(zonas[1], vw2, vh2)
+                rec_d = _crop_zona_cara(zonas[2], vw2, vh2)
+            else:
+                rec_i, rec_d = "crop=iw/2:ih:0:0", \
+                    "crop=iw/2:ih:iw/2:0"
             fc = (
-                f"[0:v]crop=iw/2:ih:0:0,scale={w // 2}:{h}:"
+                f"[0:v]{rec_i},scale={w // 2}:{h}:"
                 f"force_original_aspect_ratio=increase,crop={w // 2}:{h},"
                 f"setsar=1[izq];"
-                f"[0:v]crop=iw/2:ih:iw/2:0,scale={w // 2}:{h}:"
+                f"[0:v]{rec_d},scale={w // 2}:{h}:"
                 f"force_original_aspect_ratio=increase,crop={w // 2}:{h},"
                 f"setsar=1[der];[izq][der]hstack=inputs=2[comp]"
             )
@@ -4182,6 +4438,25 @@ def make_podcast_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
             out_path,
         ]
         _run_video(cmd, cwd=out_dir if sub_name else None)
+        # 1.24 (punto C): el clip de Podcast NUNCA sale mudo
+        # en silencio. Si la fuente TIENE audio y el clip
+        # quedó sin pista de audio, se reintenta UNA vez con
+        # el mapeo de audio explícito y sin las variantes de
+        # gráfica; si aun así no hay audio, el trabajo FALLA
+        # con el motivo a la vista en vez de entregar un
+        # clip mudo como si nada.
+        if _tiene_audio(input_path) and not _tiene_audio(out_path):
+            cmd2 = ["0:a" if a == "0:a?" else a for a in cmd]
+            try:
+                _run(cmd2, cwd=out_dir if sub_name else None)
+            except Exception:
+                pass
+            if not _tiene_audio(out_path):
+                raise RuntimeError(
+                    "El clip de Podcast salió SIN AUDIO aunque "
+                    "el video original sí tiene sonido. No se "
+                    "entregó un clip mudo: revisa el video "
+                    "original y prueba de nuevo.")
         return out_path
 
     def _prog(completados, total):
