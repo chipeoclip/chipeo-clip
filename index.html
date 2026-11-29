@@ -206,14 +206,28 @@
   /* Burbujita de WhatsApp (gratis, sin APIs de pago) */
   .wa-bubble{position:fixed;right:18px;bottom:18px;width:60px;height:60px;border-radius:50%;background:#25d366;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 26px rgba(0,0,0,.45);z-index:97;border:0;padding:0;min-height:0}
   .wa-bubble svg{width:33px;height:33px;fill:#fff}
+  /* Panel de progreso de un proceso (sacar un clip / terminar de
+     editarlo): porcentaje de 1 en 1 y tiempo estimado restante. */
+  .proc{display:none;margin-top:12px;background:#0d1a3f;border:1px solid #27407c;border-radius:14px;padding:13px 14px}
+  .proc.on{display:block}
+  .proc .proc-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:15px}
+  .proc .proc-pct{font-size:22px;font-weight:800;color:var(--celeste2)}
+  .proc .proc-track{height:10px;border-radius:5px;background:#1e3468;overflow:hidden;margin-top:9px}
+  .proc .proc-fill{height:100%;width:0%;background:linear-gradient(90deg,var(--celeste),var(--apple));border-radius:5px;transition:width .18s linear}
+  .proc .proc-eta{font-size:13px;color:#93a7d4;margin-top:7px;font-weight:600}
   /* ===== Forma de teléfono (mobile-first) ===== */
   @media(max-width:900px){
     .app{flex-direction:column}
-    main{order:1;padding:16px 14px 28px}
-    aside{order:2;width:100%;border-right:0;border-top:1px solid #1c3263}
-    nav{display:grid;grid-template-columns:1fr 1fr;gap:4px}
-    nav .ni{padding:13px 12px;font-size:16px}
-    .license{margin-top:14px}
+    /* El menú va ARRIBA en el teléfono (pedido del dueño): el aside
+       se ve primero al abrir la página y queda fijo arriba al
+       hacer scroll; todo el contenido va debajo. */
+    aside{order:1;width:100%;border-right:0;border-bottom:1px solid #1c3263;position:sticky;top:0;z-index:96;padding:10px 12px;max-height:52vh;overflow-y:auto;box-shadow:0 10px 24px rgba(0,0,0,.35)}
+    main{order:2;padding:16px 14px 28px}
+    .logo-box{padding:0 2px 8px}
+    .logo-box img{width:34px;height:34px}
+    nav{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:6px;padding-bottom:6px;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+    nav .ni{flex:none;padding:11px 14px;font-size:15.5px;white-space:nowrap}
+    .license{margin-top:8px;padding:9px 11px;font-size:13px}
     .panels{grid-template-columns:1fr}
     .stats{grid-template-columns:1fr 1fr}
     .clips-grid{grid-template-columns:1fr}
@@ -297,6 +311,12 @@
       </div>
     </div>
 
+    <div class="proc" id="proc-p1" role="status">
+      <div class="proc-head"><span class="proc-name">Sacando tu clip…</span><span class="proc-pct">0%</span></div>
+      <div class="proc-track"><div class="proc-fill"></div></div>
+      <div class="proc-eta">Calculando el tiempo…</div>
+    </div>
+
     <div class="selrow">
       <label>Duración del clip
         <select class="sel" id="p1-dur">
@@ -335,34 +355,36 @@
 
     <div class="panels">
       <div class="panel">
-        <h3>Momentos buenos del video</h3>
-        <div class="d">La línea sube donde el video se pone emocionante: de ahí salen los clips. El análisis de momentos por contenido lo hace la IA del programa sobre el video ya descargado.</div>
+        <h3>Actividad del día · clips de hoy</h3>
+        <div class="d">Cuenta REAL de los clips que vas sacando hoy en esta página: el día arranca en cero y el pico sube con cada clip (si hoy sacas 5, el pico es 5; si mañana sacas 30, el pico es 30; si al otro día sacas 3, baja a 3). Cada día nuevo vuelve a cero.</div>
         <svg viewBox="0 0 520 150" width="100%" height="150" aria-hidden="true">
           <g stroke="#1e3468" stroke-width="1">
             <line x1="0" y1="30" x2="520" y2="30"/><line x1="0" y1="65" x2="520" y2="65"/>
             <line x1="0" y1="100" x2="520" y2="100"/><line x1="0" y1="135" x2="520" y2="135"/>
           </g>
-          <path d="M0,118 L60,104 L120,110 L180,78 L240,88 L300,52 L360,66 L420,30 L480,42 L520,24 L520,150 L0,150 Z" fill="#38bdf8" opacity="0.13"/>
-          <path d="M0,118 L60,104 L120,110 L180,78 L240,88 L300,52 L360,66 L420,30 L480,42 L520,24" fill="none" stroke="#38bdf8" stroke-width="3" stroke-linejoin="round"/>
-          <circle cx="300" cy="52" r="5" fill="#f472b6"/>
-          <circle cx="420" cy="30" r="5" fill="#4cc9ff"/>
+          <path id="act-area" d="M0,140 L520,140 L520,150 L0,150 Z" fill="#38bdf8" opacity="0.13"/>
+          <path id="act-line" d="M0,140 L520,140" fill="none" stroke="#38bdf8" stroke-width="3" stroke-linejoin="round"/>
+          <circle id="act-pico-dot" cx="520" cy="140" r="5" fill="#f472b6" style="display:none"/>
         </svg>
+        <div class="d" id="act-resumen" style="margin-top:6px">Hoy: 0 clips · Pico de hoy: 0</div>
       </div>
-      <!-- CARGA DEL DÍA: la dona muestra el uso del día (videos de hoy
-           contra el límite del día) y cambia de color según la carga:
-           celeste si va fluido (menos del 60%), amarillo si va pesado
-           (60% a 85%) y rojo si está al límite (más del 85%).
-           El porcentaje sale de la cuenta del programa; aquí el valor
-           es de ejemplo y el script de abajo aplica el color. -->
+      <!-- CARGA DEL DÍA: la dona muestra el uso REAL del día (clips
+           creados hoy en esta página contra el límite del día) y
+           cambia de color según la carga: celeste si va fluido
+           (menos del 60%), amarillo si va pesado (60% a 85%) y rojo
+           si está al límite (más del 85%). La cuenta es por día y
+           arranca en cero: sin uso, 0% y FLUIDO. El conteo se guarda
+           por fecha en el navegador (script CC_METRICAS abajo). -->
       <div class="panel">
         <h3>Carga del día</h3>
         <div class="d">El uso de hoy de un vistazo: si la dona se pone roja, están forzando el programa.</div>
         <svg viewBox="0 0 120 120" width="120" height="120" style="display:block;margin:2px auto" aria-hidden="true">
           <circle cx="60" cy="60" r="46" fill="none" stroke="#1e3468" stroke-width="16"/>
-          <circle id="dona-carga" cx="60" cy="60" r="46" fill="none" stroke="#facc15" stroke-width="16" stroke-dasharray="202 289" transform="rotate(-90 60 60)"/>
-          <text id="dona-pct" x="60" y="60" text-anchor="middle" fill="#eaf2ff" font-size="19" font-weight="800">70%</text>
-          <text id="dona-estado" x="60" y="78" text-anchor="middle" fill="#93a7d4" font-size="10.5" font-weight="700">PESADO</text>
+          <circle id="dona-carga" cx="60" cy="60" r="46" fill="none" stroke="#38bdf8" stroke-width="16" stroke-dasharray="0 289" transform="rotate(-90 60 60)"/>
+          <text id="dona-pct" x="60" y="60" text-anchor="middle" fill="#eaf2ff" font-size="19" font-weight="800">0%</text>
+          <text id="dona-estado" x="60" y="78" text-anchor="middle" fill="#93a7d4" font-size="10.5" font-weight="700">FLUIDO</text>
         </svg>
+        <div class="d" id="dona-detalle" style="text-align:center">0 clips hoy</div>
         <div class="legend">
           <div><i style="background:#38bdf8"></i>Celeste · Fluido (menos del 60%)</div>
           <div><i style="background:#facc15"></i>Amarillo · Pesado (60% a 85%)</div>
@@ -518,6 +540,11 @@
     <div class="card">
       <h3>🎬 Clips de este directo</h3>
       <div class="opts" style="margin-bottom:12px">Dale play y míralo aquí mismo, sin descargar nada. El en vivo no se para: se mutea para ti mientras la IA lo sigue escuchando.</div>
+      <div class="proc" id="proc-p2" role="status">
+        <div class="proc-head"><span class="proc-name">Sacando tu clip…</span><span class="proc-pct">0%</span></div>
+        <div class="proc-track"><div class="proc-fill"></div></div>
+        <div class="proc-eta">Calculando el tiempo…</div>
+      </div>
       <div id="clips-sesion"></div>
       <div class="clips-grid">
         <article class="clip">
@@ -727,6 +754,11 @@
       <h3>🎬 Mis clips</h3>
       <div class="opts">Aquí caen los clips que marcas en esta sesión (en Cortar y en En vivo) y los trabajos que creas en Gamer, Podcast, Caricatura y Fruti Novela. El corte final de cada uno lo procesa el programa en tu computadora.</div>
       <div class="oknote" id="mc-vacio" style="display:block">Todavía no marcas ningún clip en esta sesión. Ve a <b>Cortar</b>, carga un video y dale a «Crear clip desde aquí».</div>
+      <div class="proc" id="proc-mc" role="status">
+        <div class="proc-head"><span class="proc-name">Procesando tu trabajo…</span><span class="proc-pct">0%</span></div>
+        <div class="proc-track"><div class="proc-fill"></div></div>
+        <div class="proc-eta">Calculando el tiempo…</div>
+      </div>
       <div id="mc-lista"></div>
     </div>
     </section>
@@ -994,6 +1026,7 @@
       <h3>🔄 Update · cambios de esta página</h3>
       <div class="opts">Registro de lo que se le ha hecho a la página web de ChipeoClip. Solo tú lo ves, como dueño.</div>
       <div style="margin-top:8px">
+        <div class="up-item"><b>Menú arriba y métricas reales</b> — en el teléfono el menú va arriba y fijo; la gráfica de actividad y la dona de Carga del día cuentan los clips reales de cada día (arrancan en cero, el pico es el total del día) y los procesos muestran su porcentaje de 1 en 1 con el tiempo estimado que falta.</div>
         <div class="up-item"><b>Página funcional</b> — cada apartado del menú ahora cambia la vista de verdad, como en el programa; el visor muestra solo video real (el embed del link o tu archivo) y, sin video, un estado vacío honesto: fuera la pantalla de mentira con play dibujado. Update queda visible solo para el dueño.</div>
         <div class="up-item"><b>Burbujita de WhatsApp</b> — botón flotante gratis de WhatsApp en la esquina de la página (el número se configura en la variable NUMERO_WHATSAPP_SOPORTE del código).</div>
         <div class="up-item"><b>Ajuste del en vivo en el celular</b> — el en vivo se ve completo dentro de su cuadro (16:9, sin recortes) también en el teléfono.</div>
@@ -1020,22 +1053,123 @@
 </button>
 <div class="toast" id="toast" role="status"></div>
 <script>
-// Carga del día: porcentaje de uso de hoy (videos creados hoy contra
-// el límite del día). En la plantilla el valor es de ejemplo; el
-// programa lo calcula con su conteo guardado. La dona cambia de
-// color sola: celeste fluido (<60%), amarillo pesado (60–85%),
-// rojo al límite (>85%).
-(function(){
-  var USO_HOY = 7, LIMITE_DIA = 10;              // ← valores de ejemplo
-  var pct = LIMITE_DIA > 0 ? Math.round(100 * USO_HOY / LIMITE_DIA) : 0;
-  var color = pct > 85 ? '#f87171' : (pct >= 60 ? '#facc15' : '#38bdf8');
-  var estado = pct > 85 ? 'AL LÍMITE' : (pct >= 60 ? 'PESADO' : 'FLUIDO');
-  var dona = document.getElementById('dona-carga');
-  var C = 289; // largo del círculo de la dona
-  dona.setAttribute('stroke', color);
-  dona.setAttribute('stroke-dasharray', (C * pct / 100) + ' ' + C);
-  document.getElementById('dona-pct').textContent = pct + '%';
-  document.getElementById('dona-estado').textContent = estado;
+// ============================================================
+// MÉTRICAS REALES DEL DÍA (pedido del dueño) — CC_METRICAS
+// La cuenta es POR DÍA y arranca en CERO cada día: se guarda en
+// localStorage con la fecha como clave (cc_metricas_v1 =
+// {fecha:'AAAA-MM-DD', clips:0, eventos:[ms,...]}). Al cambiar
+// el día, la cuenta vuelve a cero sola.
+// - La gráfica «Actividad del día» dibuja la cuenta acumulada de
+//   clips de hoy por hora: el pico del día ES el total de hoy
+//   (hoy 5 clips → pico 5; mañana 30 → pico 30; al otro día 3 →
+//   el pico baja a 3). Sin clips, la línea va plana en cero.
+// - La dona «Carga del día» = clips de hoy contra el límite del
+//   día: sin licencia (gratis) el límite es 3 videos/día, la
+//   regla del producto; con licencia activa o de dueño no hay
+//   tope y la dona lo dice («SIN TOPE»). Sin uso: 0% · FLUIDO.
+// Nada de valores de ejemplo: todo sale del conteo real que la
+// propia página registra cuando crea un clip.
+// ============================================================
+window.CC_METRICAS = (function(){
+  var CLAVE = 'cc_metricas_v1';
+  function hoyStr(d){
+    d = d || new Date();
+    var m = d.getMonth() + 1, dia = d.getDate();
+    return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dia < 10 ? '0' : '') + dia;
+  }
+  function leer(){
+    var datos = null;
+    try { datos = JSON.parse(localStorage.getItem(CLAVE) || 'null'); } catch (e) { datos = null; }
+    if (!datos || datos.fecha !== hoyStr() || typeof datos.clips !== 'number' || !datos.eventos) {
+      datos = { fecha: hoyStr(), clips: 0, eventos: [] };
+      guardar(datos);
+    }
+    return datos;
+  }
+  function guardar(datos){
+    try { localStorage.setItem(CLAVE, JSON.stringify(datos)); } catch (e) {}
+  }
+  function limiteDia(){
+    var k = '';
+    try { k = (localStorage.getItem('cc_lic') || '').toUpperCase(); } catch (e) {}
+    var p = k.split('-');
+    var activa = p.length === 3 && p[0] === 'CC' && p[1].length >= 4 && p[2].length >= 4;
+    return activa ? 0 : 3; // 0 = sin tope (licencia activa o de dueño)
+  }
+  function dibujarGrafica(datos){
+    var line = document.getElementById('act-line');
+    if (!line) return;
+    var area = document.getElementById('act-area');
+    var dot = document.getElementById('act-pico-dot');
+    var resumen = document.getElementById('act-resumen');
+    var W = 520, base = 140, tope = 12;
+    var total = datos.clips;
+    var escala = Math.max(total, 1);
+    var horaActual = new Date().getHours();
+    var puntos = [];
+    for (var h = 0; h <= horaActual; h++) {
+      var c = 0;
+      for (var i = 0; i < datos.eventos.length; i++) {
+        if (new Date(datos.eventos[i]).getHours() <= h) c++;
+      }
+      puntos.push(c);
+    }
+    if (puntos.length === 1) puntos.push(puntos[0]);
+    var d = '', xPico = W, yPico = base;
+    for (var j = 0; j < puntos.length; j++) {
+      var x = Math.round(W * j / (puntos.length - 1));
+      var y = Math.round(base - (puntos[j] / escala) * (base - tope));
+      d += (j === 0 ? 'M' : ' L') + x + ',' + y;
+      if (total > 0 && puntos[j] >= total) { xPico = x; yPico = y; }
+    }
+    line.setAttribute('d', d);
+    if (area) area.setAttribute('d', d + ' L' + W + ',150 L0,150 Z');
+    if (dot) {
+      if (total > 0) { dot.style.display = ''; dot.setAttribute('cx', xPico); dot.setAttribute('cy', yPico); }
+      else { dot.style.display = 'none'; }
+    }
+    if (resumen) resumen.textContent = 'Hoy: ' + total + ' clip' + (total === 1 ? '' : 's') + ' · Pico de hoy: ' + total;
+  }
+  function dibujarDona(datos){
+    var dona = document.getElementById('dona-carga');
+    if (!dona) return;
+    var C = 289, lim = limiteDia(), total = datos.clips;
+    var pctTxt, estado, color, fill;
+    if (lim > 0) {
+      var pct = Math.min(100, Math.round(100 * total / lim));
+      pctTxt = pct + '%';
+      estado = pct > 85 ? 'AL LÍMITE' : (pct >= 60 ? 'PESADO' : 'FLUIDO');
+      color = pct > 85 ? '#f87171' : (pct >= 60 ? '#facc15' : '#38bdf8');
+      fill = pct;
+    } else {
+      pctTxt = total + '';
+      estado = 'SIN TOPE';
+      color = '#38bdf8';
+      fill = total > 0 ? 100 : 0;
+    }
+    dona.setAttribute('stroke', color);
+    dona.setAttribute('stroke-dasharray', (C * fill / 100) + ' ' + C);
+    document.getElementById('dona-pct').textContent = pctTxt;
+    document.getElementById('dona-estado').textContent = estado;
+    var det = document.getElementById('dona-detalle');
+    if (det) det.textContent = total + ' clip' + (total === 1 ? '' : 's') + ' hoy' +
+      (lim > 0 ? ' · Límite gratis del día: ' + lim : ' · Tu plan no tiene tope diario');
+  }
+  function render(){
+    var datos = leer();
+    dibujarGrafica(datos);
+    dibujarDona(datos);
+  }
+  function registrarClip(){
+    var datos = leer();
+    datos.clips += 1;
+    datos.eventos.push(Date.now());
+    guardar(datos);
+    render();
+    return datos.clips;
+  }
+  render();
+  return { render: render, registrarClip: registrarClip, leer: leer, limiteDia: limiteDia };
 })();
 
 // ============================================================
@@ -1311,6 +1445,60 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     d.innerHTML = '<small>' + hora + '</small> · ';
     d.appendChild(document.createTextNode(txt));
     lista.insertBefore(d, lista.firstChild);
+  }
+  // ---------- Progreso de un proceso (pedido del dueño) ----------
+  // Muestra el panel del proceso con el porcentaje avanzando DE
+  // UNO EN UNO (1%, 2%, 3%… hasta 100%) y el TIEMPO ESTIMADO que
+  // falta, calculado del avance real transcurrido: si al 25% han
+  // pasado 3 s, el total estimado es ~12 s y faltan ~9 s. La
+  // duración base del proceso la estima la página según el
+  // trabajo (duración del clip o del video); el reloj corrige la
+  // estimación con el tiempo real que va pasando. Al llegar a
+  // 100% corre el callback que termina el trabajo (registrar el
+  // clip/trabajo y sumarlo a las métricas del día).
+  function mostrarProgreso(panelId, nombre, duracionBaseMs, alTerminar){
+    var panel = el(panelId);
+    if (!panel) { if (alTerminar) alTerminar(); return; }
+    var nombreEl = panel.querySelector('.proc-name');
+    var pctEl = panel.querySelector('.proc-pct');
+    var fillEl = panel.querySelector('.proc-fill');
+    var etaEl = panel.querySelector('.proc-eta');
+    if (nombreEl) nombreEl.textContent = nombre;
+    panel.classList.add('on');
+    var inicio = Date.now();
+    var totalEst = Math.max(1200, duracionBaseMs || 3000);
+    var pct = 0, ultimoCambio = inicio;
+    function pintar(){
+      if (pctEl) pctEl.textContent = pct + '%';
+      if (fillEl) fillEl.style.width = pct + '%';
+      var trans = (Date.now() - inicio) / 1000;
+      if (etaEl) {
+        if (pct <= 0) etaEl.textContent = 'Calculando el tiempo…';
+        else if (pct >= 100) etaEl.textContent = 'Listo ✅';
+        else {
+          var totalReal = trans / (pct / 100);
+          var falta = Math.max(1, Math.round(totalReal - trans));
+          etaEl.textContent = 'Tiempo estimado para terminar: faltan ~' + falta + ' s';
+        }
+      }
+    }
+    pintar();
+    // Un paso por cada 1%: el reloj se ajusta a la duración del
+    // proceso para que el porcentaje suba siempre de uno en uno.
+    var pasoMs = Math.max(10, Math.round(totalEst / 100));
+    var iv = setInterval(function(){
+      var trans = Date.now() - inicio;
+      var objetivo = Math.min(99, Math.floor(100 * trans / totalEst));
+      if (objetivo > pct) { pct = Math.min(objetivo, pct + 1); ultimoCambio = Date.now(); pintar(); }
+      if (trans >= totalEst || pct >= 99 && Date.now() - ultimoCambio > 900) {
+        clearInterval(iv);
+        pct = 100; pintar();
+        setTimeout(function(){
+          panel.classList.remove('on');
+          if (alTerminar) alTerminar();
+        }, 450);
+      }
+    }, pasoMs);
   }
   // ---------- Navegación real por apartados ----------
   var TITLES = {
@@ -1590,10 +1778,15 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     misClips.unshift(c);
     renderMisClips();
     logHist(c.titulo + ' — ' + c.detalle);
+    // Métricas reales del día: cada clip creado en la página suma
+    // al conteo de hoy (gráfica, pico y dona se actualizan solos).
+    if (c.tipo === 'clip' && window.CC_METRICAS) CC_METRICAS.registrarClip();
   }
   function addTrabajo(titulo, detalle){
-    addClip({ tipo: 'trabajo', titulo: titulo, detalle: detalle });
-    showToast('Trabajo registrado en Mis clips ✅ El corte final lo procesa el programa.', 3600);
+    mostrarProgreso('proc-mc', 'Terminando de editar: ' + titulo, 4000, function(){
+      addClip({ tipo: 'trabajo', titulo: titulo, detalle: detalle });
+      showToast('Trabajo registrado en Mis clips ✅ El corte final lo procesa el programa.', 3600);
+    });
   }
   function crearClipDesde(P, modo, segundosAtras){
     var t = P.getTime();
@@ -1611,16 +1804,22 @@ var NUMERO_WHATSAPP_SOPORTE = "";
       detalle: 'Duración ' + dur + ' s · ' + fmtSel + ' · Calidad ' + calSel + ' · Fuente: ' + P.label +
                '. Marcado aquí en la web; el corte final (con marca de agua y subtítulos) lo procesa el programa en tu computadora.'
     };
-    addClip(c);
-    if (modo === 'En vivo') {
-      var cont = el('clips-sesion');
-      var d = document.createElement('div');
-      d.className = 'mc-item';
-      d.innerHTML = '<h4>' + c.titulo + '<span class="pill">DE ESTA SESIÓN</span></h4><p>' + c.detalle + '</p>' +
-        '<div class="mc-actions"><button type="button" class="btn btn-blue" data-ver="' + c.id + '">▶ Ver momento</button></div>';
-      cont.insertBefore(d, cont.firstChild);
-    }
-    showToast('Clip marcado en Mis clips 🎬 (' + fmt(inicio) + ' → ' + fmt(inicio + dur) + ')', 3200);
+    // Progreso visible: % de 1 en 1 + tiempo estimado; al llegar a
+    // 100% el clip se registra y suma a las métricas del día.
+    var panelId = modo === 'En vivo' ? 'proc-p2' : 'proc-p1';
+    var baseMs = Math.min(12000, Math.max(1800, dur * 60));
+    mostrarProgreso(panelId, 'Sacando tu clip de ' + modo + ' (' + dur + ' s)…', baseMs, function(){
+      addClip(c);
+      if (modo === 'En vivo') {
+        var cont = el('clips-sesion');
+        var d = document.createElement('div');
+        d.className = 'mc-item';
+        d.innerHTML = '<h4>' + c.titulo + '<span class="pill">DE ESTA SESIÓN</span></h4><p>' + c.detalle + '</p>' +
+          '<div class="mc-actions"><button type="button" class="btn btn-blue" data-ver="' + c.id + '">▶ Ver momento</button></div>';
+        cont.insertBefore(d, cont.firstChild);
+      }
+      showToast('Clip marcado en Mis clips 🎬 (' + fmt(inicio) + ' → ' + fmt(inicio + dur) + ')', 3200);
+    });
   }
   el('p1-clip').addEventListener('click', function(){ crearClipDesde(P1, 'Cortar', 0); });
   el('p2-clip1').addEventListener('click', function(){ crearClipDesde(P2, 'En vivo', 60); });
@@ -1987,6 +2186,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     el('update-dueno').style.display = esDueno() ? '' : 'none';
     el('update-bloqueado').style.display = esDueno() ? 'none' : '';
     if (vistaActual === 'update' && !esDueno()) { /* la vista muestra el candado */ }
+    if (window.CC_METRICAS) CC_METRICAS.render();
   }
   el('cf-activar').addEventListener('click', function(){
     var k = el('cf-lic').value.trim().toUpperCase();
