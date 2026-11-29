@@ -103,7 +103,15 @@ def _fuente(size):
 
 
 # ---------------------------------------------------------------- guion
-_RE_LINEA = re.compile(r"^([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ ]{1,20}):\s*(.+)$")
+# Formato clásico: «PERSONAJE: diálogo» o «PERSONAJE
+# (acotación): diálogo».
+_RE_LINEA = re.compile(
+    r"^([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ ]{1,20})(?:\s*\([^)]*\))?\s*:\s*(.+)$")
+# Formato detallado del dueño: «DIÁLOGO — PERSONAJE
+# (acotación):» y el texto, citado, en la línea siguiente
+# (la atribución puede partirse en dos líneas).
+_RE_DIALOGO = re.compile(r"^DI[ÁA]LOGO\s*[—-]\s*(.+)$",
+                         re.IGNORECASE)
 
 
 # Hablantes que NO son personajes: son ACOTACIONES del
@@ -119,6 +127,10 @@ _ACOTACIONES = {
     "INTERIOR", "EXTERIOR", "FONDO", "AMBIENTE", "LUZ",
     "TITULO", "NOTA", "ACOTACION", "DESCRIPCION", "ACCION",
     "EFECTO", "TRANSICION", "AMBIENTACION", "DECORADO",
+    "LUGAR", "SUBTITULO", "TEXTO", "CABEZA", "CUERPO",
+    "VOZ", "BOCA", "FORMATO", "ESTILO", "DURACION",
+    "PERSONAJES", "REGLAS", "ACOTACIONES", "MIRADAS",
+    "REACCION", "CIERRE", "NOMBRE", "EDAD", "ROPA",
 }
 
 
@@ -133,11 +145,34 @@ def _es_acotacion(personaje):
     """True si el «hablante» de la línea es en realidad
     una acotación del guion y no un personaje."""
     p = _sin_acentos(personaje.upper()).strip()
+    if not p:
+        return True
     if p in _ACOTACIONES:
         return True
-    # «ESCENA 1», «PLANO MEDIO», «MUSICA DE FONDO»…
-    primera = p.split(" ")[0] if p else ""
-    return primera in _ACOTACIONES
+    palabras = p.split(" ")
+    # «ESCENA 1», «PLANO MEDIO», «MUSICA DE FONDO»…: la
+    # primera palabra manda.
+    if palabras[0] in _ACOTACIONES:
+        return True
+    # Un personaje tiene nombre corto (1-3 palabras); una
+    # cabecera de guion («TEXTO FINAL EN PANTALLA») no.
+    if len(palabras) > 3:
+        return True
+    return False
+
+
+def _limpiar_dialogo(texto):
+    """El texto que SÍ se dice: fuera acotaciones entre
+    paréntesis y fuera las comillas que lo envuelven en
+    el guion («"..."», ««...»»)."""
+    dialogo = re.sub(r"\([^)]*\)", "", texto)
+    dialogo = re.sub(r"\s+", " ", dialogo).strip()
+    if len(dialogo) >= 2 and (
+            (dialogo[0] == '"' and dialogo[-1] == '"')
+            or (dialogo[0] == "«" and dialogo[-1] == "»")
+            or (dialogo[0] == "'" and dialogo[-1] == "'")):
+        dialogo = dialogo[1:-1].strip()
+    return dialogo
 
 
 def parse_guion(texto):
@@ -146,13 +181,54 @@ def parse_guion(texto):
     SOLO entra el DIÁLOGO de los personajes: las
     acotaciones (escena, plano, música, miradas entre
     paréntesis) guían lo visual pero jamás se narran ni
-    se subtitulan (corrección 1.24)."""
+    se subtitulan (corrección 1.24). Entiende los dos
+    formatos del dueño:
+    - «FRESA: ¡Banana!...» (una línea por personaje);
+    - el detallado: «DIÁLOGO — FRESA (riendo):» y el
+      texto citado en la línea siguiente, con todas sus
+      acotaciones alrededor (LUGAR:, CÁMARA:, SONIDO:,
+      miradas, reacciones), que se saltan enteras."""
     titulo = ""
     dialogos = []
+    pendiente = None      # personaje del «DIÁLOGO —» en curso
+    atribucion = None     # atribución DIÁLOGO partida en líneas
     for cruda in texto.splitlines():
         linea = cruda.strip()
         if not linea:
             continue
+        # Atribución «DIÁLOGO — ...» que sigue en la línea
+        # siguiente (el «:» todavía no llegó).
+        if atribucion is not None:
+            atribucion += " " + linea
+            if ":" not in atribucion:
+                continue
+            linea = atribucion
+            atribucion = None
+        m_dial = _RE_DIALOGO.match(linea)
+        if m_dial:
+            resto = m_dial.group(1)
+            if ":" not in resto:
+                # La atribución se partió: se sigue en la
+                # próxima línea.
+                atribucion = linea
+                continue
+            quien = resto.split(":", 1)[0]
+            quien = quien.split("(", 1)[0].strip().upper()
+            if quien and not _es_acotacion(quien):
+                pendiente = quien
+            continue
+        if pendiente is not None:
+            # La línea siguiente al «DIÁLOGO — X:» es SU
+            # texto (normalmente citado). Si en vez de
+            # texto viene otra cabecera, se cancela.
+            if _RE_LINEA.match(linea) or _RE_DIALOGO.match(linea):
+                pendiente = None
+            else:
+                dialogo = _limpiar_dialogo(linea)
+                if dialogo:
+                    dialogos.append((pendiente, dialogo))
+                pendiente = None
+                continue
         if not titulo and "—" in linea and not dialogos:
             titulo = linea
             continue
@@ -164,13 +240,7 @@ def parse_guion(texto):
             personaje = m.group(1).strip()
             if _es_acotacion(personaje):
                 continue
-            dialogo = m.group(2).strip()
-            # Las acotaciones entre paréntesis dentro de la
-            # línea («FRESA: (llorando) ¡No puede ser!») se
-            # quitan de lo que se dice: son indicaciones de
-            # actuación, no palabras del personaje.
-            dialogo = re.sub(r"\([^)]*\)", "", dialogo)
-            dialogo = re.sub(r"\s+", " ", dialogo).strip()
+            dialogo = _limpiar_dialogo(m.group(2).strip())
             if not dialogo:
                 continue
             dialogos.append((personaje, dialogo))
