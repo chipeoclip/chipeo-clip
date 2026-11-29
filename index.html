@@ -27,6 +27,9 @@
   .brand{font-weight:900;font-size:26px;line-height:1.05;letter-spacing:-.02em}
   .brand span{color:var(--celeste)}
   .brand small{display:block;font-size:10.5px;color:var(--muted2);font-weight:700;letter-spacing:.4px;margin-top:3px}
+  /* Botón de tres punticos (⋯): solo en el teléfono. Al tocarlo
+     se despliega TODO el menú completo con la Licencia. */
+  #btn-puntos{display:none;margin-left:auto;background:var(--card2);border:1px solid #27407c;color:#fff;font-size:26px;font-weight:900;line-height:1;border-radius:12px;padding:8px 16px;cursor:pointer}
   nav{font-size:17px;line-height:1.35;color:#c6d5f2}
   nav .ni{display:block;width:100%;text-align:left;background:none;border:0;color:#c6d5f2;font-size:17px;font-weight:600;padding:14px 12px;border-radius:12px;margin-bottom:4px;line-height:1.35;min-height:0}
   nav .ni.on{color:#fff;font-weight:700;background:linear-gradient(90deg,var(--blue-intense),var(--blue-bright) 45%,#65a30d);box-shadow:0 0 0 2px var(--apple-light),0 8px 20px rgba(37,99,235,.35)}
@@ -75,7 +78,19 @@
   .screen-empty .se-ico{font-size:50px;opacity:.85}
   .screen-empty p{margin:0;font-size:16.5px;font-weight:600;max-width:430px;line-height:1.5}
   .badge{position:absolute;font-size:12px;border-radius:999px;padding:7px 11px;font-weight:800;z-index:2}
-  .badge-live{top:12px;right:12px;background:#dc2626;color:#fff;letter-spacing:.06em}
+  /* Insignia EN VIVO: pequeña y discreta en la esquina (pedido del
+     dueño: la anterior era un botón rojo gigante que tapaba el
+     video). Al reproducir se desvanece sola (.oculta) y reaparece
+     al pausar, para no estorbar mientras se mira el video. */
+  .badge-live{top:8px;right:8px;background:rgba(185,28,28,.82);color:#fff;font-size:10px;padding:3px 8px;letter-spacing:.05em;opacity:.92;transition:opacity .6s ease;pointer-events:none}
+  .badge-live.oculta{opacity:0}
+  /* Área de estado: dice qué está haciendo la página de verdad
+     (analizando, buscando momentos, clip creado…) y cambia con
+     los eventos reales del visor, no es texto fijo. */
+  .estado-vivo{display:flex;align-items:center;gap:9px;background:#0d1a3f;border:1px solid #27407c;border-radius:12px;padding:10px 13px;margin:0 0 12px;font-size:14.5px;font-weight:600;color:#dbe6fb;line-height:1.45}
+  .estado-vivo .dot{width:10px;height:10px;border-radius:50%;background:#64748b;flex:0 0 auto}
+  .estado-vivo.activo .dot{background:#f87171;animation:ccpulso 1.4s ease-in-out infinite}
+  @keyframes ccpulso{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.35);opacity:.65}}
   .muted-note{display:none;margin-top:10px;background:#fef9c3;color:#713f12;border-radius:12px;padding:12px 14px;font-size:14.5px;font-weight:600;line-height:1.5}
   .muted-note.show{display:block}
   .timeline{padding:12px 14px 14px}
@@ -221,12 +236,22 @@
     /* El menú va ARRIBA en el teléfono (pedido del dueño): el aside
        se ve primero al abrir la página y queda fijo arriba al
        hacer scroll; todo el contenido va debajo. */
-    aside{order:1;width:100%;border-right:0;border-bottom:1px solid #1c3263;position:sticky;top:0;z-index:96;padding:10px 12px;max-height:52vh;overflow-y:auto;box-shadow:0 10px 24px rgba(0,0,0,.35)}
+    aside{order:1;width:100%;border-right:0;border-bottom:1px solid #1c3263;position:sticky;top:0;z-index:96;padding:10px 12px;box-shadow:0 10px 24px rgba(0,0,0,.35)}
     main{order:2;padding:16px 14px 28px}
     .logo-box{padding:0 2px 8px}
     .logo-box img{width:34px;height:34px}
-    nav{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:6px;padding-bottom:6px;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
-    nav .ni{flex:none;padding:11px 14px;font-size:15.5px;white-space:nowrap}
+    /* Menú móvil con botón de TRES PUNTICOS (pedido del dueño):
+       arriba queda una franja corta (logo + ⋯) y al tocar los
+       tres punticos se despliega TODO el menú completo en
+       rejilla de 4 columnas, con la Licencia incluida — sin
+       adivinar ni deslizar para los lados. */
+    #btn-puntos{display:block}
+    nav{display:none}
+    .license{display:none}
+    aside.menu-abierto{max-height:94vh;overflow-y:auto}
+    aside.menu-abierto nav{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:4px}
+    aside.menu-abierto .license{display:block}
+    nav .ni{padding:10px 4px;font-size:13.5px;white-space:normal;text-align:center;line-height:1.25;margin-bottom:0;display:flex;align-items:center;justify-content:center;min-height:42px}
     .license{margin-top:8px;padding:9px 11px;font-size:13px}
     .panels{grid-template-columns:1fr}
     .stats{grid-template-columns:1fr 1fr}
@@ -246,6 +271,7 @@
     <div class="logo-box">
       <img src="logo.png" alt="ChipeoClip">
       <div class="brand">Chipeo<span>Clip</span><small>TU CORTADOR DE VIDEOS</small></div>
+      <button type="button" id="btn-puntos" aria-label="Ver todo el menú" aria-expanded="false" title="Todo el menú">⋯</button>
     </div>
     <nav id="main-nav">
       <button type="button" class="ni on" data-view="cortar">Cortar</button>
@@ -290,6 +316,9 @@
       <label class="btn-file" style="cursor:pointer">📁 Subir archivo<input id="lk-file" type="file" accept="video/*" style="display:none"></label>
     </div>
     <div class="tnote" id="lk-note">El video se ve <b>aquí dentro</b>, en grande y con su sonido, sin abrir otra pestaña. Si el link es de Kick, TikTok u otra plataforma que no deja embeber su reproductor, la página te lo dice claro y te pasa el trabajo al programa de Windows, que sí lo descarga.</div>
+
+    <!-- ÁREA DE ESTADO: qué está haciendo la página, en vivo -->
+    <div class="estado-vivo" id="p1-estado"><span class="dot"></span><span class="estado-txt">Esperando el video: pega el link o sube un archivo y aquí te voy diciendo qué estoy haciendo.</span></div>
 
     <!-- VISOR REAL: solo entra el video del link o del archivo.
          Sin video, se ve el estado vacío. Nada de maquetas. -->
@@ -431,6 +460,7 @@
       <div class="opts" style="margin-top:6px">👀 <b>Ojos:</b> reconoce la cara de la persona y la <b>sigue</b> cuando se mueve: la cámara de Gamer y del En vivo va detrás de la persona, no de un borde cualquiera.</div>
       <div class="opts" style="margin-top:6px">🎧 <b>Oídos:</b> transcribe <b>lo que se habla</b> de verdad, en español: subtítulos reales palabra por palabra.</div>
       <div class="opts" style="margin-top:6px">🧠 <b>Cerebro de momentos:</b> elige los mejores momentos por el <b>contenido</b> — risas, frases fuertes, emoción — combinado con el audio, no solo por el ruido.</div>
+      <div class="opts" style="margin-top:6px">🎯 <b>Por qué sale cada clip — las categorías que busca la inteligencia:</b> 🔊 <b>Tono de voz alto</b> (la voz sube de golpe) · 🗣️ <b>Discusión</b> (palabras de pelea o choque) · 😂 <b>Momento alegre</b> (risas y carcajadas) · 😢 <b>Momento muy triste</b> (llanto, pena) · 💥 <b>Momento interesante</b> (frase fuerte que cambia la conversación). Cada clip que salga lleva su etiqueta con el motivo. 🤸 <b>Cuando alguien se cae:</b> eso lo detectan los <b>ojos del programa de Windows</b> (YuNet siguiendo a la persona); en esta web los clips se etiquetan con las señales reales del navegador: la energía del audio y lo que se habla.</div>
       <div class="opts" style="margin-top:8px"><b>Pruébala aquí mismo, en tu navegador:</b></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
         <label class="btn-file" style="cursor:pointer">👀 Buscar la cara en una foto<input id="ia-foto" type="file" accept="image/*" style="display:none"></label>
@@ -482,6 +512,9 @@
       <label class="btn-file" style="cursor:pointer">📁 Subir grabación<input id="lv-file" type="file" accept="video/*" style="display:none"></label>
     </div>
 
+    <!-- ÁREA DE ESTADO: qué está haciendo la página, en vivo -->
+    <div class="estado-vivo" id="p2-estado"><span class="dot"></span><span class="estado-txt">Esperando el en vivo: pega el link o sube una grabación y aquí te voy diciendo qué estoy haciendo.</span></div>
+
     <!-- VISOR DEL EN VIVO: solo video real. Sin video, estado vacío. -->
     <div class="player">
       <div class="screen">
@@ -526,55 +559,27 @@
 
     <div class="card">
       <h3>Lo que está pasando</h3>
-      <div class="opts" style="margin-bottom:6px">Así se ve el resumen del directo cuando la IA del programa lo está vigilando:</div>
+      <div class="opts" style="margin-bottom:6px">Los momentos que la página detecte en este directo salen aquí arriba, con su minuto. Abajo, ejemplos de cómo se ven:</div>
+      <div id="p2-eventos"></div>
       <div class="comment"><div class="avatar" style="background:#38bdf8">IA</div><div><p><strong>La IA detectó un pico:</strong> gritos y risas en la cocina.</p><small>Ejemplo</small></div></div>
       <div class="comment"><div class="avatar" style="background:#a3e635">CH</div><div><p>“Eso se va viral, córtalo ahí mismo.”</p><small>Comentario destacado · ejemplo</small></div></div>
       <div class="comment"><div class="avatar" style="background:#facc15">TV</div><div><p>Subieron los comentarios y la audiencia del directo.</p><small>Ejemplo</small></div></div>
     </div>
 
-    <!-- CLIPS DE ESTE DIRECTO (Diseño 3): tarjetas grandes con
-         previsualización y play ahí mismo, sin descargar. Los de
-         esta sesión se agregan arriba; los tres de abajo son de
-         EJEMPLO y van marcados. Los clips van TAL CUAL: sin aro
-         ni marco de selección. -->
+    <!-- CLIPS DE ESTE DIRECTO: SOLO clips de verdad de esta
+         sesión (pedido del dueño: fuera los clips de ejemplo —
+         una tarjeta aparece solamente cuando se saca un clip).
+         Los clips van TAL CUAL: sin aro ni marco de selección. -->
     <div class="card">
       <h3>🎬 Clips de este directo</h3>
-      <div class="opts" style="margin-bottom:12px">Dale play y míralo aquí mismo, sin descargar nada. El en vivo no se para: se mutea para ti mientras la IA lo sigue escuchando.</div>
+      <div class="opts" style="margin-bottom:12px">Aquí aparece una tarjeta <b>solo cuando sacas un clip de verdad</b> en esta sesión. Sin clips, no hay tarjetas.</div>
       <div class="proc" id="proc-p2" role="status">
         <div class="proc-head"><span class="proc-name">Sacando tu clip…</span><span class="proc-pct">0%</span></div>
         <div class="proc-track"><div class="proc-fill"></div></div>
         <div class="proc-eta">Calculando el tiempo…</div>
       </div>
       <div id="clips-sesion"></div>
-      <div class="clips-grid">
-        <article class="clip">
-          <div class="thumb" style="background:linear-gradient(135deg,#7c3aed,#db2777)"><span class="tag-ej">EJEMPLO</span><button class="mini-play" data-play-clip aria-label="Ver clip">▶</button></div>
-          <div class="clip-body">
-            <h4>El momento que explotó en la cocina</h4>
-            <p><b>Motivo de la IA:</b> risas, gritos y frase fuerte — momento elegido por el contenido, no solo por el ruido.</p>
-            <p class="letras">Letras: «¡Eso no se queda <b>así</b>, oíste!»</p>
-            <div class="clip-meta"><span class="score">★ 9.0</span><button class="btn btn-blue" data-send>📱 Enviar a mi teléfono</button><button class="btn btn-ghost" data-wa>WhatsApp gratis</button></div>
-          </div>
-        </article>
-        <article class="clip">
-          <div class="thumb" style="background:linear-gradient(135deg,#0369a1,#0ea5e9)"><span class="tag-ej">EJEMPLO</span><button class="mini-play" data-play-clip aria-label="Ver clip">▶</button></div>
-          <div class="clip-body">
-            <h4>La risa que todo el chat repitió</h4>
-            <p><b>Motivo de la IA:</b> carcajadas sostenidas y el chat disparado en ese mismo tramo.</p>
-            <p class="letras">Letras: «No aguanto, eso fue <b>demasiado</b>…»</p>
-            <div class="clip-meta"><span class="score">★ 8.7</span><button class="btn btn-blue" data-send>📱 Enviar a mi teléfono</button><button class="btn btn-ghost" data-wa>WhatsApp gratis</button></div>
-          </div>
-        </article>
-        <article class="clip">
-          <div class="thumb" style="background:linear-gradient(135deg,#065f46,#84cc16)"><span class="tag-ej">EJEMPLO</span><button class="mini-play" data-play-clip aria-label="Ver clip">▶</button></div>
-          <div class="clip-body">
-            <h4>La discusión que nadie esperaba</h4>
-            <p><b>Motivo de la IA:</b> dos voces subiendo de tono y una frase que cambió la conversación.</p>
-            <p class="letras">Letras: «Tú sabes que eso es <b>verdad</b>.»</p>
-            <div class="clip-meta"><span class="score">★ 8.2</span><button class="btn btn-blue" data-send>📱 Enviar a mi teléfono</button><button class="btn btn-ghost" data-wa>WhatsApp gratis</button></div>
-          </div>
-        </article>
-      </div>
+      <div class="oknote" id="clips-sesion-vacio" style="display:block">Todavía no has sacado clips en esta sesión.</div>
     </div>
     </section>
 
@@ -752,8 +757,10 @@
     <section class="view" id="view-misclips">
     <div class="card">
       <h3>🎬 Mis clips</h3>
-      <div class="opts">Aquí caen los clips que marcas en esta sesión (en Cortar y en En vivo) y los trabajos que creas en Gamer, Podcast, Caricatura y Fruti Novela. El corte final de cada uno lo procesa el programa en tu computadora.</div>
-      <div class="oknote" id="mc-vacio" style="display:block">Todavía no marcas ningún clip en esta sesión. Ve a <b>Cortar</b>, carga un video y dale a «Crear clip desde aquí».</div>
+      <div class="opts">Aquí caen los clips que marcas (en Cortar y en En vivo) y los trabajos que creas en Gamer, Podcast, Caricatura y Fruti Novela. Quedan <b>guardados en este aparato</b>: aunque cierres la página, al volver siguen aquí. El corte final de cada uno lo procesa el programa en tu computadora.</div>
+      <div class="tnote" id="mc-conteo">Guardados: 0 de 100 · se quedan 30 días</div>
+      <div class="tnote">Tope: <b>100 clips guardados</b>, sin tope por hora — si en una hora sacas 10 o 20, entran todos; al pasar de 100 se borra el más viejo y la página te avisa. Los guardados se quedan <b>30 días</b> y los vencidos se limpian solos al abrir la página. Lo que se guarda es la <b>ficha</b> de cada clip (su video de origen, el tramo y el motivo), no el archivo de video.</div>
+      <div class="oknote" id="mc-vacio" style="display:block">Todavía no has sacado clips. Ve a <b>Cortar</b>, carga un video y dale a «Crear clip desde aquí».</div>
       <div class="proc" id="proc-mc" role="status">
         <div class="proc-head"><span class="proc-name">Procesando tu trabajo…</span><span class="proc-pct">0%</span></div>
         <div class="proc-track"><div class="proc-fill"></div></div>
@@ -1026,6 +1033,7 @@
       <h3>🔄 Update · cambios de esta página</h3>
       <div class="opts">Registro de lo que se le ha hecho a la página web de ChipeoClip. Solo tú lo ves, como dueño.</div>
       <div style="margin-top:8px">
+        <div class="up-item"><b>Menú completo a la vista, insignia discreta, estado en vivo y motivos</b> — en el teléfono el menú completo (los 17 apartados y la Licencia) se despliega con el botón de tres punticos ⋯ de arriba, sin deslizar para los lados; fuera los clips de ejemplo: una tarjeta de clip aparece solo cuando se saca un clip de verdad; la insignia «EN VIVO» quedó pequeña en la esquina y se esconde sola al reproducir; el área de estado sobre cada visor dice qué está haciendo la página (analizando, buscando momentos, momento detectado, clip creado); cada clip lleva su motivo con las categorías del dueño (tono de voz alto, discusión, momento alegre, momento muy triste, momento interesante), detectadas con la energía del audio y lo que se habla; y Mis clips ahora guarda las fichas en el aparato: tope de 100 (sin tope por hora; al pasar, se borra el más viejo con aviso) y duración de 30 días con limpieza automática.</div>
         <div class="up-item"><b>Menú arriba y métricas reales</b> — en el teléfono el menú va arriba y fijo; la gráfica de actividad y la dona de Carga del día cuentan los clips reales de cada día (arrancan en cero, el pico es el total del día) y los procesos muestran su porcentaje de 1 en 1 con el tiempo estimado que falta.</div>
         <div class="up-item"><b>Página funcional</b> — cada apartado del menú ahora cambia la vista de verdad, como en el programa; el visor muestra solo video real (el embed del link o tu archivo) y, sin video, un estado vacío honesto: fuera la pantalla de mentira con play dibujado. Update queda visible solo para el dueño.</div>
         <div class="up-item"><b>Burbujita de WhatsApp</b> — botón flotante gratis de WhatsApp en la esquina de la página (el número se configura en la variable NUMERO_WHATSAPP_SOPORTE del código).</div>
@@ -1436,6 +1444,14 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function(){ toastEl.classList.remove('show'); }, ms || 2800);
   }
+  // ---------- Eventos reales en «Lo que está pasando» ----------
+  function agregarEventoPasando(html, t){
+    var cont = el('p2-eventos'); if (!cont) return;
+    var d = document.createElement('div');
+    d.className = 'comment';
+    d.innerHTML = '<div class="avatar" style="background:#f87171">IA</div><div><p>' + html + '</p><small>Minuto ' + fmt(t) + ' · detectado en esta sesión</small></div>';
+    cont.insertBefore(d, cont.firstChild);
+  }
   // ---------- Historial de la sesión ----------
   function logHist(txt){
     var lista = el('hs-lista'); if (!lista) return;
@@ -1509,7 +1525,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     podcast: ['🎙 Podcast', 'Ángulos a elegir, con vista previa de tu propio video.'],
     caricatura: ['🎨 Caricatura', 'Previsualiza el efecto sobre tu video, aquí mismo.'],
     fruti: ['🍓 Fruti Novela', 'El módulo aparte, con su propia clave.'],
-    misclips: ['Mis clips', 'Los clips que marcas y los trabajos que creas en esta sesión.'],
+    misclips: ['Mis clips', 'Tus clips guardados en este aparato: hasta 100, por 30 días.'],
     caratula: ['Carátula', 'Tu miniatura lista para bajar, creada en tu navegador.'],
     marca: ['Marca de agua', 'Tu imagen, tu esquina y tu tamaño.'],
     subtitulos: ['Subtítulos', 'Las letras de lo que se habla, con tu estilo.'],
@@ -1532,8 +1548,21 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     var t = TITLES[view];
     if (t){ el('page-title').textContent = t[0]; el('page-sub').textContent = t[1]; }
     window.scrollTo(0, 0);
+    // En el teléfono, al elegir un apartado el menú de los tres
+    // punticos se cierra solo para dejar ver la vista.
+    var asC = document.querySelector('aside');
+    if (asC) asC.classList.remove('menu-abierto');
+    var bp = el('btn-puntos'); if (bp) bp.setAttribute('aria-expanded', 'false');
     if (view === 'subtitulos') sbStart(); else sbStop();
   }
+  // ---------- Botón ⋯ (tres punticos): despliega todo el menú ----------
+  var btnPuntos = el('btn-puntos');
+  if (btnPuntos) btnPuntos.addEventListener('click', function(){
+    var as = document.querySelector('aside');
+    if (!as) return;
+    var abierto = as.classList.toggle('menu-abierto');
+    btnPuntos.setAttribute('aria-expanded', abierto ? 'true' : 'false');
+  });
   el('main-nav').addEventListener('click', function(e){
     var b = e.target.closest ? e.target.closest('[data-view]') : null;
     if (b) goto(b.getAttribute('data-view'));
@@ -1594,6 +1623,66 @@ var NUMERO_WHATSAPP_SOPORTE = "";
       if (P.playBtn) P.playBtn.textContent = P.playing ? '❚❚ Pausa' : '▶ Reproducir';
     }
     P.syncPlayBtn = syncPlayBtn;
+    // ---------- Área de estado + insignia discreta ----------
+    // El área de estado (sobre el visor) dice qué está haciendo
+    // la página de verdad y cambia con los eventos del visor.
+    P.setEstado = function(txt, activo){
+      var box = el(pref + '-estado');
+      if (!box) return;
+      var t = box.querySelector('.estado-txt');
+      if (t) t.textContent = txt;
+      box.classList.toggle('activo', !!activo);
+    };
+    // La insignia EN VIVO es pequeña y, al reproducir, se
+    // desvanece sola para no tapar el video; reaparece al pausar.
+    P.syncBadge = function(){
+      var b = el(pref + '-badge');
+      if (!b) return;
+      if (P.tipo === 'none') { b.style.display = 'none'; return; }
+      b.style.display = '';
+      b.classList.toggle('oculta', !!P.playing);
+    };
+    // ---------- Análisis de energía del audio ----------
+    // SOLO para archivos subidos por el usuario (blob): el
+    // navegador no deja escuchar el audio de un embed de
+    // YouTube, así que ahí no se fingen detecciones. Si la voz
+    // sube de golpe contra su propio promedio, hay un momento.
+    P.audioCtx = null; P.analyser = null; P.nivelBase = 0; P.ultimoAviso = 0;
+    P.momentos = [];
+    P.prepararAudio = function(){
+      if (P.tipo !== 'file' || !P.video || P.analyser) return;
+      try {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        var ctx = new AC();
+        var srcNode = ctx.createMediaElementSource(P.video);
+        var an = ctx.createAnalyser();
+        an.fftSize = 512;
+        srcNode.connect(an); an.connect(ctx.destination);
+        P.audioCtx = ctx; P.analyser = an;
+      } catch (e) { /* sin análisis de audio en este navegador */ }
+    };
+    P.medirAudio = function(){
+      if (!P.analyser || !P.playing || P.tipo !== 'file') return;
+      var datos = new Uint8Array(P.analyser.fftSize);
+      P.analyser.getByteTimeDomainData(datos);
+      var suma = 0, i, d;
+      for (i = 0; i < datos.length; i++) { d = (datos[i] - 128) / 128; suma += d * d; }
+      var rms = Math.sqrt(suma / datos.length);
+      if (P.nivelBase === 0) P.nivelBase = rms;
+      else P.nivelBase = P.nivelBase * 0.96 + rms * 0.04;
+      var ahora = Date.now();
+      if (rms > 0.04 && rms > P.nivelBase * 2.2 && ahora - P.ultimoAviso > 12000) {
+        P.ultimoAviso = ahora;
+        var t = P.getTime();
+        if (t !== null) {
+          P.momentos.push({ t: t, etiqueta: '🔊 Tono de voz alto' });
+          P.setEstado('🔥 Se detectó un momento: tono de voz alto · minuto ' + fmt(t) + '. Si te gustó, marca el clip de los últimos minutos.', true);
+          logHist('Momento detectado en ' + nombreVista + ': tono de voz alto en el minuto ' + fmt(t));
+          if (pref === 'p2') agregarEventoPasando('🔊 <b>Tono de voz alto</b> detectado en el directo.', t);
+        }
+      }
+    };
     P.getTime = function(){
       if (P.tipo === 'file' && P.video) return isFinite(P.video.currentTime) ? P.video.currentTime : null;
       if ((P.tipo === 'yt' || P.tipo === 'ytlive') && P.ytListo && P.yt && P.yt.getCurrentTime) {
@@ -1612,13 +1701,13 @@ var NUMERO_WHATSAPP_SOPORTE = "";
       if (P.tipo === 'file' && P.video) P.video.play();
       else if (P.ytListo && P.yt) P.yt.playVideo();
       else if (P.iframe) P.iframe.contentWindow.postMessage('{"event":"command","func":"playVideo","args":""}', '*');
-      P.playing = true; syncPlayBtn();
+      P.playing = true; syncPlayBtn(); P.syncBadge();
     };
     P.pause = function(){
       if (P.tipo === 'file' && P.video) P.video.pause();
       else if (P.ytListo && P.yt) P.yt.pauseVideo();
       else if (P.iframe) P.iframe.contentWindow.postMessage('{"event":"command","func":"pauseVideo","args":""}', '*');
-      P.playing = false; syncPlayBtn();
+      P.playing = false; syncPlayBtn(); P.syncBadge();
     };
     P.seekTo = function(t){
       if (P.tipo === 'file' && P.video) { try { P.video.currentTime = t; } catch (e) {} }
@@ -1627,7 +1716,10 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     };
     P.cargar = function(parsed, label){
       P.parsed = parsed; P.label = label; P.yt = null; P.ytListo = false; P.playing = false; P.video = null; P.iframe = null;
+      if (P.audioCtx) { try { P.audioCtx.close(); } catch (e) {} }
+      P.audioCtx = null; P.analyser = null; P.nivelBase = 0; P.ultimoAviso = 0; P.momentos = [];
       P.media.innerHTML = '';
+      P.setEstado('Cargando el video…', true);
       if (parsed.kind === 'yt' || parsed.kind === 'ytlive') {
         P.tipo = parsed.kind;
         var src = parsed.kind === 'yt'
@@ -1649,8 +1741,8 @@ var NUMERO_WHATSAPP_SOPORTE = "";
                 if (P.pendingSeek !== null) { P.yt.seekTo(P.pendingSeek, true); P.pendingSeek = null; }
               },
               onStateChange: function(ev){
-                if (ev.data === 1) { P.playing = true; syncPlayBtn(); }
-                if (ev.data === 2) { P.playing = false; syncPlayBtn(); }
+                if (ev.data === 1) { P.playing = true; syncPlayBtn(); P.syncBadge(); P.setEstado('Reproduciendo · Buscando momentos buenos…', true); }
+                if (ev.data === 2) { P.playing = false; syncPlayBtn(); P.syncBadge(); P.setEstado('En pausa · Cuando sigas viendo, sigo buscando momentos.', false); }
               }
             }});
           } catch (e) {}
@@ -1661,8 +1753,8 @@ var NUMERO_WHATSAPP_SOPORTE = "";
         v.src = parsed.url;
         v.controls = true;
         v.playsInline = true;
-        v.addEventListener('play', function(){ P.playing = true; syncPlayBtn(); });
-        v.addEventListener('pause', function(){ P.playing = false; syncPlayBtn(); });
+        v.addEventListener('play', function(){ P.playing = true; syncPlayBtn(); P.syncBadge(); P.prepararAudio(); if (P.audioCtx && P.audioCtx.resume) P.audioCtx.resume(); P.setEstado('Reproduciendo · Buscando momentos buenos…', true); });
+        v.addEventListener('pause', function(){ P.playing = false; syncPlayBtn(); P.syncBadge(); P.setEstado('En pausa · Cuando sigas viendo, sigo buscando momentos.', false); });
         v.addEventListener('loadedmetadata', function(){
           if (P.pendingSeek !== null) { try { v.currentTime = P.pendingSeek; } catch (e) {} P.pendingSeek = null; }
         });
@@ -1673,7 +1765,8 @@ var NUMERO_WHATSAPP_SOPORTE = "";
       setControls(true);
       syncPlayBtn();
       if (P.status) P.status.innerHTML = 'Video cargado: <b>' + label + '</b> — se ve aquí dentro, con su sonido.';
-      var badge = el(pref + '-badge'); if (badge) badge.style.display = '';
+      P.syncBadge();
+      P.setEstado('✅ Video listo · Analizando… dale play y voy buscando momentos buenos mientras lo ves.', true);
       fuenteActual = { parsed: parsed, label: label };
       refrescarPreviews();
       logHist('Video cargado en el visor de ' + nombreVista + ': ' + label);
@@ -1701,7 +1794,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
   }
   var P1 = crearPlayer('p1', 'Cortar');
   var P2 = crearPlayer('p2', 'En vivo');
-  setInterval(function(){ P1.tick(); P2.tick(); }, 500);
+  setInterval(function(){ P1.tick(); P2.tick(); P1.medirAudio(); P2.medirAudio(); }, 500);
   // ---------- Cargar por link o por archivo ----------
   function cargarDesdeLink(P, texto, inputEl){
     var parsed = parseUrl(texto);
@@ -1735,6 +1828,41 @@ var NUMERO_WHATSAPP_SOPORTE = "";
   });
   // ---------- Mis clips y trabajos ----------
   var misClips = [], mcSeq = 0;
+  // ---------- Guardado de Mis clips (regla del dueño) ----------
+  // Los clips quedan guardados en el navegador de ESTE aparato
+  // (localStorage): al cerrar y volver a abrir la página siguen
+  // ahí. Tope: 100 guardados, SIN tope por hora (si en una hora
+  // salen 10 o 20, entran todos); al pasar de 100 se borra el
+  // más viejo y la página avisa. Tiempo: 30 días — al abrir la
+  // página, los de más de 30 días se limpian solos.
+  // OJO honesto: se guarda la FICHA del clip (su video de
+  // origen, el tramo y el motivo), no el archivo de video:
+  // esta página no es un servidor de archivos.
+  var MC_KEY = 'cc_misclips_v1', MC_MAX = 100, MC_DIAS = 30;
+  function mcGuardar(){
+    try {
+      var fichas = misClips.map(function(c){
+        return { tipo: c.tipo, titulo: c.titulo, detalle: c.detalle, motivo: c.motivo || '',
+                 player: c.player || '', ts: c.ts || Date.now(),
+                 parsed: (c.parsed && c.parsed.kind !== 'blob') ? c.parsed : null };
+      });
+      localStorage.setItem(MC_KEY, JSON.stringify(fichas));
+    } catch (e) {}
+  }
+  function mcCargarGuardados(){
+    var fichas = [];
+    try { fichas = JSON.parse(localStorage.getItem(MC_KEY) || '[]'); } catch (e) { fichas = []; }
+    if (!Array.isArray(fichas)) fichas = [];
+    var limite = Date.now() - MC_DIAS * 24 * 60 * 60 * 1000;
+    fichas = fichas.filter(function(f){ return f && f.ts && f.ts >= limite; });
+    if (fichas.length > MC_MAX) fichas = fichas.slice(0, MC_MAX);
+    misClips = fichas.map(function(f){
+      mcSeq++;
+      return { id: mcSeq, tipo: f.tipo, titulo: f.titulo, detalle: f.detalle, motivo: f.motivo,
+               player: f.player, parsed: f.parsed, ts: f.ts };
+    });
+    mcGuardar(); // deja guardada la lista ya limpia (sin vencidos)
+  }
   function durSeleccionada(){
     var s = el('p1-dur');
     if (s.value === 'custom') {
@@ -1749,6 +1877,8 @@ var NUMERO_WHATSAPP_SOPORTE = "";
   function renderMisClips(){
     var lista = el('mc-lista');
     el('mc-vacio').style.display = misClips.length ? 'none' : 'block';
+    var conteo = el('mc-conteo');
+    if (conteo) conteo.textContent = 'Guardados: ' + misClips.length + ' de ' + MC_MAX + ' · se quedan ' + MC_DIAS + ' días';
     lista.innerHTML = '';
     misClips.forEach(function(c){
       var d = document.createElement('div');
@@ -1764,7 +1894,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
       var acts = document.createElement('div');
       acts.className = 'mc-actions';
       var html = '';
-      if (c.tipo === 'clip') html += '<button type="button" class="btn btn-blue" data-ver="' + c.id + '">▶ Ver momento</button>';
+      if (c.tipo === 'clip' && c.parsed) html += '<button type="button" class="btn btn-blue" data-ver="' + c.id + '">▶ Ver momento</button>';
       html += '<button type="button" class="btn btn-blue" data-send>📱 Enviar a mi teléfono</button>';
       html += '<button type="button" class="btn btn-ghost" data-wa>WhatsApp gratis</button>';
       html += '<button type="button" class="btn btn-ghost" data-del="' + c.id + '">✖ Quitar</button>';
@@ -1773,9 +1903,23 @@ var NUMERO_WHATSAPP_SOPORTE = "";
       lista.appendChild(d);
     });
   }
+  var mcAvisoEspacio = false;
+  function avisarEspacioSi(){
+    if (!mcAvisoEspacio) return;
+    mcAvisoEspacio = false;
+    // Se muestra DESPUÉS del aviso de «clip creado» para que
+    // el dueño lo alcance a leer (si no, un toast tapa al otro).
+    setTimeout(function(){ showToast('Se borró el clip más viejo para hacer espacio', 3400); }, 3700);
+  }
   function addClip(c){
     c.id = ++mcSeq;
+    c.ts = Date.now();
     misClips.unshift(c);
+    if (misClips.length > MC_MAX) {
+      misClips.length = MC_MAX; // sale el más viejo (el del final)
+      mcAvisoEspacio = true;
+    }
+    mcGuardar();
     renderMisClips();
     logHist(c.titulo + ' — ' + c.detalle);
     // Métricas reales del día: cada clip creado en la página suma
@@ -1786,7 +1930,36 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     mostrarProgreso('proc-mc', 'Terminando de editar: ' + titulo, 4000, function(){
       addClip({ tipo: 'trabajo', titulo: titulo, detalle: detalle });
       showToast('Trabajo registrado en Mis clips ✅ El corte final lo procesa el programa.', 3600);
+      avisarEspacioSi();
     });
+  }
+  // ---------- Motivo de cada clip (categorías que dictó el dueño) ----------
+  // Cada clip dice POR QUÉ salió, con la señal real disponible:
+  // energía del audio medida en archivos subidos (tono de voz
+  // alto) y palabras de lo que se habla (prueba de voz de la IA).
+  // «Alguien se cae» lo detectan los ojos del programa de
+  // Windows; aquí no se finge esa detección.
+  function clasificarTextoMotivo(texto){
+    if (!texto) return null;
+    var t = ' ' + texto.toLowerCase() + ' ';
+    if (/(jaja|jeje|jiji|carcajad|risas|risa|chiste)/.test(t)) return { etiqueta: '😂 Momento alegre', detalle: 'se escuchan risas en lo que se habla' };
+    if (/(pelea|discutiendo|discusión|discusion|mentira|cállate|callate|idiota|traidor|enfrent)/.test(t)) return { etiqueta: '🗣️ Discusión', detalle: 'palabras de discusión en lo que se habla' };
+    if (/(llor|triste|qué pena|que pena|murió|murio|lágrima|lagrima)/.test(t)) return { etiqueta: '😢 Momento muy triste', detalle: 'se habla de algo triste en ese tramo' };
+    if (/(increíble|increible|no puede ser|impresionante|brutal|tremendo|una locura|locura|ganamos|gol|viral|escuchen|miren esto)/.test(t)) return { etiqueta: '💥 Momento interesante', detalle: 'frase fuerte en lo que se habla' };
+    return null;
+  }
+  function motivoParaClip(P, inicio, dur){
+    var i, m;
+    for (i = 0; i < P.momentos.length; i++) {
+      m = P.momentos[i];
+      if (m.t >= inicio - 5 && m.t <= inicio + dur + 5) {
+        return { etiqueta: m.etiqueta, detalle: 'la voz subió de golpe en el minuto ' + fmt(m.t) + ' (energía del audio)' };
+      }
+    }
+    var iaTxt = el('ia-texto');
+    var porTexto = clasificarTextoMotivo(iaTxt ? iaTxt.textContent : '');
+    if (porTexto) return porTexto;
+    return { etiqueta: '💥 Momento interesante', detalle: 'lo marcaste tú mientras veías el video' };
   }
   function crearClipDesde(P, modo, segundosAtras){
     var t = P.getTime();
@@ -1798,19 +1971,25 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     var inicio = segundosAtras ? Math.max(0, t - segundosAtras) : t;
     var fmtSel = modo === 'En vivo' ? el('p2-fmt').value : el('p1-fmt').value;
     var calSel = modo === 'En vivo' ? el('p2-cal').value : el('p1-cal').value;
+    var mot = motivoParaClip(P, inicio, dur);
     var c = {
-      tipo: 'clip', player: P.pref, parsed: P.parsed,
+      tipo: 'clip', player: P.pref, parsed: P.parsed, motivo: mot.etiqueta,
       titulo: 'Clip de ' + modo + ' · ' + fmt(inicio) + ' → ' + fmt(inicio + dur),
-      detalle: 'Duración ' + dur + ' s · ' + fmtSel + ' · Calidad ' + calSel + ' · Fuente: ' + P.label +
+      detalle: 'Motivo de la IA: ' + mot.etiqueta + ' — ' + mot.detalle + '. ' +
+               'Duración ' + dur + ' s · ' + fmtSel + ' · Calidad ' + calSel + ' · Fuente: ' + P.label +
                '. Marcado aquí en la web; el corte final (con marca de agua y subtítulos) lo procesa el programa en tu computadora.'
     };
+    P.setEstado('Sacando tu clip de ' + dur + ' s desde el minuto ' + fmt(inicio) + '…', true);
     // Progreso visible: % de 1 en 1 + tiempo estimado; al llegar a
     // 100% el clip se registra y suma a las métricas del día.
     var panelId = modo === 'En vivo' ? 'proc-p2' : 'proc-p1';
     var baseMs = Math.min(12000, Math.max(1800, dur * 60));
     mostrarProgreso(panelId, 'Sacando tu clip de ' + modo + ' (' + dur + ' s)…', baseMs, function(){
       addClip(c);
+      P.setEstado('✅ Clip creado y guardado en Mis clips · ' + fmt(inicio) + ' → ' + fmt(inicio + dur) + ' · Motivo: ' + mot.etiqueta, false);
       if (modo === 'En vivo') {
+        agregarEventoPasando('🎬 <b>Clip creado</b> · Motivo: ' + mot.etiqueta + '.', inicio);
+        var vacioS = el('clips-sesion-vacio'); if (vacioS) vacioS.style.display = 'none';
         var cont = el('clips-sesion');
         var d = document.createElement('div');
         d.className = 'mc-item';
@@ -1819,6 +1998,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
         cont.insertBefore(d, cont.firstChild);
       }
       showToast('Clip marcado en Mis clips 🎬 (' + fmt(inicio) + ' → ' + fmt(inicio + dur) + ')', 3200);
+      avisarEspacioSi();
     });
   }
   el('p1-clip').addEventListener('click', function(){ crearClipDesde(P1, 'Cortar', 0); });
@@ -2233,6 +2413,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     if (del) {
       var id = parseInt(del.getAttribute('data-del'), 10);
       misClips = misClips.filter(function(x){ return x.id !== id; });
+      mcGuardar();
       renderMisClips();
       showToast('Quitado de Mis clips.');
       return;
@@ -2250,6 +2431,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     if (t.closest('[data-send]')) { showToast('Listo: el clip va camino a tu teléfono 📱'); return; }
     if (t.closest('[data-wa]')) { showToast('Se abre tu WhatsApp con el clip listo para enviar — gratis'); return; }
   });
+  mcCargarGuardados();
   renderMisClips();
   logHist('Página abierta. Licencia en esta página: ' + (esDueno() ? 'dueño activa' : (licenciaGuardada() ? 'activa' : 'sin activar')) + '.');
 })();
