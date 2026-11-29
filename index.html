@@ -66,6 +66,8 @@
   /* Reproductor: el en vivo se ve DENTRO de la página, en grande */
   .player{background:#081026;border:1px solid #27407c;border-radius:18px;overflow:hidden}
   .screen{aspect-ratio:16/8.2;position:relative;background:linear-gradient(135deg,#1e40af,#0284c7 60%,#1e3a8a)}
+  /* El video del en vivo entra COMPLETO en el cuadro, sin recortes */
+  .screen video,.screen iframe,.screen img{width:100%;height:100%;object-fit:contain;display:block}
   .badge{position:absolute;font-size:12px;border-radius:999px;padding:7px 11px;font-weight:800;z-index:2}
   .badge-live{top:12px;right:12px;background:#dc2626;color:#fff;letter-spacing:.06em}
   .badge-auto{top:12px;left:12px;background:#14532d;color:#d1fae5}
@@ -138,7 +140,7 @@
     .panels{grid-template-columns:1fr}
     .stats{grid-template-columns:1fr 1fr}
     .clips-grid{grid-template-columns:1fr}
-    .screen{aspect-ratio:auto;min-height:420px}
+    .screen{aspect-ratio:16/9;min-height:0}
     .play span{width:84px;height:84px;font-size:30px}
     .cap{bottom:20px;padding:0 12px}
     .topbar h1{font-size:23px}
