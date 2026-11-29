@@ -1,3 +1,11 @@
+# NOTA (1.17): este archivo publica en la release "ultima" TRES
+# archivos: el instalador, el portable con nombre fijo
+# (ChipeoClip.exe, el que usa el actualizador interno) y el
+# portable CON LA VERSIÓN EN EL NOMBRE (ChipeoClip-<versión>.exe,
+# para bajar cada versión por separado sin mezclarlas). El
+# workflow que corre hoy en GitHub es una versión vieja SIN
+# estos pasos: este archivo actualizado tiene que subirlo el
+# dueño a mano por la página web de GitHub (por API da 403).
 name: Crear el programa de Windows (.exe)
 
 on:
@@ -18,7 +26,7 @@ jobs:
           python-version: "3.12"
       - name: Instalar lo necesario
         run: |
-          pip install pyinstaller yt-dlp pillow
+          pip install pyinstaller -r requirements.txt
       - name: Preparar el logo del programa
         run: |
           python -c "import base64; open('logo.png','wb').write(base64.b64decode(open('logo_b64.txt').read()))"
@@ -32,15 +40,32 @@ jobs:
           Copy-Item "$($dir.FullName)/bin/ffprobe.exe" ffprobe.exe
       - name: Crear el .exe
         run: |
-          pyinstaller --onefile --windowed --name ChipeoClip --icon=logo.ico --add-data "logo.png;." --add-data "logo.ico;." --add-data "ffmpeg.exe;." --add-data "ffprobe.exe;." --collect-all yt_dlp chipeoclip.py
-      - name: Subir el .exe como artefacto descargable
+          pyinstaller --onefile --windowed --name ChipeoClip --icon=logo.ico --add-data "logo.png;." --add-data "logo.ico;." --add-data "ffmpeg.exe;." --add-data "ffprobe.exe;." --collect-all yt_dlp --collect-all edge_tts --collect-all faster_whisper --collect-all ctranslate2 --version-file version_info.txt chipeoclip.py
+      - name: Ponerle la versión al .exe portable
+        run: |
+          $version = (Get-Content version.txt).Trim()
+          Copy-Item dist/ChipeoClip.exe "dist/ChipeoClip-$version.exe"
+          echo "VERSION=$version" >> $env:GITHUB_ENV
+      - name: Instalar Inno Setup para el instalador
+        run: |
+          choco install innosetup -y
+      - name: Crear el instalador (el usuario elige la carpeta)
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" chipeoclip_installer.iss
+      - name: Subir el .exe y el instalador como artefactos descargables
         uses: actions/upload-artifact@v4
         with:
           name: ChipeoClip-Windows
-          path: dist/ChipeoClip.exe
-      - name: Publicar el .exe para la actualización automática
+          path: |
+            dist/ChipeoClip.exe
+            dist/ChipeoClip-${{ env.VERSION }}.exe
+            dist/ChipeoClip-Setup-${{ env.VERSION }}.exe
+      - name: Publicar en la release (instalador, portable con versión y nombre fijo)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ultima
           name: ChipeoClip (última versión)
-          files: dist/ChipeoClip.exe
+          files: |
+            dist/ChipeoClip-Setup-${{ env.VERSION }}.exe
+            dist/ChipeoClip-${{ env.VERSION }}.exe
+            dist/ChipeoClip.exe
