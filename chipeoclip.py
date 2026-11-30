@@ -46,7 +46,7 @@ try:
 except Exception:  # sin el módulo, se cae al comportamiento 1.17
     seguridad_pc = None
 
-VERSION = "1.29"
+VERSION = "1.30"
 # Las direcciones de actualización se pueden apuntar a
 # otro servidor con variables de entorno (lo usa la
 # PRUEBA del actualizador, que sirve la versión nueva
@@ -6007,8 +6007,6 @@ class App(_BASE_APP):
                  bg=BG, fg=SUAVE, font=("Segoe UI", 10),
                  wraplength=500, justify="left").pack(
                      anchor="w", padx=16)
-        marco = tk.Frame(win, bg=BG)
-        marco.pack(fill="both", expand=True, padx=12, pady=8)
         en_disco = []
         for modo in MODOS_TRABAJO:
             carpeta_modo = os.path.join(carpeta, modo)
@@ -6050,6 +6048,53 @@ class App(_BASE_APP):
             bg=BG, fg="#a3e635",
             font=("Segoe UI", 10, "bold")).pack(
                 anchor="w", padx=16, pady=(0, 2))
+        # 1.30: el área de tarjetas va en un marco con
+        # SCROLL (barra + rueda del ratón): antes las
+        # tarjetas se amontonaban sin barra y las de abajo
+        # quedaban inalcanzables («no puedo bajar a ver el
+        # resto»). El pie queda fijo abajo y el contador
+        # fijo arriba (este bloque va tras el contador).
+        pie = tk.Frame(win, bg=BG)
+        pie.pack(side="bottom", fill="x", padx=16,
+                 pady=(0, 12))
+        cont_mc = tk.Frame(win, bg=BG)
+        cont_mc.pack(side="top", fill="both", expand=True,
+                     padx=12, pady=8)
+        canvas_mc = tk.Canvas(cont_mc, bg=BG,
+                              highlightthickness=0,
+                              yscrollincrement=12)
+        barra_mc = tk.Scrollbar(cont_mc, orient="vertical",
+                                command=canvas_mc.yview)
+        canvas_mc.configure(yscrollcommand=barra_mc.set)
+        barra_mc.pack(side="right", fill="y")
+        canvas_mc.pack(side="left", fill="both", expand=True)
+        marco = tk.Frame(canvas_mc, bg=BG)
+        vent_mc = canvas_mc.create_window(
+            (0, 0), window=marco, anchor="nw")
+        marco.bind("<Configure>", lambda e: canvas_mc.
+                   configure(scrollregion=canvas_mc.
+                             bbox("all")))
+        _tarjetas_mc = []
+
+        def _ajuste_mc(e=None):
+            canvas_mc.itemconfigure(
+                vent_mc, width=canvas_mc.winfo_width())
+            # La tarjeta manda la previa, no el vacío: su
+            # ancho es el de la previa y un poco más, con
+            # tope de 560 y centrada — vía el relleno
+            # lateral, que Tk sí respeta siempre (1.30).
+            pad_t = max(
+                0, (canvas_mc.winfo_width() - 560) // 2)
+            for t_mc in _tarjetas_mc:
+                t_mc.pack_configure(padx=pad_t)
+
+        canvas_mc.bind("<Configure>", _ajuste_mc)
+        self._registrar_rueda(marco, canvas_mc)
+        self._registrar_rueda(canvas_mc, canvas_mc)
+        win.bind("<Destroy>", lambda e: (
+            self._rueda_mapa.pop(marco, None),
+            self._rueda_mapa.pop(canvas_mc, None)),
+            add="+")
         todos = [(e["ruta"], e["modo"], e.get("motivo", ""),
                   e.get("fecha", "")) for e in fichas]
         if not todos:
@@ -6064,6 +6109,7 @@ class App(_BASE_APP):
             # que en los resultados del modo.
             fila = tk.Frame(marco, bg="#12204a")
             fila.pack(fill="x", pady=6)
+            _tarjetas_mc.append(fila)
             lbl = tk.Label(fila, text="…", bg="#12204a",
                            fg=SUAVE)
             lbl.pack(pady=(10, 4))
@@ -6096,8 +6142,6 @@ class App(_BASE_APP):
                       ).pack(side="left", padx=6, ipadx=10,
                              ipady=3)
             self._cargar_thumb(ruta, lbl, grande=True)
-        pie = tk.Frame(win, bg=BG)
-        pie.pack(fill="x", padx=16, pady=(0, 12))
 
         def _abrir_carpeta_windows():
             try:
@@ -6252,10 +6296,41 @@ class App(_BASE_APP):
         win.title("Retransmitir en vivo")
         win.configure(bg=BG)
         win.geometry("540x760")
-        tk.Label(win, text="📡 Retransmitir en vivo", bg=BG, fg=TEXTO,
+        # Scroll de ventana (1.30): el contenido va en un
+        # marco desplazable con barra y rueda, para que
+        # nada quede inalcanzable en ventanas medianas
+        # (la misma enfermedad que Mis clips).
+        _cont_rtv = tk.Frame(win, bg=BG)
+        _cont_rtv.pack(fill="both", expand=True)
+        _cv_rtv = tk.Canvas(_cont_rtv, bg=BG,
+                           highlightthickness=0,
+                           yscrollincrement=12)
+        _sb_rtv = tk.Scrollbar(_cont_rtv, orient="vertical",
+                              command=_cv_rtv.yview)
+        _cv_rtv.configure(yscrollcommand=_sb_rtv.set)
+        _sb_rtv.pack(side="right", fill="y")
+        _cv_rtv.pack(side="left", fill="both", expand=True)
+        cuerpo_rtv = tk.Frame(_cv_rtv, bg=BG)
+        _vw_rtv = _cv_rtv.create_window((0, 0),
+                                      window=cuerpo_rtv,
+                                      anchor="nw")
+        cuerpo_rtv.bind(
+            "<Configure>",
+            lambda e: _cv_rtv.configure(
+                scrollregion=_cv_rtv.bbox("all")))
+        _cv_rtv.bind(
+            "<Configure>",
+            lambda e: _cv_rtv.itemconfigure(_vw_rtv,
+                                           width=e.width))
+        self._registrar_rueda(cuerpo_rtv, _cv_rtv)
+        self._registrar_rueda(_cv_rtv, _cv_rtv)
+        win.bind("<Destroy>", lambda e: (
+            self._rueda_mapa.pop(cuerpo_rtv, None),
+            self._rueda_mapa.pop(_cv_rtv, None)), add="+")
+        tk.Label(cuerpo_rtv, text="📡 Retransmitir en vivo", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16,
                                                      pady=(12, 4))
-        tk.Label(win, text="Retransmite un live de CUALQUIER canal de "
+        tk.Label(cuerpo_rtv, text="Retransmite un live de CUALQUIER canal de "
                            "YouTube a Facebook en tiempo real, mientras "
                            "el programa sigue sacando sus cortes del "
                            "mismo live por su lado. Pega el link del "
@@ -6263,7 +6338,7 @@ class App(_BASE_APP):
                            "transmisión de Facebook y dale a Conectar.",
                  bg=BG, fg=SUAVE, font=("Segoe UI", 10), wraplength=500,
                  justify="left").pack(anchor="w", padx=16)
-        tk.Label(win, text="⚠ Dos cosas que el programa NO puede hacer "
+        tk.Label(cuerpo_rtv, text="⚠ Dos cosas que el programa NO puede hacer "
                            "por ti: (1) la clave es de UN solo destino: "
                            "cópiala del Live Producer de LA PÁGINA donde "
                            "quieres que salga; una clave del perfil "
@@ -6276,21 +6351,21 @@ class App(_BASE_APP):
                  justify="left").pack(anchor="w", padx=16, pady=(6, 0))
 
         # ----- Cargar canal o live (SOLO el link de YouTube) -----
-        tk.Label(win, text="📺 Cargar canal o live", bg=BG, fg=TEXTO,
+        tk.Label(cuerpo_rtv, text="📺 Cargar canal o live", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16,
                                                      pady=(12, 2))
-        ent_link = tk.Entry(win, bg=PANEL, fg=TEXTO,
+        ent_link = tk.Entry(cuerpo_rtv, bg=PANEL, fg=TEXTO,
                             insertbackground=TEXTO, relief="flat",
                             font=("Segoe UI", 10))
         ent_link.pack(fill="x", padx=16, ipady=5)
         ent_link.insert(0, leer_link_retransmision())
-        lbl_carga = tk.Label(win, text="Al cargar, el programa revisa "
+        lbl_carga = tk.Label(cuerpo_rtv, text="Al cargar, el programa revisa "
                                        "si hay un en vivo en curso y te "
                                        "avisa aquí.",
                              bg=BG, fg=SUAVE, font=("Segoe UI", 9),
                              wraplength=500, justify="left")
         lbl_carga.pack(anchor="w", padx=16, pady=(4, 0))
-        tk.Label(win, text="⚠ Aquí SOLO va el link de YouTube: la clave "
+        tk.Label(cuerpo_rtv, text="⚠ Aquí SOLO va el link de YouTube: la clave "
                            "de Facebook (FB-...) va en el campo de "
                            "abajo, nunca aquí.",
                  bg=BG, fg="#ffd76a", font=("Segoe UI", 9),
@@ -6344,18 +6419,18 @@ class App(_BASE_APP):
 
             threading.Thread(target=trabajo, daemon=True).start()
 
-        btn_cargar = tk.Button(win, text="Cargar", bg=AZUL_OSCURO,
+        btn_cargar = tk.Button(cuerpo_rtv, text="Cargar", bg=AZUL_OSCURO,
                                fg="white", relief="flat",
                                font=("Segoe UI", 11, "bold"),
                                command=cargar)
         btn_cargar.pack(fill="x", padx=16, pady=(6, 0), ipady=4)
 
         # ----- Clave de retransmisión (Facebook), campo APARTE --
-        tk.Label(win, text="🔑 Clave de retransmisión (Facebook)",
+        tk.Label(cuerpo_rtv, text="🔑 Clave de retransmisión (Facebook)",
                  bg=BG, fg=TEXTO,
                  font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16,
                                                      pady=(14, 2))
-        tk.Label(win, text="Se copia del Live Producer de la página "
+        tk.Label(cuerpo_rtv, text="Se copia del Live Producer de la página "
                            "(con la opción de clave persistente, pa' "
                            "que no cambie). Empieza por FB- y SOLO va "
                            "en este campo: nunca la pegues en un campo "
@@ -6363,12 +6438,12 @@ class App(_BASE_APP):
                            "esta computadora.",
                  bg=BG, fg=SUAVE, font=("Segoe UI", 9), wraplength=500,
                  justify="left").pack(anchor="w", padx=16)
-        ent_clave = tk.Entry(win, bg=PANEL, fg=TEXTO,
+        ent_clave = tk.Entry(cuerpo_rtv, bg=PANEL, fg=TEXTO,
                              insertbackground=TEXTO, relief="flat",
                              font=("Segoe UI", 10), show="•")
         ent_clave.pack(fill="x", padx=16, ipady=5, pady=(4, 0))
         ent_clave.insert(0, leer_clave_retransmision())
-        lbl_clave = tk.Label(win, text="", bg=BG, fg=SUAVE,
+        lbl_clave = tk.Label(cuerpo_rtv, text="", bg=BG, fg=SUAVE,
                              font=("Segoe UI", 9), wraplength=500,
                              justify="left")
         lbl_clave.pack(anchor="w", padx=16, pady=(4, 0))
@@ -6385,13 +6460,13 @@ class App(_BASE_APP):
                 text="Clave guardada en esta computadora. No se "
                      "sube a ningún lado.")
 
-        tk.Button(win, text="Guardar clave", bg=AZUL_OSCURO, fg="white",
+        tk.Button(cuerpo_rtv, text="Guardar clave", bg=AZUL_OSCURO, fg="white",
                   relief="flat", font=("Segoe UI", 10, "bold"),
                   command=guardar_clave).pack(fill="x", padx=16,
                                               pady=(4, 0), ipady=3)
 
         # ----- Conectar / Parar -----
-        lbl_rt = tk.Label(win, text="Sin retransmitir. Cuando haya un "
+        lbl_rt = tk.Label(cuerpo_rtv, text="Sin retransmitir. Cuando haya un "
                                     "en vivo cargado y tu clave "
                                     "guardada, dale a Conectar.",
                           bg=BG, fg=SUAVE, font=("Segoe UI", 9),
@@ -6475,25 +6550,25 @@ class App(_BASE_APP):
                 self._rt_stop.set()
             lbl_rt.config(text="Parando la retransmisión…")
 
-        btn_conectar = tk.Button(win, text="📡 Conectar y retransmitir",
+        btn_conectar = tk.Button(cuerpo_rtv, text="📡 Conectar y retransmitir",
                                  bg="#22a55b", fg="white", relief="flat",
                                  font=("Segoe UI", 12, "bold"),
                                  command=conectar)
         btn_conectar.pack(fill="x", padx=16, pady=(8, 0), ipady=6)
-        btn_parar = tk.Button(win, text="⏹ Parar", bg=PANEL, fg=TEXTO,
+        btn_parar = tk.Button(cuerpo_rtv, text="⏹ Parar", bg=PANEL, fg=TEXTO,
                               relief="flat", font=("Segoe UI", 11, "bold"),
                               state="normal" if self._rt_activa
                               else "disabled",
                               command=parar)
         btn_parar.pack(fill="x", padx=16, pady=(6, 0), ipady=4)
-        tk.Label(win, text="La retransmisión corre por su lado: "
+        tk.Label(cuerpo_rtv, text="La retransmisión corre por su lado: "
                            "puedes cerrar esta ventana y seguir "
                            "sacando cortes del mismo en vivo; no se "
                            "detiene. Pa' pararla, vuelve aquí y dale "
                            "a Parar.",
                  bg=BG, fg=SUAVE, font=("Segoe UI", 9), wraplength=500,
                  justify="left").pack(anchor="w", padx=16, pady=(8, 0))
-        tk.Button(win, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL,
+        tk.Button(cuerpo_rtv, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL,
                   relief="flat", font=("Segoe UI", 10, "bold"),
                   command=win.destroy).pack(pady=12, ipadx=20)
         self._rt_ui = {"carga": lbl_carga, "clave": lbl_clave,
@@ -7473,11 +7548,42 @@ class App(_BASE_APP):
         win.title("Configuración")
         win.configure(bg=BG)
         win.geometry("470x700")
-        tk.Label(win, text="⚙ Configuración", bg=BG, fg=TEXTO,
+        # Scroll de ventana (1.30): el contenido va en un
+        # marco desplazable con barra y rueda, para que
+        # nada quede inalcanzable en ventanas medianas
+        # (la misma enfermedad que Mis clips).
+        _cont_cfg = tk.Frame(win, bg=BG)
+        _cont_cfg.pack(fill="both", expand=True)
+        _cv_cfg = tk.Canvas(_cont_cfg, bg=BG,
+                           highlightthickness=0,
+                           yscrollincrement=12)
+        _sb_cfg = tk.Scrollbar(_cont_cfg, orient="vertical",
+                              command=_cv_cfg.yview)
+        _cv_cfg.configure(yscrollcommand=_sb_cfg.set)
+        _sb_cfg.pack(side="right", fill="y")
+        _cv_cfg.pack(side="left", fill="both", expand=True)
+        cuerpo_cfg = tk.Frame(_cv_cfg, bg=BG)
+        _vw_cfg = _cv_cfg.create_window((0, 0),
+                                      window=cuerpo_cfg,
+                                      anchor="nw")
+        cuerpo_cfg.bind(
+            "<Configure>",
+            lambda e: _cv_cfg.configure(
+                scrollregion=_cv_cfg.bbox("all")))
+        _cv_cfg.bind(
+            "<Configure>",
+            lambda e: _cv_cfg.itemconfigure(_vw_cfg,
+                                           width=e.width))
+        self._registrar_rueda(cuerpo_cfg, _cv_cfg)
+        self._registrar_rueda(_cv_cfg, _cv_cfg)
+        win.bind("<Destroy>", lambda e: (
+            self._rueda_mapa.pop(cuerpo_cfg, None),
+            self._rueda_mapa.pop(_cv_cfg, None)), add="+")
+        tk.Label(cuerpo_cfg, text="⚙ Configuración", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16, pady=12)
-        tk.Label(win, text="Carpeta donde se guardan las descargas y los clips:",
+        tk.Label(cuerpo_cfg, text="Carpeta donde se guardan las descargas y los clips:",
                  bg=BG, fg=SUAVE, font=("Segoe UI", 10)).pack(anchor="w", padx=16)
-        fila = tk.Frame(win, bg=BG)
+        fila = tk.Frame(cuerpo_cfg, bg=BG)
         fila.pack(fill="x", padx=16, pady=4)
         tk.Button(fila, text="Elegir carpeta", bg=PANEL, fg=TEXTO, relief="flat",
                   command=lambda: [self._elegir_carpeta(),
@@ -7489,7 +7595,7 @@ class App(_BASE_APP):
                        font=("Segoe UI", 9))
         lbl.pack(side="left", padx=8)
 
-        tk.Label(win, text="Inicio del programa:", bg=BG, fg=TEXTO,
+        tk.Label(cuerpo_cfg, text="Inicio del programa:", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16,
                                                      pady=(16, 2))
         var_win = tk.BooleanVar(value=self.iniciar_con_windows)
@@ -7521,18 +7627,18 @@ class App(_BASE_APP):
             if self.iniciar_con_windows:
                 _aplicar_inicio_con_windows(True, self.iniciar_minimizado)
 
-        tk.Checkbutton(win, text="Iniciar con Windows", variable=var_win,
+        tk.Checkbutton(cuerpo_cfg, text="Iniciar con Windows", variable=var_win,
                        command=cambiar_inicio_windows, bg=BG, fg=TEXTO,
                        selectcolor=PANEL, activebackground=BG,
                        activeforeground=TEXTO, font=("Segoe UI", 10),
                        anchor="w").pack(fill="x", padx=16)
-        tk.Checkbutton(win, text="Iniciar minimizado", variable=var_min,
+        tk.Checkbutton(cuerpo_cfg, text="Iniciar minimizado", variable=var_min,
                        command=cambiar_inicio_minimizado, bg=BG, fg=TEXTO,
                        selectcolor=PANEL, activebackground=BG,
                        activeforeground=TEXTO, font=("Segoe UI", 10),
                        anchor="w").pack(fill="x", padx=16)
 
-        tk.Label(win, text="Tema:", bg=BG, fg=TEXTO,
+        tk.Label(cuerpo_cfg, text="Tema:", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16,
                                                      pady=(16, 2))
         var_tema = tk.StringVar(value=self.config_datos.get("tema", "oscuro"))
@@ -7551,7 +7657,7 @@ class App(_BASE_APP):
                 "Tema guardado. Se aplica al cerrar y abrir de nuevo "
                 "el programa.")
 
-        fila_tema = tk.Frame(win, bg=BG)
+        fila_tema = tk.Frame(cuerpo_cfg, bg=BG)
         fila_tema.pack(anchor="w", padx=16)
         _combo_opciones(
             fila_tema, var_tema,
@@ -7559,10 +7665,10 @@ class App(_BASE_APP):
             width=10, font=("Segoe UI", 10),
             command=cambiar_tema).pack(side="left", padx=4)
 
-        tk.Label(win, text="Correo del programa (contacto y soporte):",
+        tk.Label(cuerpo_cfg, text="Correo del programa (contacto y soporte):",
                  bg=BG, fg=TEXTO, font=("Segoe UI", 11, "bold")).pack(
                      anchor="w", padx=16, pady=(16, 2))
-        fila_correo = tk.Frame(win, bg=BG)
+        fila_correo = tk.Frame(cuerpo_cfg, bg=BG)
         fila_correo.pack(fill="x", padx=16)
         entrada_correo = tk.Entry(fila_correo, bg=PANEL, fg=TEXTO,
                                   insertbackground=TEXTO, relief="flat",
@@ -7593,21 +7699,21 @@ class App(_BASE_APP):
         tk.Button(fila_correo, text="Guardar", bg=PANEL, fg=TEXTO,
                   relief="flat", command=guardar_correo).pack(side="left",
                                                               padx=6, ipady=4)
-        tk.Label(win, text="Es el correo oficial de ChipeoClip: se muestra "
+        tk.Label(cuerpo_cfg, text="Es el correo oficial de ChipeoClip: se muestra "
                            "junto a la Licencia como correo de soporte.",
                  bg=BG, fg=SUAVE, font=("Segoe UI", 9), wraplength=420,
                  justify="left").pack(anchor="w", padx=16, pady=(2, 0))
 
-        tk.Label(win, text=f"Versión del programa: {VERSION}", bg=BG, fg=SUAVE,
+        tk.Label(cuerpo_cfg, text=f"Versión del programa: {VERSION}", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 10)).pack(anchor="w", padx=16, pady=(14, 2))
-        tk.Label(win, text="El programa se actualiza solo: si hay una versión "
+        tk.Label(cuerpo_cfg, text="El programa se actualiza solo: si hay una versión "
                            "nueva, te avisa arriba con un botón para actualizar.",
                  bg=BG, fg=SUAVE, font=("Segoe UI", 10), wraplength=420,
                  justify="left").pack(anchor="w", padx=16)
         # Ayuda para el error del DLL (1.17): texto corto y
         # honesto, sin prometer que desaparece (es un falso
         # positivo clásico de Defender con PyInstaller).
-        tk.Label(win, text=AYUDA_ERROR_DLL,
+        tk.Label(cuerpo_cfg, text=AYUDA_ERROR_DLL,
                  bg=BG, fg=SUAVE, font=("Segoe UI", 9), wraplength=420,
                  justify="left").pack(anchor="w", padx=16, pady=(10, 0))
 
@@ -7616,7 +7722,7 @@ class App(_BASE_APP):
         # usuario: cómo se ajustó el programa a su PC y cuál
         # es la huella de esta computadora (la que se dicta
         # para recibir una clave amarrada a esta PC).
-        tk.Label(win, text="Tu computadora:", bg=BG, fg=TEXTO,
+        tk.Label(cuerpo_cfg, text="Tu computadora:", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 11, "bold")).pack(
                      anchor="w", padx=16, pady=(16, 2))
         _perfil_guardado = self.config_datos.get("perfil_pc") or {}
@@ -7627,12 +7733,12 @@ class App(_BASE_APP):
             bg=BG, fg=SUAVE, font=("Segoe UI", 10), wraplength=420,
             justify="left")
         lbl_perfil.pack(anchor="w", padx=16)
-        tk.Label(win, text=f"Huella de esta computadora: "
+        tk.Label(cuerpo_cfg, text=f"Huella de esta computadora: "
                            f"{huella_corta_local() or 'no se pudo leer'}",
                  bg=BG, fg=SUAVE, font=("Segoe UI", 10),
                  wraplength=420, justify="left").pack(
                      anchor="w", padx=16, pady=(2, 0))
-        tk.Label(win, text="Esa huella amarra tu licencia y tu "
+        tk.Label(cuerpo_cfg, text="Esa huella amarra tu licencia y tu "
                            "prueba gratis a ESTA computadora.",
                  bg=BG, fg=SUAVE, font=("Segoe UI", 9),
                  wraplength=420, justify="left").pack(
@@ -7684,7 +7790,7 @@ class App(_BASE_APP):
             bg=PANEL, fg=TEXTO, relief="flat",
             font=("Segoe UI", 10), command=reanalizar_pc)
         btn_reanalizar.pack(anchor="w", padx=16, pady=(6, 0))
-        tk.Button(win, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL, relief="flat",
+        tk.Button(cuerpo_cfg, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL, relief="flat",
                   font=("Segoe UI", 10, "bold"),
                   command=win.destroy).pack(pady=16, ipadx=20)
 
@@ -7870,16 +7976,47 @@ class App(_BASE_APP):
         win.title("Clientes")
         win.configure(bg=BG)
         win.geometry("640x800")
-        tk.Label(win, text="👥 Clientes", bg=BG, fg=TEXTO,
+        # Scroll de ventana (1.30): el contenido va en un
+        # marco desplazable con barra y rueda, para que
+        # nada quede inalcanzable en ventanas medianas
+        # (la misma enfermedad que Mis clips).
+        _cont_cli = tk.Frame(win, bg=BG)
+        _cont_cli.pack(fill="both", expand=True)
+        _cv_cli = tk.Canvas(_cont_cli, bg=BG,
+                           highlightthickness=0,
+                           yscrollincrement=12)
+        _sb_cli = tk.Scrollbar(_cont_cli, orient="vertical",
+                              command=_cv_cli.yview)
+        _cv_cli.configure(yscrollcommand=_sb_cli.set)
+        _sb_cli.pack(side="right", fill="y")
+        _cv_cli.pack(side="left", fill="both", expand=True)
+        cuerpo_cli = tk.Frame(_cv_cli, bg=BG)
+        _vw_cli = _cv_cli.create_window((0, 0),
+                                      window=cuerpo_cli,
+                                      anchor="nw")
+        cuerpo_cli.bind(
+            "<Configure>",
+            lambda e: _cv_cli.configure(
+                scrollregion=_cv_cli.bbox("all")))
+        _cv_cli.bind(
+            "<Configure>",
+            lambda e: _cv_cli.itemconfigure(_vw_cli,
+                                           width=e.width))
+        self._registrar_rueda(cuerpo_cli, _cv_cli)
+        self._registrar_rueda(_cv_cli, _cv_cli)
+        win.bind("<Destroy>", lambda e: (
+            self._rueda_mapa.pop(cuerpo_cli, None),
+            self._rueda_mapa.pop(_cv_cli, None)), add="+")
+        tk.Label(cuerpo_cli, text="👥 Clientes", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16,
                                                      pady=12)
-        lbl_resumen = tk.Label(win, text="", bg=BG, fg=TEXTO,
+        lbl_resumen = tk.Label(cuerpo_cli, text="", bg=BG, fg=TEXTO,
                                font=("Segoe UI", 11, "bold"))
         lbl_resumen.pack(anchor="w", padx=16)
-        tk.Label(win, text="Resumen general de esta instalación:",
+        tk.Label(cuerpo_cli, text="Resumen general de esta instalación:",
                  bg=BG, fg=AZUL, font=("Segoe UI", 10, "bold")).pack(
                      anchor="w", padx=16, pady=(6, 0))
-        lbl_general = tk.Label(win, text="", bg=BG, fg=SUAVE,
+        lbl_general = tk.Label(cuerpo_cli, text="", bg=BG, fg=SUAVE,
                                font=("Segoe UI", 10), wraplength=560,
                                justify="left")
         lbl_general.pack(anchor="w", padx=16)
@@ -7889,10 +8026,10 @@ class App(_BASE_APP):
         # de PayPal Business; el botón «🛒 Comprar licencia»
         # del panel de Licencia lo abre. Vacío = la compra
         # en línea aún no está activa (nunca se inventa).
-        tk.Label(win, text="💳 Link de pago (PayPal)", bg=BG,
+        tk.Label(cuerpo_cli, text="💳 Link de pago (PayPal)", bg=BG,
                  fg=TEXTO, font=("Segoe UI", 11, "bold")).pack(
                      anchor="w", padx=16, pady=(10, 2))
-        tk.Label(win, text="Pega tu link de pago de PayPal "
+        tk.Label(cuerpo_cli, text="Pega tu link de pago de PayPal "
                            "Business: es el que abre el botón "
                            "«🛒 Comprar licencia». Sin pago "
                            "confirmado no se genera llave ni "
@@ -7900,7 +8037,7 @@ class App(_BASE_APP):
                  bg=BG, fg=SUAVE, font=("Segoe UI", 9),
                  wraplength=560, justify="left").pack(
                      anchor="w", padx=16)
-        fila_pago = tk.Frame(win, bg=BG)
+        fila_pago = tk.Frame(cuerpo_cli, bg=BG)
         fila_pago.pack(fill="x", padx=16, pady=(4, 0))
         ent_pago = tk.Entry(fila_pago, bg=PANEL, fg=TEXTO,
                             insertbackground=TEXTO, relief="flat",
@@ -7932,10 +8069,10 @@ class App(_BASE_APP):
         # Esta ventana ya solo la abre el dueño; se refuerza con la
         # misma verificación antes de mostrar la sección.
         if licencia_guardada_es_dueno():
-            tk.Label(win, text="🎁 Generar licencia", bg=BG, fg=TEXTO,
+            tk.Label(cuerpo_cli, text="🎁 Generar licencia", bg=BG, fg=TEXTO,
                      font=("Segoe UI", 11, "bold")).pack(
                          anchor="w", padx=16, pady=(10, 2))
-            fila_tipo = tk.Frame(win, bg=BG)
+            fila_tipo = tk.Frame(cuerpo_cli, bg=BG)
             fila_tipo.pack(fill="x", padx=16)
             var_tipo_gen = tk.StringVar(value="licencia")
             _combo_opciones(
@@ -7946,7 +8083,7 @@ class App(_BASE_APP):
             # 1.18: el TIPO de licencia que se crea (rol) y la
             # huella de la computadora del cliente, si la clave
             # va amarrada a su PC.
-            fila_rol = tk.Frame(win, bg=BG)
+            fila_rol = tk.Frame(cuerpo_cli, bg=BG)
             fila_rol.pack(fill="x", padx=16, pady=(4, 0))
             tk.Label(fila_rol, text="Tipo de licencia:", bg=BG,
                      fg=TEXTO, font=("Segoe UI", 10)).pack(
@@ -7959,7 +8096,7 @@ class App(_BASE_APP):
                  ("Dueño", "dueno")],
                 width=16, font=("Segoe UI", 10)).pack(side="left",
                                                       padx=2)
-            fila_huella = tk.Frame(win, bg=BG)
+            fila_huella = tk.Frame(cuerpo_cli, bg=BG)
             fila_huella.pack(fill="x", padx=16, pady=(4, 0))
             tk.Label(fila_huella,
                      text="Huella de la PC del cliente (opcional):",
@@ -7976,7 +8113,7 @@ class App(_BASE_APP):
                           "en ESA computadora",
                      bg=BG, fg=SUAVE,
                      font=("Segoe UI", 9)).pack(side="left")
-            fila_dias = tk.Frame(win, bg=BG)
+            fila_dias = tk.Frame(cuerpo_cli, bg=BG)
             fila_dias.pack(fill="x", padx=16, pady=(4, 0))
             tk.Label(fila_dias, text="Días de vigencia:", bg=BG,
                      fg=TEXTO, font=("Segoe UI", 10)).pack(side="left")
@@ -7995,24 +8132,24 @@ class App(_BASE_APP):
             ent_dias_gen.pack(side="left", padx=(8, 2))
             tk.Label(fila_dias, text="u otro número de días", bg=BG,
                      fg=SUAVE, font=("Segoe UI", 9)).pack(side="left")
-            ent_gen_nombre = tk.Entry(win, bg=PANEL, fg=TEXTO,
+            ent_gen_nombre = tk.Entry(cuerpo_cli, bg=PANEL, fg=TEXTO,
                                       insertbackground=TEXTO,
                                       relief="flat",
                                       font=("Segoe UI", 10))
             ent_gen_nombre.pack(fill="x", padx=16, pady=(6, 0), ipady=4)
-            tk.Label(win, text="Nombre del cliente (opcional: si lo "
+            tk.Label(cuerpo_cli, text="Nombre del cliente (opcional: si lo "
                                "escribes, la licencia queda registrada)",
                      bg=BG, fg=SUAVE, font=("Segoe UI", 9)).pack(
                          anchor="w", padx=16)
-            ent_gen_correo = tk.Entry(win, bg=PANEL, fg=TEXTO,
+            ent_gen_correo = tk.Entry(cuerpo_cli, bg=PANEL, fg=TEXTO,
                                       insertbackground=TEXTO,
                                       relief="flat",
                                       font=("Segoe UI", 10))
             ent_gen_correo.pack(fill="x", padx=16, ipady=4)
-            tk.Label(win, text="Correo del cliente (opcional)",
+            tk.Label(cuerpo_cli, text="Correo del cliente (opcional)",
                      bg=BG, fg=SUAVE, font=("Segoe UI", 9)).pack(
                          anchor="w", padx=16)
-            lbl_clave_gen = tk.Label(win, text="", bg=PANEL, fg=AZUL,
+            lbl_clave_gen = tk.Label(cuerpo_cli, text="", bg=PANEL, fg=AZUL,
                                      font=("Consolas", 14, "bold"))
             lbl_clave_gen.pack(fill="x", padx=16, pady=(6, 0), ipady=6)
             clave_generada = {"valor": ""}
@@ -8079,7 +8216,7 @@ class App(_BASE_APP):
                     "Clave copiada. Ya la puedes pegar para "
                     "mandársela al cliente.")
 
-            fila_gen = tk.Frame(win, bg=BG)
+            fila_gen = tk.Frame(cuerpo_cli, bg=BG)
             fila_gen.pack(fill="x", padx=16, pady=(6, 2))
             tk.Button(fila_gen, text="🎁 Generar licencia", bg=AZUL,
                       fg=SOBRE_AZUL, relief="flat",
@@ -8089,7 +8226,7 @@ class App(_BASE_APP):
                       fg=TEXTO, relief="flat", font=("Segoe UI", 10),
                       command=copiar_generada).pack(side="left", padx=8)
 
-        lista = tk.Listbox(win, bg=PANEL, fg=TEXTO, relief="flat",
+        lista = tk.Listbox(cuerpo_cli, bg=PANEL, fg=TEXTO, relief="flat",
                            font=("Segoe UI", 9),
                            selectbackground=AZUL_OSCURO)
         lista.pack(fill="both", expand=True, padx=16, pady=8)
@@ -8144,26 +8281,26 @@ class App(_BASE_APP):
             if not clientes:
                 lista.insert("end", "Todavía no hay clientes registrados.")
 
-        tk.Label(win, text="Agregar cliente:", bg=BG, fg=TEXTO,
+        tk.Label(cuerpo_cli, text="Agregar cliente:", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16,
                                                      pady=(4, 2))
-        ent_nombre = tk.Entry(win, bg=PANEL, fg=TEXTO,
+        ent_nombre = tk.Entry(cuerpo_cli, bg=PANEL, fg=TEXTO,
                               insertbackground=TEXTO, relief="flat",
                               font=("Segoe UI", 10))
         ent_nombre.pack(fill="x", padx=16, ipady=4)
-        tk.Label(win, text="Nombre", bg=BG, fg=SUAVE,
+        tk.Label(cuerpo_cli, text="Nombre", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 9)).pack(anchor="w", padx=16)
-        ent_correo = tk.Entry(win, bg=PANEL, fg=TEXTO,
+        ent_correo = tk.Entry(cuerpo_cli, bg=PANEL, fg=TEXTO,
                               insertbackground=TEXTO, relief="flat",
                               font=("Segoe UI", 10))
         ent_correo.pack(fill="x", padx=16, ipady=4)
-        tk.Label(win, text="Correo", bg=BG, fg=SUAVE,
+        tk.Label(cuerpo_cli, text="Correo", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 9)).pack(anchor="w", padx=16)
-        ent_clave = tk.Entry(win, bg=PANEL, fg=TEXTO,
+        ent_clave = tk.Entry(cuerpo_cli, bg=PANEL, fg=TEXTO,
                              insertbackground=TEXTO, relief="flat",
                              font=("Segoe UI", 10), show="•")
         ent_clave.pack(fill="x", padx=16, ipady=4)
-        tk.Label(win, text="Clave de licencia (CC-...)", bg=BG, fg=SUAVE,
+        tk.Label(cuerpo_cli, text="Clave de licencia (CC-...)", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 9)).pack(anchor="w", padx=16)
 
         def agregar():
@@ -8203,7 +8340,7 @@ class App(_BASE_APP):
                 "Correos copiados. Ya los puedes pegar donde vayas a "
                 "mandar la promoción.")
 
-        fila_botones = tk.Frame(win, bg=BG)
+        fila_botones = tk.Frame(cuerpo_cli, bg=BG)
         fila_botones.pack(fill="x", padx=16, pady=10)
         tk.Button(fila_botones, text="Agregar cliente", bg=AZUL,
                   fg=SOBRE_AZUL, relief="flat", font=("Segoe UI", 10, "bold"),
@@ -8214,7 +8351,7 @@ class App(_BASE_APP):
         tk.Button(fila_botones, text="Copiar correos", bg=PANEL, fg=TEXTO,
                   relief="flat", font=("Segoe UI", 10),
                   command=copiar_correos).pack(side="left")
-        tk.Label(win, text="Nota honesta: este registro vive en esta "
+        tk.Label(cuerpo_cli, text="Nota honesta: este registro vive en esta "
                            "computadora. El estado de cada cliente se "
                            "calcula por la vigencia de su licencia (los "
                            "días que lleve su clave; el dueño no "
@@ -8871,20 +9008,43 @@ class App(_BASE_APP):
                         'lanzar() {',
                         _lanzar,
                         '}',
-                        'esperar_marca() {',
-                        '  w=0',
-                        '  while [ "$w" -lt 90 ]; do',
+                        'proceso_vivo() {',
+                        '  pgrep -f "$DESTINO" '
+                        '>/dev/null 2>&1',
+                        '}',
+                        # Resultado del arranque (1.30):
+                        # 0 = marca, 1 = MUERTO sin marca
+                        # (10 s seguidos sin proceso),
+                        # 2 = VIVO sin marca tras 5 min.
+                        # Un proceso vivo jamás se mata:
+                        # puede estar extrayendo todavía y
+                        # matarlo a mitad de extracción era
+                        # lo que producía el error de DLL.
+                        'esperar_resultado() {',
+                        '  w=0; muerto=0',
+                        '  while [ "$w" -lt 300 ]; do',
                         '    if [ -f "$MARCA" ]; then '
                         'return 0; fi',
+                        '    if proceso_vivo; then',
+                        '      muerto=0',
+                        '    else',
+                        '      muerto=$((muerto+1))',
+                        '      if [ "$muerto" -ge 10 ]; '
+                        'then return 1; fi',
+                        '    fi',
                         '    w=$((w+1)); sleep 1',
                         '  done',
+                        '  if [ -f "$MARCA" ]; then '
+                        'return 0; fi',
+                        '  if proceso_vivo; then '
+                        'return 2; fi',
                         '  return 1',
                         '}',
                         'tam() { stat -c%s "$1" 2>/dev/null '
                         '|| echo 0; }',
                         'echo "" >> "$LOG"',
                         'echo "[upd] Actualizando ChipeoClip '
-                        '(actualizador 1.28)" >> "$LOG"',
+                        '(actualizador 1.30)" >> "$LOG"',
                         "espera=0",
                         'while kill -0 "$PIDVIEJO" '
                         '2>/dev/null; do',
@@ -8906,7 +9066,10 @@ class App(_BASE_APP):
                         'if [ -n "$MEI" ]; then',
                         "  m=0",
                         '  while [ -d "$MEI" ] && '
-                        '[ "$m" -lt 60 ]; do',
+                        '[ "$m" -lt 120 ]; do',
+                        # Borrarla es la prueba real de
+                        # que está libre (1.30).
+                        '    rm -rf "$MEI" 2>/dev/null',
                         "    m=$((m+1)); sleep 1",
                         "  done",
                         '  echo "[upd] Carpeta temporal '
@@ -8964,7 +9127,9 @@ class App(_BASE_APP):
                         'echo "[upd] Version nueva instalada: '
                         'se abre (arranque 1)" >> "$LOG"',
                         "lanzar",
-                        "if esperar_marca; then",
+                        "esperar_resultado",
+                        "r=$?",
+                        'if [ "$r" = "0" ]; then',
                         '  rm -f "$MARCA" "$BANDERA" '
                         '"$RESPALDO"',
                         '  echo "[upd] Actualizacion '
@@ -8972,18 +9137,31 @@ class App(_BASE_APP):
                         'bien" >> "$LOG"',
                         "  exit 0",
                         "fi",
-                        # El primer arranque no levantó (el
-                        # caso del error de DLL): se mata el
-                        # intento colgado, se espera OTRA
-                        # vez y se reintenta UNA vez — el
-                        # error no se le deja en pantalla.
-                        'echo "[upd] La version nueva no '
-                        'confirmo su arranque: reintento '
-                        'tras otra espera" >> "$LOG"',
-                        'pkill -f "$DESTINO" 2>/dev/null',
+                        'if [ "$r" = "2" ]; then',
+                        '  echo "[upd] La version nueva sigue '
+                        'viva sin confirmar tras 5 min: no se '
+                        'toca (matarla a mitad de arranque '
+                        'producia el error de DLL)" '
+                        '>> "$LOG"',
+                        "  exit 0",
+                        "fi",
+                        # MURIÓ sin confirmar (el caso del
+                        # error de DLL al arrancar): se
+                        # borran las temporales que dejó y
+                        # se reintenta UNA vez. Sin pkill:
+                        # el proceso ya está muerto.
+                        'echo "[upd] La version nueva murio '
+                        'sin confirmar: limpieza y reintento" '
+                        '>> "$LOG"',
+                        'for d in "${TMPDIR:-/tmp}"/_MEI*; '
+                        'do',
+                        '  rm -rf "$d" 2>/dev/null',
+                        "done",
                         "sleep 10",
                         "lanzar",
-                        "if esperar_marca; then",
+                        "esperar_resultado",
+                        "r=$?",
+                        'if [ "$r" = "0" ]; then',
                         '  rm -f "$MARCA" "$BANDERA" '
                         '"$RESPALDO"',
                         '  echo "[upd] Actualizacion '
@@ -8991,14 +9169,18 @@ class App(_BASE_APP):
                         '>> "$LOG"',
                         "  exit 0",
                         "fi",
-                        # REVERSA: la nueva no levanta ni
-                        # reintentando — se restaura el
-                        # respaldo y la versión anterior
-                        # queda abierta, intacta.
+                        'if [ "$r" = "2" ]; then',
+                        '  echo "[upd] La version nueva sigue '
+                        'viva sin confirmar tras 5 min: no se '
+                        'toca" >> "$LOG"',
+                        "  exit 0",
+                        "fi",
+                        # REVERSA: murió las dos veces — se
+                        # restaura el respaldo y la versión
+                        # anterior queda abierta, intacta.
                         'echo "[upd] REVERSA: la version '
                         'nueva no abrio; se vuelve a la '
                         'anterior" >> "$LOG"',
-                        'pkill -f "$DESTINO" 2>/dev/null',
                         "sleep 2",
                         'cp -f "$RESPALDO" "$DESTINO" '
                         '2>>"$LOG"',
@@ -9124,7 +9306,7 @@ class App(_BASE_APP):
                     f"set ORIG={tam_orig}",
                     'echo. >> "%LOG%"',
                     'echo [%date% %time%] Actualizando ChipeoClip '
-                    '(actualizador 1.28) >> "%LOG%"',
+                    '(actualizador 1.30) >> "%LOG%"',
                     "set /a espera=0",
                     ":esperar_cierre",
                     'tasklist /fi "PID eq %PIDVIEJO%" /nh 2>nul '
@@ -9141,8 +9323,15 @@ class App(_BASE_APP):
                     "set /a m=0",
                     ":esperar_mei_bucle",
                     'if not exist "%MEI%" goto mei_libre',
+                    # Prueba REAL de liberación (1.30):
+                    # intentar BORRAR la carpeta vieja;
+                    # si Windows la deja borrar, está
+                    # libre de verdad — no es un tiempo
+                    # fijo a ciegas.
+                    'rd /s /q "%MEI%" 2>nul',
+                    'if not exist "%MEI%" goto mei_libre',
                     "set /a m+=1",
-                    "if !m! GEQ 60 goto mei_libre",
+                    "if !m! GEQ 120 goto mei_libre",
                     "ping -n 2 127.0.0.1 >nul",
                     "goto esperar_mei_bucle",
                     ":mei_libre",
@@ -9202,32 +9391,75 @@ class App(_BASE_APP):
                     'instalada: se abre (arranque 1) '
                     '>> "%LOG%"',
                     'start "" /d "%CARPETA%" "%DESTINO%"',
+                    # Verificación SIN MATAR (1.30): un
+                    # proceso VIVO jamás se mata — la
+                    # primera apertura de un exe de 250 MB
+                    # extrae ~1 GB a la temporal y el
+                    # antivirus lo revisa todo: puede
+                    # tardar minutos en llegar a la marca.
+                    # El diseño anterior lo mataba a los
+                    # ~90 s creyéndolo colgado y relanzaba:
+                    # la extracción muerta a mitad y el
+                    # relanzamiento pisándose producían el
+                    # «Failed to load Python DLL» (segunda
+                    # vez en vivo, _MEI nuevo). Ahora: solo
+                    # se pasa al reintento cuando el proceso
+                    # se confirma MUERTO (10 s seguidos sin
+                    # proceso y sin marca), y si sigue vivo
+                    # tras 5 min no se toca.
                     "set /a v=0",
+                    "set /a muerto=0",
                     ":verificar1",
                     'if exist "%MARCA%" goto confirmado',
+                    'tasklist /fi "IMAGENAME eq %NOMBRE%" '
+                    '/nh 2>nul | find /i "%NOMBRE%" >nul',
+                    "if errorlevel 1 (set /a muerto+=1) "
+                    "else (set /a muerto=0)",
+                    "if !muerto! GEQ 10 goto reintento",
                     "set /a v+=1",
-                    "if !v! GEQ 90 goto reintento",
+                    "if !v! GEQ 300 goto sigue_vivo",
                     "ping -n 2 127.0.0.1 >nul",
                     "goto verificar1",
                     ":reintento",
-                    # El primer arranque no levantó (el caso
-                    # del error de DLL en pantalla): se mata
-                    # el intento colgado, se espera OTRA vez
-                    # y se reintenta UNA vez — el error no
-                    # se le deja puesto al dueño.
-                    'echo [%date% %time%] La version nueva no '
-                    'confirmo su arranque: reintento tras '
-                    'otra espera >> "%LOG%"',
-                    'taskkill /F /IM "%NOMBRE%" >> "%LOG%" 2>&1',
+                    # El primer arranque MURIÓ sin
+                    # confirmar (p. ej. el error de DLL al
+                    # arrancar): se borran las carpetas
+                    # temporales que dejó (borrarlas es la
+                    # prueba de que están libres), se
+                    # espera y se reintenta UNA vez. Sin
+                    # taskkill: el proceso ya está muerto.
+                    'echo [%date% %time%] La version nueva '
+                    'murio sin confirmar: limpieza y '
+                    'reintento >> "%LOG%"',
+                    'for /d %%D in ("%TEMP%\\_MEI*") do '
+                    'rd /s /q "%%D" 2>nul',
                     "ping -n 11 127.0.0.1 >nul",
                     'start "" /d "%CARPETA%" "%DESTINO%"',
                     "set /a v=0",
+                    "set /a muerto=0",
                     ":verificar2",
                     'if exist "%MARCA%" goto confirmado',
+                    'tasklist /fi "IMAGENAME eq %NOMBRE%" '
+                    '/nh 2>nul | find /i "%NOMBRE%" >nul',
+                    "if errorlevel 1 (set /a muerto+=1) "
+                    "else (set /a muerto=0)",
+                    "if !muerto! GEQ 10 goto reversa",
                     "set /a v+=1",
-                    "if !v! GEQ 90 goto reversa",
+                    "if !v! GEQ 300 goto sigue_vivo",
                     "ping -n 2 127.0.0.1 >nul",
                     "goto verificar2",
+                    ":sigue_vivo",
+                    # Vivo tras 5 min sin marca: NO se
+                    # toca — queda la versión nueva
+                    # instalada, el proceso abierto o
+                    # abriendo, y el respaldo conservado.
+                    'echo [%date% %time%] La version nueva '
+                    'sigue viva sin confirmar tras 5 min: '
+                    'no se toca (matarla a mitad de '
+                    'arranque producia el error de DLL) '
+                    '>> "%LOG%"',
+                    'del "%~f0"',
+                    "exit /b 0",
                     ":confirmado",
                     'del "%MARCA%" 2>nul',
                     'del "%BANDERA%" 2>nul',
@@ -9238,13 +9470,14 @@ class App(_BASE_APP):
                     'del "%~f0"',
                     "exit /b 0",
                     ":reversa",
-                    # Ni reintentando levantó: se restaura
+                    # Ni reintentando levantó (confirmado
+                    # muerto las dos veces): se restaura
                     # el respaldo y la versión anterior
-                    # queda abierta, intacta.
+                    # queda abierta, intacta. Sin
+                    # taskkill: no hay proceso vivo.
                     'echo [%date% %time%] REVERSA: la version '
                     'nueva no abrio; se vuelve a la anterior '
                     '>> "%LOG%"',
-                    'taskkill /F /IM "%NOMBRE%" >> "%LOG%" 2>&1',
                     "ping -n 3 127.0.0.1 >nul",
                     'copy /y "%RESPALDO%" "%DESTINO%" '
                     '>> "%LOG%" 2>&1',
@@ -9313,7 +9546,7 @@ class App(_BASE_APP):
                     pass
                 registrar_evento(
                     "actualizacion",
-                    "Actualizador 1.28 lanzado sin ventana "
+                    "Actualizador 1.30 lanzado sin ventana "
                     f"(PID {proc_upd.pid}); el .bat espera a "
                     "que muera este PID y se libere su "
                     "carpeta temporal, respalda el .exe, lo "

@@ -1,0 +1,51 @@
+TRANSICIÓN «ONEDIR» — QUÉ ES Y CÓMO SE ACTIVA
+=============================================
+
+EL PROBLEMA
+Hoy el programa es UN solo archivo .exe «onefile»: cada vez que
+abre, Windows lo desempaqueta entero (como 1 GB) en una carpeta
+temporal que se llama _MEI seguida de números. Si esa carpeta
+está ocupada, lenta o el antivirus está revisando, el arranque
+falla con el error «Failed to load Python DLL». Ya pasó dos
+veces en vivo.
+
+LA CURA DE RAÍZ: «ONEDIR»
+El programa pasa a ser una CARPETA: el ChipeoClip.exe con sus
+piezas (las DLL) al lado, en la misma carpeta fija de siempre.
+Al abrir NO se desempaqueta nada: no hay carpeta _MEI, y ese
+error no puede volver a pasar. El actualizador deja de cambiar
+un archivo y pasa a cambiar el contenido de la carpeta.
+
+POR QUÉ NO SE ACTIVÓ SOLA
+La forma de construir el programa la manda un archivo de
+GitHub (.github/workflows/build-windows.yml) que Muse no
+puede cambiar desde su conexión (GitHub lo bloquea). Lo tiene
+que subir el dueño a mano, una sola vez, desde la página de
+GitHub. Toma dos minutos y Muse lo guía paso a paso.
+
+PASOS PARA ACTIVARLA (cuando el dueño esté en la computadora)
+1. En GitHub, abrir el repositorio chipeo-clip.
+2. Entrar a la carpeta .github, luego a workflows.
+3. Abrir build-windows.yml y darle a editar (el lápiz).
+4. Borrar todo su contenido y pegar el contenido del archivo
+   build-windows.yml que está en ESTA carpeta (preparado-onedir).
+5. Guardar (Commit changes).
+Con eso, la próxima versión se construye de las dos formas:
+el .exe de siempre (para que nadie se quede sin actualizar)
+y los .zip «onedir» nuevos en la misma release.
+
+DESPUÉS DE ACTIVARLA (lo hace Muse, sin tocar nada el dueño)
+- La siguiente versión del programa trae el actualizador que
+  descarga el .zip y cambia la carpeta entera, con la misma
+  cadena de seguridad de hoy (respaldo, marca de arranque,
+  reversa si algo falla, sin matar procesos vivos).
+- Cuando todos estén en onedir, se deja de construir el .exe
+  onefile y el instalador pasa a ser el de esta carpeta
+  (chipeoclip_installer_onedir.iss).
+
+MIENTRAS TANTO (ya hecho en la 1.30)
+El actualizador ya no mata un proceso vivo a mitad de
+arranque (eso era lo que producía el error al relanzar),
+espera hasta 5 minutos a que la versión nueva confirme, y
+antes de relanzar borra la carpeta _MEI vieja como prueba
+real de que quedó libre.

@@ -1,0 +1,92 @@
+# ============================================================
+# VERSIÓN PREPARADA «ONEDIR» (1.30) — TODAVÍA NO ESTÁ ACTIVA.
+# Es el build-windows.yml de siempre MÁS la construcción
+# «onedir» (carpeta con el .exe y sus DLL al lado, SIN
+# extracción a la carpeta temporal _MEI en cada arranque:
+# así desaparece de raíz el error «Failed to load Python
+# DLL»). Para activarla, el dueño sube ESTE archivo en
+# GitHub reemplazando .github/workflows/build-windows.yml
+# (ver LEEME.txt de esta carpeta). Mientras tanto, la
+# release sigue publicando el onefile de siempre, intacto,
+# y SUMA los .zip onedir para la transición.
+# ============================================================
+# NOTA (1.17, actualizada en la 1.26): este archivo publica en
+# la release "ultima" TRES archivos: el instalador, el portable
+# con nombre fijo (ChipeoClip.exe, el que usa el actualizador
+# interno) y el portable CON LA VERSIÓN EN EL NOMBRE
+# (ChipeoClip-<versión>.exe, para bajar cada versión por
+# separado sin mezclarlas). La 1.26 suma el visor Chromium
+# incrustado: pywebview (en Windows usa Edge WebView2) entra
+# con --collect-all webview, el módulo visor_web.py como
+# importación oculta y el reproductor HLS (hls.min.js) como
+# dato empaquetado.
+name: Crear el programa de Windows (.exe)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar lo necesario
+        run: |
+          pip install pyinstaller -r requirements.txt
+      - name: Preparar el logo del programa
+        run: |
+          python -c "import base64; open('logo.png','wb').write(base64.b64decode(open('logo_b64.txt').read()))"
+          python -c "from PIL import Image; Image.open('logo.png').save('logo.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+      - name: Traer FFmpeg para meterlo dentro del programa
+        run: |
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_tmp
+          $dir = Get-ChildItem ffmpeg_tmp -Directory | Select-Object -First 1
+          Copy-Item "$($dir.FullName)/bin/ffmpeg.exe" ffmpeg.exe
+          Copy-Item "$($dir.FullName)/bin/ffprobe.exe" ffprobe.exe
+      - name: Crear el .exe
+        run: |
+          pyinstaller --onefile --windowed --name ChipeoClip --icon=logo.ico --add-data "logo.png;." --add-data "logo.ico;." --add-data "ffmpeg.exe;." --add-data "ffprobe.exe;." --add-data "hls.min.js;." --collect-all yt_dlp --collect-all edge_tts --collect-all faster_whisper --collect-all ctranslate2 --collect-all webview --hidden-import visor_web --version-file version_info.txt chipeoclip.py
+      - name: Ponerle la versión al .exe portable
+        run: |
+          $version = (Get-Content version.txt).Trim()
+          Copy-Item dist/ChipeoClip.exe "dist/ChipeoClip-$version.exe"
+          echo "VERSION=$version" >> $env:GITHUB_ENV
+      - name: Crear TAMBIÉN la carpeta «onedir» y sus .zip
+        run: |
+          pyinstaller --onedir --windowed --name ChipeoClip --icon=logo.ico --add-data "logo.png;." --add-data "logo.ico;." --add-data "ffmpeg.exe;." --add-data "ffprobe.exe;." --add-data "hls.min.js;." --collect-all yt_dlp --collect-all edge_tts --collect-all faster_whisper --collect-all ctranslate2 --collect-all webview --hidden-import visor_web --version-file version_info.txt --distpath dist-onedir --workpath build-onedir chipeoclip.py
+          Compress-Archive -Path dist-onedir/ChipeoClip/* -DestinationPath "dist/ChipeoClip-${{ env.VERSION }}.zip"
+          Copy-Item "dist/ChipeoClip-${{ env.VERSION }}.zip" "dist/ChipeoClip.zip"
+      - name: Instalar Inno Setup para el instalador
+        run: |
+          choco install innosetup -y
+      - name: Crear el instalador (el usuario elige la carpeta)
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" chipeoclip_installer.iss
+      - name: Subir el .exe y el instalador como artefactos descargables
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChipeoClip-Windows
+          path: |
+            dist/ChipeoClip.exe
+            dist/ChipeoClip-${{ env.VERSION }}.exe
+            dist/ChipeoClip-Setup-${{ env.VERSION }}.exe
+      - name: Publicar en la release (instalador, portable con versión y nombre fijo)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ultima
+          name: ChipeoClip (última versión)
+          files: |
+            dist/ChipeoClip-Setup-${{ env.VERSION }}.exe
+            dist/ChipeoClip-${{ env.VERSION }}.exe
+            dist/ChipeoClip.exe
+            dist/ChipeoClip.zip
+            dist/ChipeoClip-${{ env.VERSION }}.zip
