@@ -46,9 +46,17 @@ try:
 except Exception:  # sin el módulo, se cae al comportamiento 1.17
     seguridad_pc = None
 
-VERSION = "1.24"
-URL_VERSION = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
-URL_EXE_NUEVO = "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
+VERSION = "1.26"
+# Las direcciones de actualización se pueden apuntar a
+# otro servidor con variables de entorno (lo usa la
+# PRUEBA del actualizador, que sirve la versión nueva
+# desde local; sin las variables, mandan las oficiales).
+URL_VERSION = os.environ.get(
+    "CHIPEOCLIP_URL_VERSION") or \
+    "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/version.txt"
+URL_EXE_NUEVO = os.environ.get(
+    "CHIPEOCLIP_URL_EXE") or \
+    "https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe"
 
 # Aviso legal para los USUARIOS del programa (1.17, texto exacto
 # dictado por el dueño): va en letras pequeñas al pie del área
@@ -192,6 +200,126 @@ def resumen_historial(eventos):
         "ultimo_clip": clips[-1] if clips else None,
         "ultimo_trabajo": trabajos[-1] if trabajos else None,
     }
+
+
+# ---------- Mis clips guardados (1.26, punto D) ----------
+# La misma regla de la web: los clips GUARDADOS tienen un
+# tope según la licencia activa — usuario/free 10,
+# administrador 50, dueño 100 — y se quedan 30 días. El
+# registro guarda la FICHA de cada clip (ruta, fecha, modo,
+# motivo); al pasar el tope sale la ficha más vieja (el
+# archivo sigue en su carpeta; lo que se acaba es el cupo
+# de guardados, igual que en la página).
+ARCHIVO_MIS_CLIPS = os.path.expanduser(
+    "~/ChipeoClip/mis_clips.json")
+TOPES_MIS_CLIPS = {"dueno": 100, "administrador": 50,
+                   "usuario": 10}
+DIAS_MIS_CLIPS = 30
+
+
+def rol_licencia_guardada(ruta_licencia=None):
+    """El rol de la licencia guardada en esta computadora
+    ("dueno" / "administrador" / "usuario"); sin licencia
+    guardada, "usuario" (la regla free)."""
+    ruta = ruta_licencia or ARCHIVO_LICENCIA
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            clave = f.read().split("|")[0].strip()
+        return rol_de_la_clave(_limpiar_clave(clave))
+    except Exception:
+        return "usuario"
+
+
+def tope_mis_clips(ruta_licencia=None):
+    """Cuántos clips guardados deja la licencia activa."""
+    return TOPES_MIS_CLIPS.get(
+        rol_licencia_guardada(ruta_licencia), 10)
+
+
+def cargar_mis_clips(ruta_registro=None):
+    """Las fichas de Mis clips, de la más nueva a la más
+    vieja, ya limpias: fuera las de más de 30 días y las
+    cuyo archivo ya no existe."""
+    import datetime
+    ruta = ruta_registro or ARCHIVO_MIS_CLIPS
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(datos, list):
+        return []
+    limite = datetime.datetime.now() - datetime.timedelta(
+        days=DIAS_MIS_CLIPS)
+    salida = []
+    for e in datos:
+        if not isinstance(e, dict) or not e.get("ruta"):
+            continue
+        if not os.path.isfile(e["ruta"]):
+            continue
+        try:
+            fecha = datetime.datetime.fromisoformat(
+                e.get("fecha", ""))
+        except ValueError:
+            continue
+        if fecha < limite:
+            continue
+        salida.append({"ruta": e["ruta"],
+                       "fecha": e.get("fecha", ""),
+                       "modo": e.get("modo", ""),
+                       "motivo": e.get("motivo", "")})
+    salida.sort(key=lambda e: e["fecha"], reverse=True)
+    return salida
+
+
+def _guardar_mis_clips(fichas, ruta_registro=None):
+    ruta = ruta_registro or ARCHIVO_MIS_CLIPS
+    try:
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        with open(ruta, "w", encoding="utf-8") as f:
+            json.dump(fichas, f, ensure_ascii=False, indent=1)
+    except OSError:
+        pass
+
+
+def registrar_mis_clip(ruta_clip, modo="", motivo="",
+                       ruta_registro=None,
+                       ruta_licencia=None):
+    """Anota un clip en Mis clips y aplica el tope de la
+    licencia: si se pasa, salen las fichas más viejas.
+    Devuelve (guardados, tope). Nunca tumba un trabajo."""
+    import datetime
+    try:
+        fichas = cargar_mis_clips(ruta_registro)
+        fichas = [e for e in fichas
+                  if os.path.abspath(e["ruta"])
+                  != os.path.abspath(ruta_clip)]
+        fichas.insert(0, {
+            "ruta": ruta_clip,
+            "fecha": datetime.datetime.now().isoformat(
+                timespec="seconds"),
+            "modo": modo, "motivo": motivo})
+        tope = tope_mis_clips(ruta_licencia)
+        fichas = fichas[:tope]
+        _guardar_mis_clips(fichas, ruta_registro)
+        return len(fichas), tope
+    except Exception:
+        return 0, tope_mis_clips(ruta_licencia)
+
+
+def poner_motivo_mis_clip(ruta_clip, motivo,
+                          ruta_registro=None):
+    """Actualiza el motivo de la ficha de un clip (el
+    monitor lo afina con los ojos después de cortarlo)."""
+    try:
+        fichas = cargar_mis_clips(ruta_registro)
+        for e in fichas:
+            if os.path.abspath(e["ruta"]) \
+                    == os.path.abspath(ruta_clip):
+                e["motivo"] = motivo
+        _guardar_mis_clips(fichas, ruta_registro)
+    except Exception:
+        pass
 
 
 # ---------- Panel de clientes (registro local del dueño) ----------
@@ -441,6 +569,15 @@ _COLORES_TEXTO = {"Blanco": "&HFFFFFF", "Amarillo": "&H00FFFF",
                   "Celeste": "&HF8BD38", "Rojo": "&H3C3CFF",
                   "Verde": "&H3CFF78", "Rosa": "&HB469FF",
                   "Naranja": "&H1E96FF"}
+# 1.26: el color de RESALTE del karaoke (la palabra que está
+# sonando), elegible como en la web. Valores ASS (AABBGGRR).
+_COLORES_RESALTE = {"Azul": "&HFF0000", "Amarillo": "&H00FFFF",
+                    "Rojo": "&H0000FF", "Celeste": "&HF8BD38",
+                    "Verde manzana": "&H35E6A3",
+                    "Rosado": "&HB469FF"}
+# 1.26: los encuadres del clip vertical, como en la web.
+_ENCUADRES = {"zoom": "Zoom al que habla (pantalla completa)",
+              "borroso": "Fondo borroso elegante"}
 _CAM_TAMANO_TXT = {v: k for k, v in _CAM_TAMANOS.items()}
 
 
@@ -571,6 +708,11 @@ _CONFIG_DEFECTO = {
     "texto_fuente": "La de siempre",
     "texto_tamano": "Normal",
     "texto_color": "Blanco",
+    # 1.26: color de resalte del karaoke y encuadre de los
+    # clips verticales, elegibles y guardados como en la
+    # web (ver _COLORES_RESALTE y _ENCUADRES).
+    "resalte_color": "Amarillo",
+    "encuadre": "zoom",
     "duracion_envivo": 30,
     # 1.22 (área de pago): el link de pago de PayPal del
     # dueño, configurable por él (en Clientes). Vacío hasta
@@ -674,6 +816,10 @@ def guardar_config_datos(datos, ruta_json=None):
         salida["texto_tamano"] = "Normal"
     if salida.get("texto_color") not in _COLORES_TEXTO:
         salida["texto_color"] = "Blanco"
+    if salida.get("resalte_color") not in _COLORES_RESALTE:
+        salida["resalte_color"] = "Amarillo"
+    if salida.get("encuadre") not in _ENCUADRES:
+        salida["encuadre"] = "zoom"
     try:
         salida["duracion_envivo"] = max(
             5, min(180, int(salida.get("duracion_envivo"))))
@@ -747,19 +893,32 @@ def _aplicar_inicio_con_windows(activo, iniciar_minimizado=False):
 _SAL_LICENCIA = "CHIPEOCLIP::licencia::2026"
 
 
+def _limpiar_clave(texto):
+    """La clave tal como debe compararse: sin la marca BOM
+    que el Bloc de notas de Windows mete al principio de los
+    archivos de texto, sin espacios ni saltos, en mayúsculas
+    (1.25, punto 5: con la BOM pegada, la clave del dueño se
+    leía como «\\ufeffCC-…», la firma no coincidía y la
+    licencia NO aplicaba aunque la clave era la correcta —
+    y el programa se quedaba callado, en «Sin activar»)."""
+    return "".join((texto or "").replace("\ufeff", "")
+                   .split()).upper()
+
+
 def generar_clave(serial):
     """Crea una clave de licencia para un número de serie (ej: DUENO1)."""
-    serial = serial.strip().upper()
+    serial = _limpiar_clave(serial)
     firma = hashlib.sha256(f"{_SAL_LICENCIA}::{serial}".encode()).hexdigest().upper()[:6]
     return f"CC-{serial}-{firma}"
 
 
 def clave_valida(clave):
     """Revisa que la clave tenga la firma correcta de su serie."""
-    partes = clave.strip().upper().split("-")
+    limpia = _limpiar_clave(clave)
+    partes = limpia.split("-")
     if len(partes) != 3 or partes[0] != "CC":
         return False
-    return generar_clave(partes[1]) == clave.strip().upper()
+    return generar_clave(partes[1]) == limpia
 
 
 ARCHIVO_FRUTINOVELA = os.path.expanduser("~/ChipeoClip/frutinovela.txt")
@@ -778,6 +937,99 @@ def clave_fruti_valida(clave):
     if len(partes) != 3 or partes[0] != "FN":
         return False
     return generar_clave_fruti(partes[1]) == clave.strip().upper()
+
+
+# ---------- Clave de Pollinations del usuario (1.25, punto 13) ----------
+# La IA de calidad de Fruti Novela (imágenes buenas y video IA)
+# trabaja con la cuenta GRATIS de Pollinations de CADA usuario:
+# su clave se guarda en ~/ChipeoClip/fruti_realista.json, que es
+# el archivo que fruti_engine ya lee. Los nombres de clave que
+# se escriben son EXACTAMENTE los que el motor busca:
+# «api_key» (imágenes por su cuenta, _proveedor_imagen_gen y el
+# proveedor tipo OpenAI) y «video_api_key» (video IA,
+# _config_video; también sirve de respaldo para imágenes).
+# Ninguna clave viene precargada en el programa: cada usuario
+# crea su cuenta gratis y pega la suya.
+
+ARCHIVO_FRUTI_REALISTA = os.path.expanduser(
+    "~/ChipeoClip/fruti_realista.json")
+URL_CUENTA_POLLINATIONS = "https://enter.pollinations.ai"
+URL_GEN_POLLINATIONS = "https://gen.pollinations.ai"
+
+
+def _leer_fruti_realista():
+    """Lee fruti_realista.json como dict ({} si no hay o falla)."""
+    import json
+    try:
+        with open(ARCHIVO_FRUTI_REALISTA, encoding="utf-8") as f:
+            datos = json.load(f)
+        return datos if isinstance(datos, dict) else {}
+    except Exception:
+        return {}
+
+
+def clave_pollinations_guardada():
+    """La clave de Pollinations guardada por el usuario
+    («api_key» o «video_api_key» del json). "" si no hay."""
+    datos = _leer_fruti_realista()
+    return (datos.get("api_key") or datos.get("video_api_key")
+            or "").strip()
+
+
+def guardar_clave_pollinations(clave):
+    """Guarda la clave del usuario en fruti_realista.json con
+    los nombres que fruti_engine lee («api_key» y
+    «video_api_key»), SIN borrar el resto de la configuración
+    que ya tuviera el archivo (api_url, modelos…). Devuelve
+    la ruta del archivo."""
+    import json
+    clave = (clave or "").strip()
+    if not clave:
+        raise ValueError("La clave está vacía.")
+    datos = _leer_fruti_realista()
+    datos["api_key"] = clave
+    datos["video_api_key"] = clave
+    os.makedirs(os.path.dirname(ARCHIVO_FRUTI_REALISTA),
+                exist_ok=True)
+    with open(ARCHIVO_FRUTI_REALISTA, "w", encoding="utf-8") as f:
+        json.dump(datos, f, ensure_ascii=False, indent=2)
+    return ARCHIVO_FRUTI_REALISTA
+
+
+def probar_clave_pollinations(clave, timeout=20):
+    """Comprueba una clave de Pollinations con UNA llamada
+    mínima al servicio (el saldo de la cuenta; si ese camino
+    no responde, la lista de modelos). Devuelve
+    (funciona, mensaje_en_español)."""
+    import urllib.error
+    import urllib.request
+    clave = (clave or "").strip()
+    if not clave:
+        return False, ("Primero pega tu clave en la casilla "
+                       "y después dale a «Probar clave».")
+    ultimo_error = ""
+    for ruta in ("/account/balance", "/v1/models"):
+        req = urllib.request.Request(
+            URL_GEN_POLLINATIONS + ruta,
+            headers={"Authorization": f"Bearer {clave}",
+                     "User-Agent": "ChipeoClip/1.25"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                r.read(200)
+            return True, ("¡Tu clave funciona! Tu Fruti Novela "
+                          "ya puede usar la IA de calidad.")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                return False, ("Esa clave no funciona: el "
+                               "servicio la rechazó. Cópiala "
+                               "de nuevo de tu cuenta de "
+                               "Pollinations y pégala tal cual.")
+            ultimo_error = f"el servicio respondió {e.code}"
+        except Exception:
+            ultimo_error = "no hubo conexión con el servicio"
+    return False, ("No se pudo comprobar tu clave: "
+                   f"{ultimo_error}. Revisa tu internet e "
+                   "inténtalo de nuevo.")
 
 
 # ---------- Claves con días codificados (generador del dueño, 1.13) ----------
@@ -1056,11 +1308,11 @@ def licencia_guardada_es_dueno(ruta_licencia=None):
     del dueño (clave válida con serie DUENO)."""
     ruta = ruta_licencia or ARCHIVO_LICENCIA
     try:
-        with open(ruta, encoding="utf-8") as f:
+        with open(ruta, encoding="utf-8-sig") as f:
             contenido = f.read().strip()
     except OSError:
         return False
-    clave = contenido.split("|", 1)[0].strip()
+    clave = _limpiar_clave(contenido.split("|", 1)[0])
     return bool(clave) and clave_valida(clave) \
         and es_licencia_dueno(clave)
 
@@ -1134,11 +1386,11 @@ def leer_clave_guardada(ruta_licencia=None):
     """La clave de licencia guardada en esta computadora (o '')."""
     ruta = ruta_licencia or ARCHIVO_LICENCIA
     try:
-        with open(ruta, encoding="utf-8") as f:
+        with open(ruta, encoding="utf-8-sig") as f:
             contenido = f.read().strip()
     except OSError:
         return ""
-    return contenido.split("|", 1)[0].strip()
+    return _limpiar_clave(contenido.split("|", 1)[0])
 
 
 def licencia_vencida(ruta_licencia=None, hoy=None):
@@ -1156,13 +1408,13 @@ def licencia_vencida(ruta_licencia=None, hoy=None):
     hoy = hoy or datetime.date.today()
     ruta = ruta_licencia or ARCHIVO_LICENCIA
     try:
-        with open(ruta, encoding="utf-8") as f:
+        with open(ruta, encoding="utf-8-sig") as f:
             contenido = f.read().strip()
     except OSError:
         return False
     if "|" in contenido:
         clave, fecha_txt = contenido.split("|", 1)
-        clave = clave.strip()
+        clave = _limpiar_clave(clave)
         try:
             fecha = datetime.date.fromisoformat(fecha_txt.strip())
         except ValueError:
@@ -1299,12 +1551,12 @@ def alerta_vencimiento(ruta_licencia=None, hoy=None):
     hoy = hoy or datetime.date.today()
     ruta = ruta_licencia or ARCHIVO_LICENCIA
     try:
-        with open(ruta, encoding="utf-8") as f:
+        with open(ruta, encoding="utf-8-sig") as f:
             contenido = f.read().strip()
     except OSError:
         return None
     partes = contenido.split("|")
-    clave = partes[0].strip()
+    clave = _limpiar_clave(partes[0])
     if not clave or not clave_valida(clave) or es_licencia_dueno(clave):
         return None
     try:
@@ -1610,6 +1862,17 @@ def _estado_modo_nuevo(texto=""):
             # Texto en pantalla por modo (1.16): interruptor y
             # animación propios de CADA modo.
             "texto_si": True, "texto_anim": "color",
+            # Encuadre de los clips verticales (1.26):
+            # "zoom" al que habla o "borroso" elegante;
+            # arranca de la preferencia guardada.
+            "encuadre": "zoom",
+            # Pedazos del En vivo (1.26): de cuántos
+            # minutos se baja y se presenta el en vivo
+            # (5 o 10, elegible).
+            "pedazo_min": 10,
+            # Motivo de cada clip de los resultados (1.26):
+            # ruta -> motivo (los automáticos del En vivo).
+            "motivos_resultado": {},
             # Cámara de Gamer (1.16): esquina/tamaño del
             # recorte en el video fuente, último aviso de
             # detección y resultados con miniaturas (1.16).
@@ -1974,12 +2237,17 @@ class VisorVideo:
         # SOLO los saltos que el dueño dictó: para atrás. El de
         # +30 s hacia adelante se quitó en la 1.16 ("Yo no te
         # mandé a poner eso").
+        # 1.26: en EN VIVO los de 30 s y 5 min se esconden
+        # (pedido del dueño: junto a Pausa no van; para el
+        # en vivo mandan los botones por número de abajo).
+        self.btns_salto = []
         for texto, delta in [("⏪ 30 s", -30), ("⏪ 5 min", -300),
                              ("⏪ 30 min", -1800)]:
-            tk.Button(fila, text=texto, bg=PANEL, fg=TEXTO,
-                      relief="flat",
-                      command=lambda d=delta: self._saltar(d)).pack(
-                          side="left", padx=(6, 0))
+            _bs = tk.Button(fila, text=texto, bg=PANEL, fg=TEXTO,
+                            relief="flat",
+                            command=lambda d=delta: self._saltar(d))
+            _bs.pack(side="left", padx=(6, 0))
+            self.btns_salto.append((delta, _bs))
         self.btn_vivo = tk.Button(
             fila, text="🔴 Volver al en vivo", bg=AZUL_OSCURO,
             fg="white", relief="flat", command=self._volver_al_vivo)
@@ -1990,20 +2258,28 @@ class VisorVideo:
         # Son otra cosa que los saltos de arriba: los saltos son
         # para VER para atrás; estos son para SACAR el clip.
         self.fila_vivo = tk.Frame(win, bg=BG)
-        tk.Label(self.fila_vivo, text="Sacar clip de lo que "
-                                      "ya pasó:", bg=BG, fg=SUAVE,
+        fila_nums = tk.Frame(self.fila_vivo, bg=BG)
+        fila_nums.pack(fill="x")
+        tk.Label(fila_nums, text="Sacar clip de lo que "
+                                 "ya pasó:", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 10)).pack(side="left")
         self.btns_clip_ult = []
-        for minutos in (1, 2, 5):
-            texto_btn = ("🎬 Clip último 1 min" if minutos == 1
-                         else f"🎬 Clip últimos {minutos} min")
+        # 1.26: SOLO números, como en la web — 1, 2, 3, 4,
+        # 5, 10, 30 — con el rótulo «minutos» debajo. Cada
+        # número mira ese tiempo para atrás y la IA elige
+        # el mejor sitio dentro; el clip dura los segundos
+        # elegidos en el modo.
+        for minutos in (1, 2, 3, 4, 5, 10, 30):
             b = tk.Button(
-                self.fila_vivo, text=texto_btn, bg=AZUL,
+                fila_nums, text=str(minutos), bg=AZUL,
                 fg=SOBRE_AZUL, relief="flat",
-                font=("Segoe UI", 10, "bold"),
+                font=("Segoe UI", 12, "bold"),
                 command=lambda m=minutos: self._crear_clip_ultimos(m))
-            b.pack(side="left", padx=(6, 0))
+            b.pack(side="left", padx=(4, 0), ipadx=4)
             self.btns_clip_ult.append(b)
+        tk.Label(self.fila_vivo, text="minutos para atrás",
+                 bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 8)).pack(anchor="w")
         # fila_vivo solo se empaqueta en modo en vivo (_preparar).
         fila2 = tk.Frame(win, bg=BG)
         fila2.pack(fill="x", padx=12, pady=(8, 2))
@@ -2048,24 +2324,170 @@ class VisorVideo:
                       "tramo bueno.", bg=BG, fg=SUAVE,
             font=("Segoe UI", 9))
         self.lbl_marcas.pack(anchor="w", padx=12)
+        # Visor web (1.26): la ventana Chromium incrustada
+        # (visor_web.py). Si abre, ESTA ventana se esconde
+        # y el video se ve fluido en la web interna; si no
+        # se puede, manda este visor de fotogramas.
+        self._web_vid = None
+        self._web_proc = None
+        self._web_cola = None
+        self._web_activo = False
         self._preparar()
         self._bucle()
+
+    # ---------- Visor web Chromium (1.26) ----------
+    def _intentar_visor_web(self, es_vivo, archivo=None):
+        """Intenta abrir la ventana Chromium del visor.
+        En vivo: la página reproduce los PEDAZOS locales
+        que el monitor va cerrando (la arquitectura que
+        aprobó el dueño: fluido porque es archivo, con el
+        retraso del pedazo). Archivo: el video se sirve
+        local y se ve fluido igual. True si la ventana
+        quedó lanzada (la de Tk se esconde); si el motor
+        no está o el proceso muere al abrir, se cae al
+        visor de fotogramas de siempre."""
+        try:
+            import visor_web
+            if not visor_web.disponible():
+                return False
+            vid = f"v{id(self)}"
+            self._web_vid = vid
+            ped_min = int(self.est.get("pedazo_min", 10) or 10)
+            if es_vivo:
+                self._web_cola = visor_web.registrar_visor(
+                    vid, fuente={"tipo": "pedazos",
+                                 "en_vivo": True},
+                    pedazo_min=ped_min)
+            else:
+                self._web_cola = visor_web.registrar_visor(
+                    vid, archivo=archivo)
+                visor_web.poner_fuente(vid, {
+                    "tipo": "archivo",
+                    "src": f"/media?id={vid}",
+                    "en_vivo": False})
+            titulo = "ChipeoClip · " + self._NOMBRES.get(
+                self.modo, "Visor")
+            self._web_proc = visor_web.lanzar_ventana(
+                vid, titulo)
+            self._web_activo = True
+            self._web_inicio = time.monotonic()
+            self.win.withdraw()
+            self.win.after(1800, self._web_chequeo)
+            return True
+        except Exception:
+            self._web_activo = False
+            self._web_proc = None
+            return False
+
+    def _web_chequeo(self):
+        """Si el proceso del visor web murió al abrir (sin
+        WebView2, por ejemplo), se vuelve al visor de
+        fotogramas: la ventana de Tk reaparece tal cual."""
+        if self.cerrado or not self._web_activo:
+            return
+        if self._web_proc is not None \
+                and self._web_proc.poll() is not None:
+            self._web_activo = False
+            self._web_proc = None
+            try:
+                import visor_web
+                visor_web.desregistrar_visor(self._web_vid)
+            except Exception:
+                pass
+            try:
+                self.win.deiconify()
+            except Exception:
+                pass
+
+    def _drenar_web(self):
+        """Aplica lo que la página del visor web pidió
+        (botones por número, detener) y le devuelve el
+        estado vivo. Corre en el bucle, en el hilo de la
+        ventana."""
+        if not self._web_activo:
+            return
+        if self._web_proc is not None \
+                and self._web_proc.poll() is not None:
+            if time.monotonic() - getattr(
+                    self, "_web_inicio", 0) < 2.5:
+                # Murió AL ABRIR (el motor no está en esta
+                # computadora): caída al visor de
+                # fotogramas, NO cierre.
+                self._web_activo = False
+                self._web_proc = None
+                try:
+                    import visor_web
+                    visor_web.desregistrar_visor(
+                        self._web_vid)
+                except Exception:
+                    pass
+                try:
+                    self.win.deiconify()
+                except Exception:
+                    pass
+                return
+            # El dueño cerró la ventana web: el visor se
+            # cierra (el monitor del en vivo NO se detiene).
+            self.cerrar()
+            return
+        try:
+            import visor_web
+            while self._web_cola is not None:
+                try:
+                    accion, datos = self._web_cola.get_nowait()
+                except queue.Empty:
+                    break
+                if accion == "clip_ultimos":
+                    self._crear_clip_ultimos(
+                        int(datos.get("minutos", 1)))
+                elif accion == "detener":
+                    self._detener_en_vivo()
+            visor_web.poner_estado(
+                self._web_vid,
+                self.lbl_estado.cget("text"),
+                clips=len(self.est.get("clips_live") or []))
+        except Exception:
+            pass
 
     # ---------- Preparación según la fuente del modo ----------
     def _preparar(self):
         app = self.app
         if getattr(self, "fuente_directa", None):
+            # Ver un clip terminado: primero la ventana
+            # Chromium (fluida); si no abre, el visor de
+            # fotogramas de siempre.
+            if self._intentar_visor_web(
+                    False, archivo=self.fuente_directa):
+                self.fuente = self.fuente_directa
+                return
             self._adoptar_archivo(self.fuente_directa)
             return
         tipo, fuente = app._fuente_para_visor(self.modo)
         if self.modo == "envivo" and fuente:
             self.es_vivo = True
             self.fuente = fuente
+            # 1.25: el área de imagen NUNCA abre como una
+            # ventana en blanco: desde el primer segundo dice
+            # qué está pasando, en grande, dentro de la misma
+            # imagen (el dueño reportó «Ver en En vivo me abre
+            # una pestaña aparte sin imagen, en blanco»: era
+            # esta ventana esperando sin decir nada en el área
+            # grande mientras el en vivo conectaba).
+            self.lbl_img.config(
+                text="🔴 Conectando con el en vivo…\n"
+                     "La imagen aparece aquí mismo en unos "
+                     "segundos.")
             salida = os.path.join(app._carpeta_clips(), "envivo")
             self.buffer_dir = os.path.join(salida, "_buffer_en_vivo")
             self.btn_vivo.pack(side="left", padx=(6, 0))
             self.btn_detener.pack(side="left", padx=(8, 0))
             self.fila_vivo.pack(fill="x", padx=12, pady=(8, 0))
+            # 1.26: junto a Pausa NO van los saltos de 30 s
+            # ni de 5 min en el en vivo (pedido del dueño);
+            # queda el de 30 min y mandan los números.
+            for delta_s, btn_s in self.btns_salto:
+                if delta_s in (-30, -300):
+                    btn_s.pack_forget()
             error = app._arrancar_monitor_en_vivo(fuente)
             if error:
                 self.lbl_estado.config(text=error)
@@ -2075,6 +2497,11 @@ class VisorVideo:
                     text="Mirando el en vivo. Cuando pase algo "
                          "emocionante, echa para atrás con los "
                          "botones y crea el clip desde ahí.")
+            # 1.26: la ventana Chromium reproduce los
+            # pedazos que el monitor va cerrando. El
+            # análisis (IA, clips, letras) corre por debajo
+            # igual que siempre; esto es solo la ventana.
+            self._intentar_visor_web(True)
             return
         if tipo == "archivo" and fuente:
             self._adoptar_archivo(fuente)
@@ -2126,14 +2553,24 @@ class VisorVideo:
         carpeta = os.path.join(
             self.app._carpeta_descargas(), self.modo)
 
+        _ultimo_pct_ver = [-1]
+
         def progreso(v):
             # 1.20: el progreso va por la cola; el hilo de la
             # descarga NUNCA toca la ventana directamente.
-            if not self.cerrado:
+            # 1.25 (punto 10): el % baja de 1 en 1 también
+            # aquí: si el motor reporta un salto (5 → 23), se
+            # encolan todos los enteros del medio.
+            if self.cerrado:
+                return
+            v = max(0, min(100, int(v)))
+            for x in range(_ultimo_pct_ver[0] + 1, v + 1):
                 self._cola_ui.put(
                     ("descarga_progreso",
                      f"Bajando el video para verlo aquí… "
-                     f"{int(v)}%"))
+                     f"{x}%"))
+            if v > _ultimo_pct_ver[0]:
+                _ultimo_pct_ver[0] = v
 
         def trabajo():
             try:
@@ -2417,6 +2854,20 @@ class VisorVideo:
             return
         crudo = self.est.get("live_estado") or ""
         van = int(time.monotonic() - self._t_apertura)
+        # 1.25: también en los primeros segundos el aviso va
+        # DENTRO del área de imagen (antes solo cambiaba la
+        # letra chiquita de estado y el área grande quedaba
+        # con un «Cargando…» que se leía como ventana en
+        # blanco).
+        if van < 25:
+            if crudo.startswith("Viendo"):
+                self.lbl_img.config(
+                    text="🔴 Ya conectado.\nEsperando la "
+                         f"primera imagen (van {van} s)…")
+            elif crudo:
+                self.lbl_img.config(
+                    text="🔴 " + (crudo if crudo.endswith("…")
+                                  else crudo + "…"))
         if van >= 25:
             # Espera LARGA (1.20): nada de «Cargando…» eterno
             # sin explicación. Se dice el motivo que se puede
@@ -2465,7 +2916,51 @@ class VisorVideo:
                 return
             tipo = evento[0]
             try:
-                if tipo == "frame":
+                if tipo == "pedazo":
+                    # 1.26: el monitor cerró un pedazo del
+                    # en vivo: la página del visor web lo
+                    # ofrece al momento y el estado dice la
+                    # verdad (pedazo listo, con su retraso).
+                    _t, numero_p, ruta_p, dur_p = evento
+                    if self._web_activo and self._web_vid:
+                        try:
+                            import visor_web
+                            visor_web.poner_pedazo(
+                                self._web_vid, numero_p, ruta_p)
+                            # El mapa se resincroniza con
+                            # el disco: el buffer rodante
+                            # borra los pedazos viejos y la
+                            # página deja de ofrecerlos.
+                            dir_ped = os.path.join(
+                                os.path.dirname(
+                                    self.buffer_dir or ""),
+                                "_pedazos")
+                            mapa_p = {}
+                            if os.path.isdir(dir_ped):
+                                for n_p in os.listdir(dir_ped):
+                                    if n_p.startswith(
+                                            "pedazo_") \
+                                            and n_p.endswith(
+                                                ".mp4"):
+                                        try:
+                                            mapa_p[int(
+                                                n_p[7:10])] \
+                                                = os.path.join(
+                                                    dir_ped, n_p)
+                                        except ValueError:
+                                            pass
+                            if mapa_p:
+                                visor_web.poner_pedazos(
+                                    self._web_vid, mapa_p)
+                        except Exception:
+                            pass
+                    self.lbl_estado.config(
+                        text=f"Pedazo {numero_p} listo "
+                             f"({dur_p / 60.0:.0f} min): se está "
+                             f"viendo con el retraso del "
+                             f"pedazo. Los clips salen de este "
+                             f"material.")
+                elif tipo == "frame":
                     _t, gen, error = evento
                     if gen == self._frame_gen:
                         self._mostrar_frame(error)
@@ -2528,6 +3023,18 @@ class VisorVideo:
         if self.cerrado:
             return
         self._drenar_cola_ui()
+        if self._web_activo:
+            # La ventana Chromium manda: no se extraen
+            # fotogramas (para eso está el motor web); solo
+            # se atienden sus botones y su estado.
+            self._drenar_web()
+            if self.cerrado:
+                return
+            try:
+                self._tick_id = self.win.after(400, self._bucle)
+            except Exception:
+                self._tick_id = None
+            return
         # Vigilante anti-cuelgue (1.20): si un pedido de
         # frame lleva más de 20 s sin volver (un proceso
         # pegado), se da por perdido y se pide otro; el
@@ -2791,7 +3298,8 @@ class VisorVideo:
                 watermark_image=est["marca"],
                 watermark_frac=est.get("marca_frac", 0.20),
                 calidad=est["calidad"],
-                patrocinio=patrocinio_activo_para_clips())
+                patrocinio=patrocinio_activo_para_clips(),
+                encuadre=est.get("encuadre", "zoom"))
         subs, anim = self._subs_del_modo()
         return clip_engine.make_clip_desde(
             self.fuente, salida, max(0.0, self.reloj - 15),
@@ -2801,14 +3309,18 @@ class VisorVideo:
             watermark_frac=est.get("marca_frac", 0.20),
             calidad=est["calidad"],
             patrocinio=patrocinio_activo_para_clips(),
-            subtitle_file=subs, animacion_sub=anim)
+            subtitle_file=subs, animacion_sub=anim,
+            encuadre=est.get("encuadre", "zoom"))
 
     def _clip_ultimos_sync(self, minutos):
-        """Arma el clip de los últimos `minutos` minutos del
-        buffer rodante, hasta el borde en vivo de este momento
-        (síncrono; lo usa el hilo del botón y las pruebas). Si el
-        buffer aún no acumuló tanto, el clip sale con lo que
-        haya. Devuelve (ruta, segundos_reales_del_clip)."""
+        """El botón por número (1.26): mira `minutos` minutos
+        para atrás dentro del material bajado y saca el clip
+        de la duración ELEGIDA en el modo (los segundos del
+        selector), con la IA eligiendo el mejor sitio de
+        ese tramo (personas, movimiento, energía) — no el
+        centro a ciegas ni todo el tramo. Si el buffer aún
+        no acumuló tanto, trabaja con lo que haya. Devuelve
+        (ruta, segundos_de_ventana_que_habia)."""
         info = clip_engine.info_buffer_en_vivo(self.buffer_dir)
         total = info["total"]
         if total <= 0:
@@ -2817,16 +3329,26 @@ class VisorVideo:
                 "espera unos segundos y prueba de nuevo.")
         est = self.est
         salida = os.path.join(self.app._carpeta_clips(), self.modo)
+        ventana = min(float(minutos) * 60, total)
+        duracion = max(5, int(est.get("duracion", 30)))
+        if ventana > duracion:
+            mejor = clip_engine.mejor_posicion_buffer(
+                self.buffer_dir, ventana, duracion)
+            posicion = (total - ventana) + mejor
+        else:
+            posicion = total
+            duracion = max(5, int(min(duracion, ventana)))
         ruta = clip_engine.clip_desde_buffer(
-            self.buffer_dir, total, clip_seconds=int(minutos) * 60,
+            self.buffer_dir, posicion, clip_seconds=duracion,
             # 1.22 (puntos A e I): el clip de «jalar pa'
             # atrás» sale VERTICAL siempre.
             out_dir=salida, vertical=True,
             watermark_image=est["marca"],
             watermark_frac=est.get("marca_frac", 0.20),
             calidad=est["calidad"],
-            patrocinio=patrocinio_activo_para_clips())
-        return ruta, min(float(minutos) * 60, total)
+            patrocinio=patrocinio_activo_para_clips(),
+            encuadre=est.get("encuadre", "zoom"))
+        return ruta, ventana
 
     def _crear_clip_ultimos(self, minutos):
         """Botones 'Clip último(s) N min' del visor en vivo: el
@@ -3128,6 +3650,20 @@ class VisorVideo:
         """Cierra el visor. NO detiene el monitor del en vivo:
         el en vivo sigue mirando y sacando clips por su cuenta."""
         self.cerrado = True
+        # 1.26: la ventana Chromium se cierra con el visor.
+        if getattr(self, "_web_proc", None) is not None:
+            try:
+                self._web_proc.terminate()
+            except Exception:
+                pass
+            self._web_proc = None
+        if getattr(self, "_web_vid", None):
+            try:
+                import visor_web
+                visor_web.desregistrar_visor(self._web_vid)
+            except Exception:
+                pass
+        self._web_activo = False
         self._audio_parar()
         try:
             os.remove(self._audio_wav)
@@ -3284,8 +3820,12 @@ class App(tk.Tk):
         self.lic_vence = tk.Label(lic, text="", bg=LIC_BG, fg=SUAVE,
                                   font=("Segoe UI", 9))
         self.lic_vence.pack(anchor="w", padx=10)
+        # La clave se VE mientras se escribe o se pega
+        # (1.25, punto 5): con los puntitos de antes el
+        # dueño no veía si la pegó bien o con un error, y
+        # «la licencia no le entraba» sin saber por qué.
         self.clave = tk.Entry(lic, bg=BG, fg=TEXTO, insertbackground=TEXTO,
-                              relief="flat", show="•")
+                              relief="flat")
         self.clave.pack(fill="x", padx=10, pady=(4, 2))
         tk.Button(lic, text="Activar", bg=AZUL_OSCURO, fg="white",
                   relief="flat", command=self._activar).pack(fill="x", padx=10, pady=(0, 4))
@@ -3312,6 +3852,25 @@ class App(tk.Tk):
                  font=("Segoe UI", 9)).pack(side="left", padx=(10, 0))
         tk.Label(fila_social, text="· Pronto", bg=LIC_BG, fg=SUAVE,
                  font=("Segoe UI", 8)).pack(side="left", padx=(6, 0))
+        # Estado de la IA, SIEMPRE visible (1.25, punto 4):
+        # el dueño decía «la IA no está funcionando» y el
+        # programa no le contestaba nada: la IA se usaba por
+        # dentro, en silencio, y si una librería faltaba
+        # nadie se enteraba. Ahora la barra lateral dice si
+        # la IA está activa (ojos y oídos) o qué pieza falta
+        # y por qué. La revisión corre en un hilo (importar
+        # las librerías tarda) y el texto lo pinta el reloj
+        # principal, como todo lo demás.
+        tk.Label(lic, text="Inteligencia artificial",
+                 bg=LIC_BG, fg=AZUL, font=("Segoe UI", 10, "bold")
+                 ).pack(anchor="w", padx=10, pady=(2, 0))
+        self.lbl_ia_estado = tk.Label(
+            lic, text="🧠 Revisando la IA…", bg=LIC_BG, fg=SUAVE,
+            font=("Segoe UI", 9), wraplength=170, justify="left")
+        self.lbl_ia_estado.pack(anchor="w", padx=10, pady=(0, 8))
+        self._ia_texto_pendiente = None
+        threading.Thread(target=self._ia_revisar_hilo,
+                         daemon=True).start()
         # Contenedor con scroll de la columna: ocupa el espacio
         # que queda encima del panel de Licencia.
         cont_menu = tk.Frame(side, bg=PANEL)
@@ -3389,6 +3948,7 @@ class App(tk.Tk):
         # scroll, justo encima del panel de Licencia) y SOLO
         # existe para el dueño.
         self.boton_clientes = None
+        self.boton_panel = None
         self._refrescar_boton_clientes()
 
         # ---------- Area principal (CON SCROLL, 1.15) ----------
@@ -3571,7 +4131,7 @@ class App(tk.Tk):
         # número, manda ese número.
         _combo_opciones(
             g1, self.duracion,
-            [("20s", 20), ("30s", 30), ("40s", 40), ("60s", 60)],
+            [("15s", 15), ("30s", 30), ("60s", 60), ("90s", 90)],
             width=6, font=("Segoe UI", 11),
             formato_libre=lambda v: f"{v}s").pack(side="left", padx=3)
         tk.Label(g1, text="Cantidad:", bg=BG, fg=SUAVE,
@@ -3609,7 +4169,26 @@ class App(tk.Tk):
             [("Máxima", "maxima"), ("Alta", "alta"),
              ("Media", "media")],
             width=9, font=("Segoe UI", 11)).pack(side="left", padx=2)
-        self._grupos_fila2 = [g1, g2, g3]
+        # Encuadre de los clips VERTICALES (1.26), como en
+        # la web: zoom al que habla llenando la pantalla, o
+        # el fondo borroso elegante. Preferencia de toda la
+        # app, guardada en la configuración.
+        g4 = tk.Frame(fila2, bg=BG)
+        g4.pack(side="left", padx=(14, 0))
+        tk.Label(g4, text="Encuadre:", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 11)).pack(side="left")
+        self.encuadre = tk.StringVar(
+            value=self.config_datos.get("encuadre", "zoom"))
+        if self.encuadre.get() not in _ENCUADRES:
+            self.encuadre.set("zoom")
+        _combo_opciones(
+            g4, self.encuadre,
+            [("Zoom al que habla (pantalla completa)", "zoom"),
+             ("Fondo borroso elegante", "borroso")],
+            width=37, font=("Segoe UI", 11),
+            command=lambda _v=None: self._encuadre_cambio()
+        ).pack(side="left", padx=2)
+        self._grupos_fila2 = [g1, g2, g3, g4]
 
         self.fila_gamer = tk.Frame(main, bg=BG)
         tk.Label(self.fila_gamer, text="Modo Gamer · ¿Dónde va la cámara?:", bg=BG, fg=SUAVE,
@@ -3654,6 +4233,30 @@ class App(tk.Tk):
         self.cam_info_lbl = tk.Label(
             main, text="", bg=BG, fg="#facc15",
             font=("Segoe UI", 10), wraplength=760, justify="left")
+
+        # Pedazos del En vivo (1.26): el en vivo se baja en
+        # pedazos de 5 o 10 minutos; cada pedazo cerrado se
+        # VE dentro del programa como un video normal
+        # (fluido) y de ese material salen los clips. El
+        # retraso es el del pedazo: lo eligió el dueño.
+        self.fila_envivo = tk.Frame(main, bg=BG)
+        tk.Label(self.fila_envivo,
+                 text="El en vivo se baja en pedazos de:",
+                 bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 11)).pack(side="left")
+        self.pedazo_min = tk.IntVar(value=10)
+        _combo_opciones(
+            self.fila_envivo, self.pedazo_min,
+            [("5 minutos", 5), ("10 minutos", 10)],
+            width=12, font=("Segoe UI", 11),
+            formato_libre=lambda v: f"{v} minutos").pack(
+                side="left", padx=3)
+        tk.Label(self.fila_envivo,
+                 text="cada pedazo se ve dentro del programa "
+                      "y de ahí salen los clips",
+                 bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 10)).pack(side="left",
+                                              padx=(8, 0))
 
         self.fila_podcast = tk.Frame(main, bg=BG)
         tk.Label(self.fila_podcast, text="Modo Podcast · Ángulo:", bg=BG,
@@ -3812,7 +4415,28 @@ class App(tk.Tk):
         combo_color.pack(side="left", padx=3)
         combo_color.bind("<<ComboboxSelected>>",
                          lambda e: self._texto_estilo_cambio())
-        self._grupos_texto = [g_texto1, g_texto2, g_texto3]
+        # Resalte del karaoke (1.26): el color de la
+        # palabra que está SONANDO, elegible como en la
+        # web y guardado como preferencia.
+        g_texto4 = tk.Frame(self.fila_texto, bg=BG)
+        g_texto4.pack(side="left", padx=(14, 0))
+        tk.Label(g_texto4, text="Resalte:", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 11)).pack(side="left")
+        self.resalte_color = tk.StringVar(
+            value=self.config_datos.get("resalte_color",
+                                        "Amarillo"))
+        if self.resalte_color.get() not in _COLORES_RESALTE:
+            self.resalte_color.set("Amarillo")
+        combo_resalte = ttk.Combobox(
+            g_texto4, textvariable=self.resalte_color,
+            state="readonly", width=13,
+            values=list(_COLORES_RESALTE.keys()))
+        combo_resalte.pack(side="left", padx=3)
+        combo_resalte.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self._texto_estilo_cambio())
+        self._grupos_texto = [g_texto1, g_texto2, g_texto3,
+                              g_texto4]
         self.fila_texto.pack_forget()
         # El estilo guardado se aplica al motor desde ya.
         self._texto_estilo_cambio(guardar=False)
@@ -3838,6 +4462,9 @@ class App(tk.Tk):
         self.panel_resultados = tk.Frame(main, bg=BG)
         self.panel_resultados.pack(fill="x", pady=(0, 6))
         self._thumbs_refs = []
+        # Cola hilo→ventana de las miniaturas (1.25): la
+        # drena _vista_tick; ver _cargar_thumb.
+        self._thumbs_cola = queue.Queue()
 
         fila_crear = tk.Frame(main, bg=BG)
         fila_crear.pack(fill="x", pady=10)
@@ -3914,6 +4541,10 @@ class App(tk.Tk):
             "buffer_dir": None, "reloj": 0.0, "duracion": 0.0,
             "ultimo": None, "extrayendo": False, "foto": None,
             "png": os.path.join(self.carpeta_base, "_vista.png"),
+            # Canal de frames de la vista previa (1.25,
+            # punto 3): ver _vista_pipe_iniciar.
+            "pipe_dir": None, "pipe_proc": None,
+            "pipe_idx": -1, "pipe_fps": 15, "pipe_clave": None,
         }
         # Cola hilo→pantalla de la vista previa (1.20): el
         # hilo que extrae el frame NO llama self.after (eso
@@ -3974,6 +4605,41 @@ class App(tk.Tk):
                     ruta_mini, titulo_mini, link_mini)
             except Exception:
                 pass
+        # Estado de la IA (1.25, punto 4): el hilo de
+        # revisión deja el texto y aquí se pinta en la
+        # barra lateral, una sola vez por cambio.
+        if getattr(self, "_ia_texto_pendiente", None) is not None \
+                and getattr(self, "lbl_ia_estado", None) is not None:
+            try:
+                self.lbl_ia_estado.config(
+                    text=self._ia_texto_pendiente)
+            except Exception:
+                pass
+            self._ia_texto_pendiente = None
+        # Miniaturas de resultados y de Mis clips (1.25):
+        # el hilo extrae el frame y lo deja en la cola; la
+        # foto se crea y se pone AQUÍ, en el hilo de la
+        # ventana. Antes el hilo llamaba self.after y si eso
+        # fallaba la tarjeta se quedaba con «…» para siempre,
+        # sin imagen (la misma familia de falla que la 1.20
+        # corrigió en la vista previa).
+        while True:
+            try:
+                lbl_t, png_t, grande_t = \
+                    self._thumbs_cola.get_nowait()
+            except Exception:
+                break
+            try:
+                from PIL import Image, ImageTk
+                with Image.open(png_t) as im:
+                    im = im.convert("RGB")
+                    im.thumbnail((360, 540) if grande_t
+                                 else (144, 81))
+                    foto_t = ImageTk.PhotoImage(im)
+                self._thumbs_refs.append(foto_t)
+                lbl_t.config(image=foto_t, text="")
+            except Exception:
+                pass
         if llegaron:
             try:
                 self._vista_mostrar(error_vista)
@@ -4001,7 +4667,11 @@ class App(tk.Tk):
         except Exception:
             pass
         try:
-            self.after(200, self._vista_tick)
+            # 100 ms (1.25, punto 3): el reloj de la ventana
+            # también marca el paso de la vista previa; a
+            # 200 ms la previa solo podía pintar 5 veces por
+            # segundo aunque el canal trajera 15 frames.
+            self.after(100, self._vista_tick)
         except Exception:
             pass
 
@@ -4046,6 +4716,9 @@ class App(tk.Tk):
             v["duracion"] = 0.0
             v["mini_para"] = None
             v["mini_png"] = None
+            # La fuente cambió: el canal de frames viejo ya
+            # no sirve (el de la fuente nueva arranca abajo).
+            self._vista_pipe_detener()
             if fuente:
                 try:
                     v["duracion"] = \
@@ -4075,7 +4748,18 @@ class App(tk.Tk):
             v["reloj"] += dt
             if v["duracion"] > 0 and v["reloj"] >= v["duracion"]:
                 v["reloj"] = 0.0
-            self._vista_pedir_frame()
+            # Canal continuo de frames (1.25, punto 3):
+            # antes la previa sacaba UN frame por llamada a
+            # ffmpeg — entre arrancar el proceso, buscar y
+            # decodificar, salían 2-4 imágenes por segundo y
+            # el video se veía «pausado, trabado, lento»,
+            # como se quejó el dueño en cada prueba. Ahora
+            # un solo ffmpeg decodifica el video entero a
+            # 15 fps en una carpeta y la previa solo pinta
+            # el frame que toca: se ve fluido, como video.
+            if v.get("pipe_clave") != clave:
+                self._vista_pipe_iniciar(fuente, clave)
+            self._vista_pintar_pipe()
 
     def _vista_pedir_miniatura(self, link):
         """Trae la miniatura del link pegado (sin bajar el
@@ -4138,6 +4822,93 @@ class App(tk.Tk):
             if self._vista_lbl.cget("text") != texto:
                 self._vista_lbl.config(image="", text=texto)
                 self._vista["foto"] = None
+        except Exception:
+            pass
+
+    def _vista_pipe_detener(self):
+        """Para el canal de frames de la vista previa y
+        borra su carpeta (1.25, punto 3)."""
+        v = self._vista
+        proc = v.get("pipe_proc")
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            v["pipe_proc"] = None
+        if v.get("pipe_dir"):
+            import shutil
+            shutil.rmtree(v["pipe_dir"], ignore_errors=True)
+            v["pipe_dir"] = None
+        v["pipe_idx"] = -1
+        v["pipe_clave"] = None
+
+    def _vista_pipe_iniciar(self, fuente, clave):
+        """Arranca el canal continuo de frames de la vista
+        previa (1.25, punto 3): UN solo ffmpeg decodifica
+        el video a 15 fps como JPG sueltos en una carpeta
+        temporal, con la gráfica si la hay. Es el mismo
+        sistema del visor grande, que sí se ve fluido."""
+        self._vista_pipe_detener()
+        v = self._vista
+        import tempfile
+        try:
+            v["pipe_dir"] = tempfile.mkdtemp(
+                prefix="chipeo_vista_")
+            patron = os.path.join(v["pipe_dir"], "f_%06d.jpg")
+            hw = []
+            try:
+                hw = clip_engine.args_decodificador_gpu()
+            except Exception:
+                hw = []
+            cmd = [clip_engine.FFMPEG, "-y", "-v", "error"] \
+                + hw + [
+                   "-i", fuente,
+                   "-vf", f"fps={v['pipe_fps']},"
+                          f"scale={self._vista_ancho}:-2,setsar=1",
+                   "-q:v", "5", "-t", "1800", patron]
+            v["pipe_proc"] = clip_engine._popen_registrado(
+                cmd, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL)
+            v["pipe_clave"] = clave
+            v["pipe_idx"] = -1
+        except Exception:
+            v["pipe_dir"] = None
+            v["pipe_proc"] = None
+
+    def _vista_pintar_pipe(self):
+        """Pinta en la vista previa el frame del canal que
+        toca según el reloj (1.25, punto 3). Si el
+        extractor todavía no llega a ese frame, se queda el
+        actual y se pinta en el próximo tick."""
+        v = self._vista
+        if not v.get("pipe_dir"):
+            return
+        idx = int(v["reloj"] * v["pipe_fps"])
+        if idx == v["pipe_idx"]:
+            return
+        ruta = os.path.join(v["pipe_dir"],
+                            f"f_{idx + 1:06d}.jpg")
+        if not os.path.isfile(ruta):
+            return
+        try:
+            from PIL import Image, ImageTk
+            with Image.open(ruta) as im:
+                if im.mode != "RGB":
+                    im = im.convert("RGB")
+                foto = v.get("foto")
+                if foto is not None \
+                        and foto.width() == im.width \
+                        and foto.height() == im.height:
+                    foto.paste(im)
+                else:
+                    v["foto"] = ImageTk.PhotoImage(im)
+            self._vista_lbl.config(image=v["foto"], text="")
+            v["pipe_idx"] = idx
         except Exception:
             pass
 
@@ -4433,6 +5204,34 @@ class App(tk.Tk):
             pass
         return None
 
+    def _img_menu_activo(self):
+        """El degradado del apartado seleccionado (1.26):
+        azul intenso #1d4ed8 que entra a verde manzana
+        #a3e635 solo en el último tramo (el texto blanco
+        se sigue leyendo). Se crea una vez con PIL; si PIL
+        no está, None y manda el color plano de siempre."""
+        img = getattr(self, "_img_menu", None)
+        if img is not None:
+            return img
+        try:
+            from PIL import Image, ImageTk
+            ancho, alto = 196, 30
+            im = Image.new("RGB", (ancho, alto))
+            px = im.load()
+            c1 = (0x1D, 0x4E, 0xD8)
+            c2 = (0xA3, 0xE6, 0x35)
+            for x in range(ancho):
+                t = max(0.0, (x / ancho - 0.55) / 0.45)
+                r = int(c1[0] + (c2[0] - c1[0]) * t)
+                g = int(c1[1] + (c2[1] - c1[1]) * t)
+                b_ = int(c1[2] + (c2[2] - c1[2]) * t)
+                for y in range(alto):
+                    px[x, y] = (r, g, b_)
+            self._img_menu = ImageTk.PhotoImage(im)
+        except Exception:
+            self._img_menu = None
+        return self._img_menu
+
     def _cambiar_modo(self, modo):
         # 1.24 (punto F): si el panel de Fruti Novela está
         # ocupando el área principal y se va a OTRO sitio, el
@@ -4482,6 +5281,9 @@ class App(tk.Tk):
         if modo == "clientes":
             self._abrir_clientes()
             return
+        if modo == "panel":
+            self._abrir_panel_dueno()
+            return
         if modo == "patrocinios":
             self._abrir_patrocinios()
             return
@@ -4508,6 +5310,10 @@ class App(tk.Tk):
         # quedó la última vez que se vio.
         self._guardar_estado_modo(self.modo)
         self.modo = modo
+        # 1.26 (punto E): el panel del dueño cuenta los
+        # apartados que se abren.
+        if modo in MODOS_TRABAJO:
+            registrar_evento("apartado_abierto", modo)
         if modo in MODOS_TRABAJO:
             self._aplicar_estado_modo_ui(modo)
         for m, b in self.botones_modo.items():
@@ -4516,9 +5322,24 @@ class App(tk.Tk):
                 # no se apaga visualmente al cambiar de modo.
                 b.config(bg=AZUL if self.con_subtitulos else PANEL,
                          fg=SOBRE_AZUL if self.con_subtitulos else SUAVE)
+            elif m == modo:
+                # 1.26 (punto A): el apartado seleccionado
+                # se resalta como en la WEB — degradado de
+                # azul intenso a verde manzana, SOLO en el
+                # menú (en los clips no va ningún aro).
+                img = self._img_menu_activo()
+                if img is not None:
+                    b.config(image=img, compound="center",
+                             bg="#1d4ed8", fg="white")
+                else:
+                    b.config(bg=AZUL, fg=SOBRE_AZUL)
             else:
-                b.config(bg=AZUL if m == modo else PANEL,
-                         fg=SOBRE_AZUL if m == modo else SUAVE)
+                b.config(image="", bg=PANEL, fg=SUAVE)
+        if modo == "envivo":
+            self.fila_envivo.pack(fill="x", pady=6,
+                                  before=self.estado)
+        else:
+            self.fila_envivo.pack_forget()
         if modo == "gamer":
             self.fila_gamer.pack(fill="x", pady=6, before=self.estado)
             self.fila_gamer2.pack(fill="x", pady=(0, 2),
@@ -4557,9 +5378,11 @@ class App(tk.Tk):
         if modo == "envivo":
             self.estado.config(
                 text="Modo En vivo: pega el link de la transmisión y dale VER EN VIVO. "
-                     "Se VE en vivo sin bajarlo completo y va sacando clips sobre la "
-                     "marcha, dure lo que dure. Con el botón chiquito de al lado "
-                     "creas (o detienes) los clips automáticos sin abrir el visor.")
+                     "El programa baja el en vivo en pedazos de 5 o 10 minutos; "
+                     "cada pedazo cerrado se VE dentro del programa, fluido, y de "
+                     "ese material van saliendo los clips automáticos con sus "
+                     "letras. Con el botón chiquito de al lado creas (o detienes) "
+                     "los clips automáticos sin abrir el visor.")
         elif modo == "podcast":
             # La orientación NO se fuerza: manda la que el usuario
             # eligió (Vertical · Redes sociales / Para YouTube
@@ -4643,10 +5466,18 @@ class App(tk.Tk):
         est = self._estado_modo("envivo")
         hilo = est.get("hilo")
         corriendo = hilo is not None and hilo.is_alive()
+        # 1.26: el botón es el INTERRUPTOR de los clips
+        # automáticos y lleva el CONTADOR de los que van
+        # saliendo, como en la web.
+        n_auto = len(est.get("clips_live") or [])
         try:
-            self.btn_clips_auto.config(
-                text="⏹ Detener clips automáticos" if corriendo
-                else "🎬 Crear clips automáticos")
+            if corriendo:
+                self.btn_clips_auto.config(
+                    text=f"⏹ Detener clips automáticos "
+                         f"· {n_auto} creados")
+            else:
+                self.btn_clips_auto.config(
+                    text="🎬 Clips automáticos: crear")
         except Exception:
             pass
 
@@ -4663,7 +5494,10 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         win.title("Mis clips")
         win.configure(bg=BG)
-        win.geometry("560x520")
+        # 1.25 (resto del punto 8): ventana más grande y
+        # tarjetas con la imagen EN GRANDE, como en los
+        # resultados, para ver el diseño y elegir.
+        win.geometry("780x720")
         tk.Label(win, text="🎬 Mis clips", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 13, "bold")).pack(
                      anchor="w", padx=16, pady=(12, 2))
@@ -4675,7 +5509,7 @@ class App(tk.Tk):
                      anchor="w", padx=16)
         marco = tk.Frame(win, bg=BG)
         marco.pack(fill="both", expand=True, padx=12, pady=8)
-        todos = []
+        en_disco = []
         for modo in MODOS_TRABAJO:
             carpeta_modo = os.path.join(carpeta, modo)
             if not os.path.isdir(carpeta_modo):
@@ -4685,11 +5519,39 @@ class App(tk.Tk):
                     continue
                 if os.path.splitext(n)[1].lower() in \
                         clip_engine._EXTS_DESCARGA:
-                    todos.append((os.path.join(carpeta_modo, n),
-                                  modo))
-        todos.sort(key=lambda par: os.path.getmtime(par[0]),
-                   reverse=True)
-        todos = todos[:40]
+                    en_disco.append(
+                        (os.path.join(carpeta_modo, n), modo))
+        # 1.26 (punto D): los GUARDADOS mandan — el
+        # registro con el tope de la licencia (usuario/
+        # free 10, administrador 50, dueño 100) y 30 días,
+        # como en la web. Los clips del disco que no estén
+        # en el registro entran con su fecha de archivo.
+        import datetime as _dt_mc
+        fichas = cargar_mis_clips()
+        conocidas = {os.path.abspath(e["ruta"])
+                     for e in fichas}
+        for ruta_d, modo_d in en_disco:
+            if os.path.abspath(ruta_d) not in conocidas:
+                fichas.append({
+                    "ruta": ruta_d,
+                    "fecha": _dt_mc.datetime.fromtimestamp(
+                        os.path.getmtime(ruta_d)).isoformat(
+                            timespec="seconds"),
+                    "modo": modo_d, "motivo": ""})
+        fichas.sort(key=lambda e: e["fecha"], reverse=True)
+        tope_mc = tope_mis_clips()
+        fichas = fichas[:tope_mc]
+        _guardar_mis_clips(fichas)
+        tk.Label(
+            win,
+            text=f"Guardados: {len(fichas)} de {tope_mc} "
+                 f"según tu licencia · se quedan "
+                 f"{DIAS_MIS_CLIPS} días",
+            bg=BG, fg="#a3e635",
+            font=("Segoe UI", 10, "bold")).pack(
+                anchor="w", padx=16, pady=(0, 2))
+        todos = [(e["ruta"], e["modo"], e.get("motivo", ""),
+                  e.get("fecha", "")) for e in fichas]
         if not todos:
             tk.Label(marco, text="Todavía no hay clips. "
                                  "Crea el primero en un modo "
@@ -4697,30 +5559,43 @@ class App(tk.Tk):
                      bg=BG, fg=SUAVE, font=("Segoe UI", 10),
                      wraplength=480, justify="left").pack(
                          anchor="w", pady=8)
-        for ruta, modo in todos:
+        for ruta, modo, motivo_e, fecha_e in todos:
+            # Tarjeta GRANDE (1.25, resto del punto 8), igual
+            # que en los resultados del modo.
             fila = tk.Frame(marco, bg="#12204a")
-            fila.pack(fill="x", pady=3)
+            fila.pack(fill="x", pady=6)
             lbl = tk.Label(fila, text="…", bg="#12204a",
-                           fg=SUAVE, width=20)
-            lbl.pack(side="left", padx=6, pady=4)
+                           fg=SUAVE)
+            lbl.pack(pady=(10, 4))
             tk.Label(fila, text="🎬 " + os.path.basename(ruta)
                      + f"  ·  {modo}",
                      bg="#12204a", fg=TEXTO,
-                     font=("Segoe UI", 10)).pack(side="left")
-            tk.Button(fila, text="👁 Ver", bg=AZUL,
+                     font=("Segoe UI", 11, "bold")).pack(pady=2)
+            if motivo_e:
+                tk.Label(fila, text=motivo_e,
+                         bg="#12204a", fg="#a3e635",
+                         font=("Segoe UI", 10, "bold")).pack(
+                             pady=(0, 2))
+            if fecha_e:
+                tk.Label(fila, text=fecha_e[:16].replace(
+                    "T", "  "), bg="#12204a", fg=SUAVE,
+                    font=("Segoe UI", 9)).pack(pady=(0, 2))
+            botones = tk.Frame(fila, bg="#12204a")
+            botones.pack(pady=(2, 10))
+            tk.Button(botones, text="👁 Ver", bg=AZUL,
                       fg=SOBRE_AZUL, relief="flat",
-                      font=("Segoe UI", 10, "bold"),
+                      font=("Segoe UI", 11, "bold"),
                       command=lambda r=ruta: self._ver_clip(r)
-                      ).pack(side="right", padx=6, pady=4,
-                             ipadx=6)
-            tk.Button(fila, text="📤 Publicar", bg=PANEL,
+                      ).pack(side="left", padx=6, ipadx=10,
+                             ipady=3)
+            tk.Button(botones, text="📤 Publicar", bg=PANEL,
                       fg=TEXTO, relief="flat",
-                      font=("Segoe UI", 10),
+                      font=("Segoe UI", 11),
                       command=lambda r=ruta:
                           self._abrir_publicar(r)
-                      ).pack(side="right", padx=(0, 2), pady=4,
-                             ipadx=6)
-            self._cargar_thumb(ruta, lbl)
+                      ).pack(side="left", padx=6, ipadx=10,
+                             ipady=3)
+            self._cargar_thumb(ruta, lbl, grande=True)
         pie = tk.Frame(win, bg=BG)
         pie.pack(fill="x", padx=16, pady=(0, 12))
 
@@ -5930,6 +6805,121 @@ class App(tk.Tk):
                   font=("Segoe UI", 10, "bold"),
                   command=win.destroy).pack(pady=16, ipadx=20)
 
+    def _abrir_panel_dueno(self):
+        """Panel del dueño (1.26, punto E): el espejo del
+        de la web, con la actividad de ESTE programa en
+        esta computadora — apartados abiertos, clips
+        creados con su motivo, licencias activadas (solo
+        el tipo y los últimos 4, nunca la llave completa)
+        — y sus contadores. Solo lo abre la llave de
+        dueño. La actividad de TODOS los usuarios en un
+        solo panel necesita el registro central conectado
+        con la cuenta del dueño; eso sigue pendiente y
+        aquí no se finge."""
+        if not licencia_guardada_es_dueno():
+            self.estado.config(
+                text="El Panel del dueño solo se abre con "
+                     "la licencia de dueño.")
+            return
+        eventos = leer_historial()
+        resumen = resumen_historial(eventos)
+        clips_n = resumen["total_clips"]
+        apartados = {}
+        for e in eventos:
+            if e.get("tipo") == "apartado_abierto":
+                apartados[e.get("detalle", "")] = \
+                    apartados.get(e.get("detalle", ""), 0) + 1
+        licencias = [e for e in eventos
+                     if e.get("tipo") == "licencia_activada"]
+        motivos_n = {}
+        for e in eventos:
+            if e.get("tipo") == "envivo_clip":
+                d = e.get("detalle", "")
+                if "(" in d and ")" in d:
+                    m = d[d.rfind("(") + 1:d.rfind(")")]
+                    motivos_n[m] = motivos_n.get(m, 0) + 1
+        win = tk.Toplevel(self)
+        win.title("Panel del dueño")
+        win.configure(bg=BG)
+        win.geometry("720x640")
+        tk.Label(win, text="📊 Panel del dueño", bg=BG,
+                 fg=TEXTO, font=("Segoe UI", 14, "bold")).pack(
+                     anchor="w", padx=16, pady=(12, 2))
+        tk.Label(
+            win,
+            text="La actividad de este programa en esta "
+                 "computadora. Para ver la de TODOS los "
+                 "usuarios en un solo panel falta conectar "
+                 "el registro central con tu cuenta.",
+            bg=BG, fg=SUAVE, font=("Segoe UI", 10),
+            wraplength=640, justify="left").pack(
+                anchor="w", padx=16)
+        filas = [
+            ("🎬 Clips creados", str(clips_n)),
+            ("📂 Apartados abiertos",
+             str(sum(apartados.values()))),
+            ("🔑 Licencias activadas", str(len(licencias))),
+            ("📝 Eventos registrados", str(len(eventos))),
+            ("💾 Clips guardados (Mis clips)",
+             f"{len(cargar_mis_clips())} de "
+             f"{tope_mis_clips()}"),
+        ]
+        if apartados:
+            top = max(apartados, key=apartados.get)
+            filas.append(("⭐ Apartado más usado",
+                          f"{top} ({apartados[top]})"))
+        if motivos_n:
+            top_m = max(motivos_n, key=motivos_n.get)
+            filas.append(("🏆 Motivo más repetido",
+                          f"{top_m} ({motivos_n[top_m]})"))
+        marco = tk.Frame(win, bg=BG)
+        marco.pack(fill="x", padx=16, pady=10)
+        for nombre_f, valor_f in filas:
+            f = tk.Frame(marco, bg="#12204a")
+            f.pack(fill="x", pady=3)
+            tk.Label(f, text=nombre_f, bg="#12204a",
+                     fg=TEXTO,
+                     font=("Segoe UI", 11)).pack(
+                         side="left", padx=10, pady=6)
+            tk.Label(f, text=valor_f, bg="#12204a",
+                     fg="#a3e635",
+                     font=("Segoe UI", 11, "bold")).pack(
+                         side="right", padx=10, pady=6)
+        if licencias:
+            tk.Label(win, text="Licencias activadas "
+                               "(tipo ····últimos 4):",
+                     bg=BG, fg=TEXTO,
+                     font=("Segoe UI", 11, "bold")).pack(
+                         anchor="w", padx=16, pady=(6, 2))
+            for e in licencias[-5:]:
+                tk.Label(
+                    win,
+                    text=f"• {e.get('fecha', '')[:16]}  "
+                         f"{e.get('detalle', '')}",
+                    bg=BG, fg=SUAVE,
+                    font=("Segoe UI", 10)).pack(
+                        anchor="w", padx=26)
+        tk.Label(win, text="Actividad reciente:",
+                 bg=BG, fg=TEXTO,
+                 font=("Segoe UI", 11, "bold")).pack(
+                     anchor="w", padx=16, pady=(10, 2))
+        for e in eventos[-25:][::-1]:
+            detalle_c = str(e.get("detalle", ""))
+            if len(detalle_c) > 90:
+                detalle_c = detalle_c[:90] + "…"
+            tk.Label(
+                win,
+                text=f"{e.get('fecha', '')[:16]}  "
+                     f"{e.get('tipo', '')}  {detalle_c}",
+                bg=BG, fg=SUAVE, font=("Segoe UI", 9),
+                justify="left").pack(anchor="w", padx=26)
+        tk.Button(win, text="Cerrar", bg=AZUL,
+                  fg=SOBRE_AZUL, relief="flat",
+                  font=("Segoe UI", 10, "bold"),
+                  command=win.destroy).pack(pady=12,
+                                             ipadx=16,
+                                             ipady=3)
+
     def _abrir_historial(self):
         win = tk.Toplevel(self)
         win.title("Historial")
@@ -6432,15 +7422,35 @@ class App(tk.Tk):
             self.texto_tamano.get()
         self.config_datos["texto_color"] = \
             self.texto_color.get()
+        # 1.26: el resalte del karaoke también se guarda y
+        # se aplica (antes el motor lo traía fijo).
+        self.config_datos["resalte_color"] = \
+            self.resalte_color.get()
         clip_engine.fijar_estilo_texto(
             fuente=None if fuente == "La de siempre"
             else fuente,
             color=_COLORES_TEXTO.get(
                 self.texto_color.get(), "&HFFFFFF"),
             escala=_TAMANOS_TEXTO.get(
-                self.texto_tamano.get(), 1.0))
+                self.texto_tamano.get(), 1.0),
+            resalte=_COLORES_RESALTE.get(
+                self.resalte_color.get(), "&H00FFFF"))
         if guardar:
             self._guardar_config()
+
+    def _encuadre_cambio(self):
+        """Encuadre de los clips verticales (1.26): se
+        guarda como preferencia de toda la app y queda en
+        el estado del modo actual."""
+        valor = self.encuadre.get()
+        if valor not in _ENCUADRES:
+            valor = "zoom"
+        self.config_datos["encuadre"] = valor
+        try:
+            self._estado_modo(self.modo)["encuadre"] = valor
+        except Exception:
+            pass
+        self._guardar_config()
 
     def _comprar_licencia(self):
         """Botón «🛒 Comprar licencia» (1.22, área de
@@ -6462,7 +7472,7 @@ class App(tk.Tk):
         webbrowser.open(link)
 
     def _activar(self):
-        clave = self.clave.get().strip().upper()
+        clave = _limpiar_clave(self.clave.get())
         if not clave:
             messagebox.showinfo("Licencia", "Escribe tu clave de licencia.")
             return
@@ -6478,8 +7488,9 @@ class App(tk.Tk):
                 "amarrada a la huella de la PC de su dueño y en "
                 "esta no sirve. Pide tu clave para esta "
                 "computadora.")
-            registrar_evento("licencia_rechazada_huella",
-                             f"Serie {clave.split('-')[1]}")
+            registrar_evento(
+                "licencia_rechazada_huella",
+                f"{rol_de_la_clave(clave)} ····{clave[-4:]}")
             return
         import datetime
         hoy = datetime.date.today()
@@ -6497,8 +7508,12 @@ class App(tk.Tk):
         self._refrescar_boton_clientes()
         self.lic_estado.config(text="Licencia activada ✓")
         self.lic_vence.config(text=texto_vigencia(clave, hoy))
-        registrar_evento("licencia_activada",
-                         f"Serie {clave.split('-')[1]}")
+        # 1.26 (punto E): al historial solo va el TIPO de
+        # licencia y sus últimos 4 — nunca la llave
+        # completa (el panel del dueño lo muestra así).
+        registrar_evento(
+            "licencia_activada",
+            f"{rol_de_la_clave(clave)} ····{clave[-4:]}")
         messagebox.showinfo("Licencia", "¡Listo! Tu licencia quedó activada y oculta.")
 
     # ---------- 1.18: perfil de PC, huella y reposo ----------
@@ -6866,13 +7881,23 @@ class App(tk.Tk):
                             if esperado:
                                 pct = int(bajados * 100 / esperado)
                                 if pct != ultimo_pct:
+                                    # 1.25 (punto 10): el %
+                                    # de la actualización
+                                    # también sube de 1 en 1:
+                                    # se reporta cada entero
+                                    # entre el último mostrado
+                                    # y el nuevo.
+                                    for x in range(
+                                            ultimo_pct + 1,
+                                            pct + 1):
+                                        reportar(
+                                            f"Descargando "
+                                            f"actualización… "
+                                            f"{x}% "
+                                            f"({bajados // 1048576} de "
+                                            f"{esperado // 1048576} MB) "
+                                            f"· no cierres el programa.")
                                     ultimo_pct = pct
-                                    reportar(
-                                        f"Descargando actualización… "
-                                        f"{pct}% "
-                                        f"({bajados // 1048576} de "
-                                        f"{esperado // 1048576} MB) "
-                                        f"· no cierres el programa.")
                             else:
                                 # Sin Content-Length no hay %:
                                 # se avisan los MB bajados.
@@ -6892,11 +7917,119 @@ class App(tk.Tk):
                     raise _DescargaIncompleta(
                         "el archivo llegó demasiado pequeño")
                 with open(destino_tmp, "rb") as f:
-                    if f.read(2) != b"MZ":
+                    _magia = f.read(2)
+                    # En Windows el programa válido empieza
+                    # por MZ; en la prueba POSIX del
+                    # actualizador, por la magia ELF.
+                    if _magia != b"MZ" and not (
+                            os.name != "nt"
+                            and _magia == b"\x7fE"):
                         raise _DescargaIncompleta(
                             "el archivo descargado no es un programa "
                             "válido (no empieza por MZ)")
                 actual = sys.executable
+                if os.name != "nt":
+                    # PRUEBA POSIX del actualizador (1.26):
+                    # el mismo ciclo que el .bat de Windows,
+                    # en shell — esperar a que muera el PID
+                    # exacto, copiar a un archivo de
+                    # preparación verificando el tamaño,
+                    # reemplazar y RELANZAR SIEMPRE (la
+                    # nueva; si algo falla, la de antes).
+                    carpeta_exe_p = os.path.dirname(
+                        os.path.abspath(actual))
+                    log_p = os.path.join(carpeta_exe_p,
+                                         "actualizacion.log")
+                    sh_p = os.path.join(
+                        os.environ.get("TEMP", "."),
+                        "chipeo_update.sh")
+                    prep_p = actual + ".nuevo"
+                    lineas_sh = [
+                        "#!/bin/sh",
+                        f'LOG="{log_p}"',
+                        f'NUEVO="{destino_tmp}"',
+                        f'DESTINO="{actual}"',
+                        f'PREP="{prep_p}"',
+                        f'LOCK="{lock_upd}"',
+                        f"PIDVIEJO={os.getpid()}",
+                        f"ESPERADO={real}",
+                        'echo "" >> "$LOG"',
+                        'echo "[upd] Actualizando ChipeoClip" '
+                        '>> "$LOG"',
+                        "espera=0",
+                        'while kill -0 "$PIDVIEJO" '
+                        '2>/dev/null; do',
+                        "  espera=$((espera+1))",
+                        '  if [ "$espera" -ge 90 ]; then '
+                        'break; fi',
+                        "  sleep 1",
+                        "done",
+                        "sleep 2",
+                        "intentos=0",
+                        "ok=0",
+                        'while [ "$intentos" -lt 30 ]; do',
+                        "  intentos=$((intentos+1))",
+                        '  cp -f "$NUEVO" "$PREP" 2>>"$LOG"',
+                        '  REAL=$(stat -c%s "$PREP" '
+                        '2>/dev/null || echo 0)',
+                        '  if [ "$REAL" = "$ESPERADO" ]; then',
+                        '    if mv -f "$PREP" "$DESTINO" '
+                        '2>>"$LOG"; then',
+                        '      REAL2=$(stat -c%s "$DESTINO" '
+                        '2>/dev/null || echo 0)',
+                        '      if [ "$REAL2" = "$ESPERADO" ]; '
+                        'then ok=1; break; fi',
+                        "    fi",
+                        "  fi",
+                        "  sleep 2",
+                        "done",
+                        'rm -f "$LOCK"',
+                        'if [ "$ok" = "1" ]; then',
+                        '  echo "[upd] Actualizacion OK: se '
+                        'abre la version nueva" >> "$LOG"',
+                        '  rm -f "$NUEVO"',
+                        "else",
+                        '  echo "[upd] FALLO: se abre el '
+                        'programa de antes" >> "$LOG"',
+                        "fi",
+                        'chmod +x "$DESTINO" 2>/dev/null',
+                        # El relanzamiento va con el entorno
+                        # LIMPIO: el proceso empaquetado
+                        # hereda variables del cargador
+                        # (LD_LIBRARY_PATH y su carpeta
+                        # temporal), que se borran al salir
+                        # el viejo y romperían el arranque
+                        # del nuevo.
+                        'env -i HOME="$HOME" PATH="$PATH" '
+                        'DISPLAY="${DISPLAY:-}" '
+                        'XAUTHORITY="${XAUTHORITY:-}" '
+                        'TMPDIR="${TMPDIR:-/tmp}" '
+                        'TEMP="${TEMP:-/tmp}" '
+                        'LANG="${LANG:-C.UTF-8}" '
+                        '"$DESTINO" >> "$LOG" 2>&1 &',
+                        "exit 0",
+                        "",
+                    ]
+                    with open(sh_p, "w", encoding="utf-8",
+                              newline="\n") as f:
+                        f.write("\n".join(lineas_sh))
+                    reportar("Instalando la actualización…")
+                    proc_upd = subprocess.Popen(
+                        ["sh", sh_p],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        close_fds=True, start_new_session=True)
+                    try:
+                        clip_engine.excluir_proceso(proc_upd.pid)
+                    except Exception:
+                        pass
+                    registrar_evento(
+                        "actualizacion",
+                        "Actualizador POSIX (prueba del ciclo) "
+                        f"lanzado (PID {proc_upd.pid}).")
+                    self.after(600, self._cerrar_y_destruir)
+                    return
                 # Actualizador REHECHO (1.22). Falla real del
                 # dueño con el salto 1.20→1.21: «se cerró y se
                 # quedó cerrado». Causas raíz encontradas al
@@ -7238,6 +8371,120 @@ class App(tk.Tk):
                  bg=BG, fg=SUAVE, justify="left",
                  wraplength=500).pack(anchor="w", padx=16,
                                       pady=(2, 4))
+        # --- IA de calidad (Pollinations) — 1.25, punto 13 ---
+        # El dueño lo pidió integrado: cualquier usuario crea
+        # su cuenta GRATIS de Pollinations, pega su clave aquí
+        # y la Fruti Novela usa los modelos buenos (imagen y
+        # video IA). Sin clave, el programa trabaja con la
+        # calidad básica y este aviso lo dice claro. La clave
+        # se guarda con Guardar en fruti_realista.json, que es
+        # lo que fruti_engine lee (api_key / video_api_key).
+        seccion_ia = tk.Frame(vista_crear, bg="#12204a")
+        seccion_ia.pack(fill="x", padx=16, pady=(8, 4))
+        tk.Label(seccion_ia, text="✨ IA de calidad (Pollinations)",
+                 bg="#12204a", fg=TEXTO,
+                 font=("Segoe UI", 12, "bold")).pack(
+                     anchor="w", padx=10, pady=(8, 2))
+        tk.Label(seccion_ia,
+                 text="Con tu clave gratuita de Pollinations, "
+                      "los personajes salen con la mejor "
+                      "calidad y hasta en video con movimiento "
+                      "real. Cada persona crea su cuenta gratis "
+                      "y pega su propia clave, una sola vez.\n"
+                      "Modelos modernos: el programa usa los "
+                      "modelos actuales de tu cuenta — imagen "
+                      "FLUX.2 Flex y video Wan 3.0 — no modelos "
+                      "viejos.",
+                 bg="#12204a", fg=SUAVE, justify="left",
+                 wraplength=470).pack(anchor="w", padx=10)
+        ia_estado = tk.Label(seccion_ia, text="", bg="#12204a",
+                             fg=AZUL, font=("Segoe UI", 11, "bold"),
+                             justify="left", wraplength=470)
+        ia_estado.pack(anchor="w", padx=10, pady=(6, 2))
+        self._fruti_ia_estado = ia_estado
+        ia_entrada = tk.Entry(seccion_ia, show="•",
+                              font=("Segoe UI", 12))
+        ia_entrada.pack(fill="x", padx=10, pady=4)
+        self._fruti_ia_entrada = ia_entrada
+        fila_ia = tk.Frame(seccion_ia, bg="#12204a")
+        fila_ia.pack(anchor="w", padx=10, pady=(2, 10))
+
+        def ia_refrescar():
+            if clave_pollinations_guardada():
+                ia_estado.config(
+                    text="✅ Ya tienes tu clave guardada: tu "
+                         "Fruti Novela usa la IA de calidad.")
+            else:
+                ia_estado.config(
+                    text="⚠️ Todavía no tienes clave guardada: "
+                         "tu Fruti Novela trabaja con la "
+                         "calidad básica.")
+
+        self._fruti_ia_refrescar = ia_refrescar
+
+        def ia_abrir_cuenta():
+            import webbrowser
+            webbrowser.open(URL_CUENTA_POLLINATIONS)
+
+        def ia_guardar():
+            clave = ia_entrada.get().strip()
+            if not clave:
+                messagebox.showerror(
+                    "IA de calidad",
+                    "Primero pega tu clave en la casilla.")
+                return
+            try:
+                guardar_clave_pollinations(clave)
+            except Exception:
+                messagebox.showerror(
+                    "IA de calidad",
+                    "No se pudo guardar tu clave. Inténtalo "
+                    "de nuevo.")
+                return
+            ia_entrada.delete(0, "end")
+            ia_refrescar()
+            messagebox.showinfo(
+                "IA de calidad",
+                "¡Clave guardada! Desde ahora tu Fruti "
+                "Novela usa la IA de calidad de tu cuenta.")
+
+        def ia_probar():
+            clave = (ia_entrada.get().strip()
+                     or clave_pollinations_guardada())
+            ia_estado.config(text="Probando tu clave…")
+
+            def trabajo():
+                funciona, mensaje = probar_clave_pollinations(
+                    clave)
+
+                def ui():
+                    ia_estado.config(text=mensaje)
+                    if not funciona:
+                        messagebox.showerror("IA de calidad",
+                                             mensaje)
+                try:
+                    self.after(0, ui)
+                except Exception:
+                    pass
+            threading.Thread(target=trabajo, daemon=True).start()
+
+        tk.Button(fila_ia, text="Crear mi cuenta gratis",
+                  bg=PANEL, fg=TEXTO, relief="flat",
+                  font=("Segoe UI", 11),
+                  command=ia_abrir_cuenta).pack(side="left",
+                                                 ipadx=8, ipady=3)
+        tk.Button(fila_ia, text="Guardar clave", bg=AZUL,
+                  fg=SOBRE_AZUL, relief="flat",
+                  font=("Segoe UI", 11, "bold"),
+                  command=ia_guardar).pack(side="left", padx=8,
+                                           ipadx=8, ipady=3)
+        tk.Button(fila_ia, text="Probar clave", bg=PANEL,
+                  fg=TEXTO, relief="flat",
+                  font=("Segoe UI", 11),
+                  command=ia_probar).pack(side="left",
+                                          ipadx=8, ipady=3)
+        ia_refrescar()
+
         tk.Label(vista_crear, text="¿Cuántos capítulos quieres?",
                  bg=BG, fg=TEXTO, font=("Segoe UI", 12)).pack(
                      anchor="w", padx=16, pady=6)
@@ -7578,21 +8825,87 @@ class App(tk.Tk):
             self.boton_clientes.destroy()
             self.boton_clientes = None
             self.botones_modo.pop("clientes", None)
+        # 1.26 (punto E): el Panel del dueño, también solo
+        # con la llave de dueño, como en la web.
+        if es_dueno and getattr(self, "boton_panel", None) is None:
+            bp = tk.Button(self._side, text="📊 Panel del dueño",
+                           bg=PANEL, fg=SUAVE, anchor="w",
+                           font=("Segoe UI", 11), padx=16, pady=4,
+                           relief="flat", activebackground=AZUL,
+                           activeforeground="white",
+                           command=lambda: self._cambiar_modo("panel"))
+            bp.pack(anchor="w", fill="x")
+            self.boton_panel = bp
+            self.botones_modo["panel"] = bp
+        elif not es_dueno and getattr(self, "boton_panel", None) is not None:
+            self.boton_panel.destroy()
+            self.boton_panel = None
+            self.botones_modo.pop("panel", None)
+
+    def _ia_revisar_hilo(self):
+        """Revisa la IA en un hilo (1.25, punto 4): deja el
+        modelo de caras bajado (233 KB, solo la primera
+        vez), mira qué piezas cargaron y deja el texto en
+        self._ia_texto_pendiente para que _vista_tick lo
+        pinte en la barra lateral. Si algo falta, el texto
+        dice QUÉ falta y por qué — nada de silencio."""
+        texto = "🧠 La IA no pudo cargar en esta computadora."
+        try:
+            import ia_local
+            try:
+                ia_local.asegurar_modelo_caras()
+            except Exception:
+                pass
+            est = ia_local.estado_ia()
+            faltas = []
+            if not est.get("ojos_motor"):
+                faltas.append(
+                    "los ojos no vinieron en este programa "
+                    "(falta la librería de visión)")
+            elif not est.get("ojos"):
+                faltas.append(
+                    "falta el modelo de caras y no se pudo "
+                    "bajar (revisa tu internet y reabre el "
+                    "programa)")
+            if not est.get("oidos"):
+                faltas.append(
+                    "los oídos no vinieron en este programa "
+                    "(falta la librería de voz)")
+            if not faltas:
+                texto = "🧠 IA activa: ojos ✓ · oídos ✓"
+            else:
+                texto = "🧠 IA a medias: " + "; ".join(faltas)
+            registrar_evento("ia_estado", texto)
+        except Exception:
+            pass
+        self._ia_texto_pendiente = texto
 
     def _cargar_licencia(self):
         import datetime
         try:
-            with open(ARCHIVO_LICENCIA, encoding="utf-8") as f:
+            with open(ARCHIVO_LICENCIA, encoding="utf-8-sig") as f:
                 contenido = f.read().strip()
             if "|" in contenido:
                 clave, fecha_txt = contenido.split("|", 1)
                 fecha = datetime.date.fromisoformat(fecha_txt.strip())
             else:
                 clave, fecha = contenido, datetime.date.today()
-            if clave_valida(clave):
+            clave = _limpiar_clave(clave)
+            if clave and clave_valida(clave):
                 self.lic_estado.config(text="Licencia activada ✓")
                 self.lic_vence.config(text=texto_vigencia(clave, fecha))
-        except (OSError, ValueError):
+            elif clave:
+                # 1.25 (punto 5): si hay una clave guardada
+                # pero no valida, se DICE — antes este camino
+                # se tragaba en silencio y el programa se
+                # quedaba en «Sin activar» sin explicar nada,
+                # con la licencia sin aplicar.
+                self.lic_estado.config(
+                    text="Licencia no válida ⚠")
+                self.lic_vence.config(
+                    text="Revisa la clave guardada o "
+                         "actívala de nuevo abajo.")
+        except Exception:
             pass
 
     def _progreso(self, valor):
@@ -7601,8 +8914,64 @@ class App(tk.Tk):
         self.after(0, self._progreso_ui, int(valor))
 
     def _progreso_ui(self, valor):
-        self.barra["value"] = valor
-        self.porcentaje.config(text=f"{valor}%")
+        # 1.25 (resto del punto 10): el % que se VE nunca
+        # salta. Los motores reportan el avance a su ritmo
+        # (5, 23, 61, 90…) y la regla del dueño es verlo
+        # subir de 1 en 1 (0, 1, 2, 3… 100). Aquí, que es el
+        # ÚNICO sitio donde se pinta el progreso principal,
+        # el valor nuevo queda como OBJETIVO y un caminador
+        # con `after` sube la barra y el número de uno en
+        # uno hasta alcanzarlo. Si el valor baja (empieza un
+        # trabajo nuevo), se pone directo: eso es un reinicio,
+        # no un salto del avance.
+        valor = max(0, min(100, int(valor)))
+        try:
+            actual = int(float(self.barra["value"]))
+        except Exception:
+            actual = 0
+        self._progreso_objetivo = valor
+        if valor <= actual:
+            self.barra["value"] = valor
+            self.porcentaje.config(text=f"{valor}%")
+            return
+        if not getattr(self, "_progreso_caminando", False):
+            self._progreso_caminando = True
+            self._progreso_paso()
+
+    def _progreso_paso(self):
+        """Sube el progreso visible de 1 en 1 hasta el
+        objetivo que dejó _progreso_ui (1.25, punto 10)."""
+        objetivo = getattr(self, "_progreso_objetivo", 0)
+        try:
+            actual = int(float(self.barra["value"]))
+        except Exception:
+            actual = 0
+        if actual >= objetivo:
+            self._progreso_caminando = False
+            return
+        nuevo = actual + 1
+        self.barra["value"] = nuevo
+        self.porcentaje.config(text=f"{nuevo}%")
+        # Cada entero se PINTA antes de seguir (1.25): sin
+        # este refresco, si la ventana está ocupada, dos
+        # pasos se juntan en un solo refresco y el número se
+        # ve saltar (3 -> 5), que es justo lo que el dueño
+        # prohibió. La espera mínima por paso deja que cada
+        # entero tenga su propio cuadro en pantalla.
+        try:
+            self.porcentaje.update_idletasks()
+            self.barra.update_idletasks()
+        except Exception:
+            pass
+        # Si falta mucho, camina más rápido para no quedarse
+        # atrás del trabajo; al final va suave, de 1 en 1.
+        falta = objetivo - nuevo
+        espera = 30 if falta <= 10 else (20 if falta <= 40
+                                         else 15)
+        try:
+            self.after(espera, self._progreso_paso)
+        except Exception:
+            self._progreso_caminando = False
 
     def _limpiar_todo(self):
         """Botón «🧹 Limpiar» (1.20, pedido del dueño):
@@ -7742,7 +9111,12 @@ class App(tk.Tk):
     # ---------- Estado independiente por modo (1.14) ----------
     def _estado_modo(self, modo):
         if modo not in self.modos_estado:
-            self.modos_estado[modo] = _estado_modo_nuevo()
+            est = _estado_modo_nuevo()
+            # 1.26: el encuadre arranca de la preferencia
+            # guardada (es de toda la app, como las letras).
+            est["encuadre"] = self.config_datos.get(
+                "encuadre", "zoom")
+            self.modos_estado[modo] = est
         return self.modos_estado[modo]
 
     def _guardar_estado_modo(self, modo):
@@ -7762,6 +9136,8 @@ class App(tk.Tk):
             est["duo_arriba"] = self.duo_arriba.get()
             est["texto_si"] = bool(self.texto_si.get())
             est["texto_anim"] = self.texto_anim.get()
+            est["encuadre"] = self.encuadre.get()
+            est["pedazo_min"] = int(self.pedazo_min.get())
             est["cam_esquina"] = _ESQUINA_TXT_A_CLAVE.get(
                 self.cam_esquina_txt.get(), "auto")
             est["cam_frac"] = _CAM_TAMANOS.get(
@@ -7793,6 +9169,8 @@ class App(tk.Tk):
         self.duo_arriba.set(est.get("duo_arriba", "izquierda"))
         self.texto_si.set(est.get("texto_si", True))
         self.texto_anim.set(est.get("texto_anim", "color"))
+        self.encuadre.set(est.get("encuadre", "zoom"))
+        self.pedazo_min.set(est.get("pedazo_min", 10))
         self.cam_esquina_txt.set(_ESQUINA_CLAVE_A_TXT.get(
             est.get("cam_esquina", "auto"), "Automática"))
         self.cam_tam_txt.set(_CAM_TAMANO_TXT.get(
@@ -7881,6 +9259,35 @@ class App(tk.Tk):
                 (est.get("clips_resultado") or []) + list(rutas)
         else:
             est["clips_resultado"] = list(rutas)
+        # 1.26 (punto D): cada clip creado entra en Mis
+        # clips guardados (con el tope de la licencia).
+        for r in rutas:
+            registrar_mis_clip(
+                r, modo=modo,
+                motivo=(est.get("motivos_resultado") or {}
+                        ).get(r, ""))
+        # 1.26: la carpeta del modo también rueda — se
+        # quedan los 50 clips más nuevos (el dueño vio
+        # «un grupete como de cien videítos cortos»).
+        try:
+            clip_engine.podar_clips_carpeta(
+                os.path.join(self._carpeta_clips(), modo))
+        except Exception:
+            pass
+        if self.modo == modo:
+            self.after(0, self._pintar_resultados)
+
+    def _poner_motivo_resultado(self, modo, ruta, motivo):
+        """El motivo de un clip (1.26): se guarda en el
+        estado del modo, en su ficha de Mis clips y, si el
+        modo se está viendo, su tarjeta se repinta."""
+        est = self._estado_modo(modo)
+        motivos = est.get("motivos_resultado")
+        if not isinstance(motivos, dict):
+            motivos = {}
+            est["motivos_resultado"] = motivos
+        motivos[ruta] = motivo
+        poner_motivo_mis_clip(ruta, motivo)
         if self.modo == modo:
             self.after(0, self._pintar_resultados)
 
@@ -7930,35 +9337,68 @@ class App(tk.Tk):
                  font=("Segoe UI", 10, "bold")).pack(
                      anchor="w", pady=(2, 4))
         for ruta in rutas:
-            # Tarjeta por clip (FLOW 1.17): fondo de tarjeta,
-            # icono, nombre y botón celeste «Ver», con aire.
+            # Tarjeta GRANDE por clip (1.25, resto del punto
+            # 8): el dueño quiere VER el diseño en grande
+            # para elegir qué clip le gusta, no una miniatura
+            # donde no se aprecia nada. La imagen va grande
+            # (hasta 360×540, con su proporción: el clip
+            # vertical se ve alto, como en el teléfono), el
+            # nombre debajo y los botones bajo el nombre.
             fila = tk.Frame(self.panel_resultados, bg="#12204a")
-            fila.pack(fill="x", pady=3)
+            fila.pack(fill="x", pady=6)
             lbl = tk.Label(fila, text="…", bg="#12204a",
-                           fg=SUAVE, width=20)
-            lbl.pack(side="left", padx=6, pady=4)
+                           fg=SUAVE)
+            lbl.pack(pady=(10, 4))
             tk.Label(fila, text="🎬 " + os.path.basename(ruta),
                      bg="#12204a", fg=TEXTO,
-                     font=("Segoe UI", 10)).pack(side="left")
-            tk.Button(fila, text="👁 Ver", bg=AZUL,
+                     font=("Segoe UI", 11, "bold")).pack(pady=2)
+            # El motivo del clip (1.26): por qué la IA lo
+            # sacó (los automáticos del En vivo lo traen;
+            # los demás, si lo tienen).
+            motivo_r = (est.get("motivos_resultado") or {}
+                        ).get(ruta)
+            if motivo_r:
+                tk.Label(fila, text=motivo_r,
+                         bg="#12204a", fg="#a3e635",
+                         font=("Segoe UI", 10, "bold")).pack(
+                             pady=(0, 2))
+            botones = tk.Frame(fila, bg="#12204a")
+            botones.pack(pady=(2, 10))
+            # «Ver aquí» (1.26): el clip se reproduce EN SU
+            # TARJETA, en vertical, sin abrir otra ventana
+            # y sin detener el en vivo.
+            btn_play = tk.Button(
+                botones, text="▶ Ver aquí", bg=AZUL_OSCURO,
+                fg="white", relief="flat",
+                font=("Segoe UI", 11, "bold"))
+            btn_play.config(
+                command=lambda r=ruta, l=lbl, b=btn_play:
+                self._card_toggle_play(r, l, b))
+            btn_play.pack(side="left", padx=6, ipadx=10,
+                          ipady=3)
+            tk.Button(botones, text="👁 Ver", bg=AZUL,
                       fg=SOBRE_AZUL, relief="flat",
-                      font=("Segoe UI", 10, "bold"),
+                      font=("Segoe UI", 11, "bold"),
                       command=lambda r=ruta: self._ver_clip(r)
-                      ).pack(side="right", padx=6, pady=4, ipadx=6)
+                      ).pack(side="left", padx=6, ipadx=10,
+                             ipady=3)
             # Publicar ESTE clip (1.22, punto F): abre la
             # ventana de publicar con el clip ya elegido.
-            tk.Button(fila, text="📤 Publicar", bg=PANEL,
+            tk.Button(botones, text="📤 Publicar", bg=PANEL,
                       fg=TEXTO, relief="flat",
-                      font=("Segoe UI", 10),
+                      font=("Segoe UI", 11),
                       command=lambda r=ruta:
                           self._abrir_publicar(r)
-                      ).pack(side="right", padx=(0, 2), pady=4,
-                             ipadx=6)
-            self._cargar_thumb(ruta, lbl)
+                      ).pack(side="left", padx=6, ipadx=10,
+                             ipady=3)
+            self._cargar_thumb(ruta, lbl, grande=True)
 
-    def _cargar_thumb(self, ruta, lbl):
+    def _cargar_thumb(self, ruta, lbl, grande=False):
         """Saca un frame real del clip en un hilo y lo pone
-        como miniatura de su fila cuando esté listo."""
+        como imagen de su tarjeta cuando esté listo. Con
+        grande=True (resultados y Mis clips, 1.25) la imagen
+        se extrae y se muestra EN GRANDE para apreciar el
+        diseño; sin él queda la miniatura chica de antes."""
         def trabajo():
             try:
                 carpeta = os.path.join(
@@ -7971,23 +9411,83 @@ class App(tk.Tk):
                 dur = clip_engine.video_duration_seconds(ruta)
                 clip_engine.extraer_frame_visor(
                     ruta, min(1.0, max(0.1, dur / 2)), png,
-                    ancho=160)
-
-                def poner():
-                    try:
-                        from PIL import Image, ImageTk
-                        with Image.open(png) as im:
-                            im = im.convert("RGB")
-                            im.thumbnail((144, 81))
-                            foto = ImageTk.PhotoImage(im)
-                        self._thumbs_refs.append(foto)
-                        lbl.config(image=foto, text="")
-                    except Exception:
-                        pass
-                self.after(0, poner)
+                    ancho=540 if grande else 160)
+                # La foto la pone _vista_tick en el hilo de
+                # la ventana (ver su drenado de _thumbs_cola).
+                self._thumbs_cola.put((lbl, png, grande))
             except Exception:
                 pass
         threading.Thread(target=trabajo, daemon=True).start()
+
+    def _card_toggle_play(self, ruta, lbl, btn):
+        """«Ver aquí» (1.26): reproduce el clip EN su
+        tarjeta (frames reales en la imagen de la tarjeta,
+        en su proporción — el vertical se ve parado como
+        un teléfono). Otro toque lo para. El en vivo y los
+        trabajos no se detienen: es solo la tarjeta."""
+        plays = getattr(self, "_card_play", None)
+        if plays is None:
+            plays = self._card_play = {}
+        info = plays.get(ruta)
+        if info and info.get("on"):
+            info["on"] = False
+            try:
+                btn.config(text="▶ Ver aquí")
+            except Exception:
+                pass
+            return
+        try:
+            dur = clip_engine.video_duration_seconds(ruta)
+        except Exception:
+            dur = 0.0
+        carpeta = os.path.join(self._carpeta_clips(),
+                               self.modo)
+        os.makedirs(carpeta, exist_ok=True)
+        plays[ruta] = {
+            "on": True, "lbl": lbl, "t": 0.4, "dur": dur,
+            "png": os.path.join(
+                carpeta, "_play_"
+                + str(abs(hash(ruta)) % 999999) + ".png")}
+        try:
+            btn.config(text="⏸ Parar")
+        except Exception:
+            pass
+        self._card_play_tick(ruta)
+
+    def _card_play_tick(self, ruta):
+        plays = getattr(self, "_card_play", {})
+        info = plays.get(ruta)
+        if not info or not info.get("on"):
+            return
+        lbl = info["lbl"]
+        try:
+            if not lbl.winfo_exists():
+                plays.pop(ruta, None)
+                return
+        except Exception:
+            plays.pop(ruta, None)
+            return
+        if info["dur"] > 0 and info["t"] >= info["dur"]:
+            info["t"] = 0.4
+        t = info["t"]
+        info["t"] = t + 0.15
+
+        def trabajo(t=t, lbl=lbl, ruta=ruta, info=info):
+            try:
+                clip_engine.extraer_frame_visor(
+                    ruta, t, info["png"], ancho=270)
+                self._thumbs_cola.put((lbl, info["png"], True))
+            except Exception:
+                pass
+        threading.Thread(target=trabajo, daemon=True).start()
+        # Las referencias de fotos no crecen sin fin.
+        refs = getattr(self, "_thumbs_refs", [])
+        if len(refs) > 40:
+            del refs[:len(refs) - 40]
+        try:
+            self.after(150, lambda: self._card_play_tick(ruta))
+        except Exception:
+            pass
 
     def _ver_clip(self, ruta):
         """Abre el visor SOBRE ese clip: se ve moviéndose
@@ -8128,6 +9628,9 @@ class App(tk.Tk):
             self._registrar_resultados_modo(
                 modo, [ruta], anexar=True)
             registrar_evento("clip_creado", ruta)
+            # Contador de automáticos al día (1.26): el
+            # botón chiquito dice cuántos van.
+            self.after(0, self._refrescar_btn_clips_auto)
             avisar_clip_listo(ruta, modo)
             registrar_video_creado_hoy()
             # Aviso visible del clip del en vivo (1.20); el
@@ -8140,6 +9643,44 @@ class App(tk.Tk):
             self._set_resultado_modo(
                 modo, "Clips del en vivo en " + salida + ":\n" +
                 "\n".join(os.path.basename(c) for c in est["clips_live"]))
+
+        def on_pedazo(numero_p, ruta_p, dur_p):
+            # 1.26: un pedazo del en vivo cerró. El estado
+            # dice la verdad (bajando en pedazos, viendo
+            # con el retraso del pedazo, pedazo N listo) y
+            # el visor web lo ofrece al momento.
+            registrar_evento(
+                "envivo_pedazo",
+                f"Pedazo {numero_p} listo: {ruta_p}")
+            self._set_estado_modo(
+                modo,
+                f"Bajando el en vivo en pedazos de "
+                f"{datos.get('pedazo_min', 10)} min · viendo "
+                f"con {datos.get('pedazo_min', 10)} min de "
+                f"retraso · pedazo {numero_p} listo")
+            visor_v = est.get("visor")
+            if visor_v is not None:
+                try:
+                    visor_v._cola_ui.put(
+                        ("pedazo", numero_p, ruta_p, dur_p))
+                except Exception:
+                    pass
+
+        def on_motivo(ruta_m, motivo_m):
+            # 1.26: la tarjeta del clip muestra su motivo
+            # (y la ficha de Mis clips lo guarda).
+            self._poner_motivo_resultado(modo, ruta_m,
+                                         motivo_m)
+
+        def on_evento_vivo(tipo_e, detalle_e):
+            # 1.26: todo el monitor queda en el historial;
+            # la limpieza rodante (pedazo viejo borrado,
+            # clips viejos borrados) también se dice en el
+            # estado, como en la web.
+            registrar_evento(tipo_e, detalle_e)
+            if tipo_e in ("envivo_pedazo_borrado",
+                          "envivo_limpieza"):
+                self._set_estado_modo(modo, detalle_e)
 
         registrar_evento("trabajo_inicio", f"modo envivo · link: {fuente}")
         try:
@@ -8162,7 +9703,7 @@ class App(tk.Tk):
                 # 1.22: cada decisión del monitor (puntaje
                 # contra umbral, clip creado o fallido) queda
                 # en el historial.
-                on_evento=lambda t, d: registrar_evento(t, d),
+                on_evento=on_evento_vivo,
                 stop_event=stop_event, segment_seconds=10,
                 # 1.18: los minutos del buffer salen del perfil
                 # de la PC (la RAM manda); sin perfil, 35 como
@@ -8176,7 +9717,18 @@ class App(tk.Tk):
                 vertical=True, calidad=datos["calidad"],
                 watermark_image=datos["marca"],
                 watermark_frac=datos.get("marca_frac", 0.20),
-                patrocinio=datos["patrocinio"])
+                patrocinio=datos["patrocinio"],
+                # 1.26: las letras de lo que se habla (el
+                # interruptor y la animación DEL MODO), el
+                # encuadre elegido, los pedazos de 5/10 min
+                # y los avisos de pedazo y motivo.
+                con_subtitulos=datos.get("con_subs", True),
+                animacion_sub=datos.get("anim_texto",
+                                        "color"),
+                encuadre=datos.get("encuadre", "zoom"),
+                pedazo_minutos=datos.get("pedazo_min", 10),
+                on_pedazo=on_pedazo,
+                on_motivo=on_motivo)
             clips = res["clips"]
             self._progreso_modo(modo, 100 if clips else 0)
             if stop_event.is_set():
@@ -8307,6 +9859,15 @@ class App(tk.Tk):
             # la animación DEL MODO actual, no un ajuste global.
             "con_subs": bool(self.texto_si.get()),
             "anim_texto": self.texto_anim.get(),
+            # Encuadre vertical (1.26) y tamaño del pedazo
+            # del En vivo (1.26): los widgets ya quedaron
+            # guardados en el estado del modo por
+            # _guardar_estado_modo; se leen del estado para
+            # que el trabajo use lo de SU modo.
+            "encuadre": self._estado_modo(self.modo).get(
+                "encuadre", "zoom"),
+            "pedazo_min": self._estado_modo(self.modo).get(
+                "pedazo_min", 10),
             # Cámara de Gamer (1.16) y motor de render (1.16).
             "cam_esquina": _ESQUINA_TXT_A_CLAVE.get(
                 self.cam_esquina_txt.get(), "auto"),
@@ -8441,7 +10002,8 @@ class App(tk.Tk):
                         watermark_frac=datos.get("marca_frac", 0.20),
                         progress=prog,
                         subtitle_file=subs,
-                        animacion_sub=datos["anim_texto"])
+                        animacion_sub=datos["anim_texto"],
+                        encuadre=datos.get("encuadre", "zoom"))
                     prog(100)
                     set_estado("¡Listo! Tu video convertido está hecho.")
                     texto_resultado = ("Video creado en:\n"
@@ -8543,7 +10105,8 @@ class App(tk.Tk):
                         calidad=datos["calidad"],
                         subtitle_file=subs,
                         patrocinio=datos["patrocinio"],
-                        animacion_sub=datos["anim_texto"])
+                        animacion_sub=datos["anim_texto"],
+                        encuadre=datos.get("encuadre", "zoom"))
                 prog(100)
                 set_estado("¡Listo! Tus clips están hechos.")
                 texto_resultado = (
@@ -8712,6 +10275,24 @@ def instalarse_si_falta():
 
 
 if __name__ == "__main__":
+    # 1.26: la ventana del visor web corre en su propio
+    # proceso (el exe se relanza con --visor-web URL
+    # TITULO): pywebview y Tkinter no pueden compartir el
+    # hilo principal. Ver visor_web.py.
+    if "--visor-web" in sys.argv:
+        _i = sys.argv.index("--visor-web")
+        import visor_web as _visor_web
+        _visor_web.ejecutar_ventana(
+            sys.argv[_i + 1],
+            sys.argv[_i + 2] if len(sys.argv) > _i + 2
+            else "ChipeoClip · Visor")
+        sys.exit(0)
     if instalarse_si_falta():
         sys.exit(0)
-    App().mainloop()
+    _app = App()
+    if "--actualizar-ahora" in sys.argv:
+        # Disparo directo para la PRUEBA del actualizador
+        # (1.26): el ciclo completo se demuestra sin
+        # esperar al vigilante de reposo.
+        _app.after(2000, _app._actualizar)
+    _app.mainloop()

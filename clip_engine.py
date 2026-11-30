@@ -350,10 +350,30 @@ _COLOR_RESALTE_ASS = "&HF8BD38&"  # celeste #38bdf8 en formato ASS (BGR)
 # normal). El color va en formato ASS (&HAABBGGRR).
 _TEXTO_ESTILO = {"fuente": None, "color": None, "escala": 1.0}
 
+# Color de RESALTE del karaoke ELEGIBLE (1.26, espejo de la
+# web): en la animación "color" las palabras salen en el
+# color del texto y la palabra que se está hablando se
+# pinta de ESTE color, el que el dueño elija (azul por
+# defecto en la web; aquí el histórico celeste si no se
+# fija nada). Va en formato ASS (&HAABBGGRR).
+_TEXTO_RESALTE = {"color": None}
 
-def fijar_estilo_texto(fuente=None, color=None, escala=1.0):
+
+def fijar_color_resalte(color_ass):
+    """Fija el color de resalte del karaoke (formato ASS)
+    o None para volver al celeste de siempre."""
+    _TEXTO_RESALTE["color"] = color_ass or None
+
+
+def color_resalte_actual():
+    return _TEXTO_RESALTE["color"] or _COLOR_RESALTE_ASS
+
+
+def fijar_estilo_texto(fuente=None, color=None, escala=1.0,
+                       resalte=None):
     """Fija el estilo de texto de los clips (fuente de
-    Windows por nombre, color ASS, escala de tamaño)."""
+    Windows por nombre, color ASS, escala de tamaño y,
+    desde la 1.26, color de resalte del karaoke)."""
     _TEXTO_ESTILO["fuente"] = fuente or None
     _TEXTO_ESTILO["color"] = color or None
     try:
@@ -361,6 +381,8 @@ def fijar_estilo_texto(fuente=None, color=None, escala=1.0):
     except (TypeError, ValueError):
         escala = 1.0
     _TEXTO_ESTILO["escala"] = min(2.0, max(0.5, escala))
+    if resalte is not None:
+        fijar_color_resalte(resalte)
 
 
 def estilo_texto_actual():
@@ -474,7 +496,7 @@ def generar_ass_animado(srt_path, out_ass, animacion,
     color_txt = _TEXTO_ESTILO["color"] or "&HFFFFFF"
     tamano = max(8, int(round(
         tamano * _TEXTO_ESTILO["escala"])))
-    resalte = _COLOR_RESALTE_ASS
+    resalte = color_resalte_actual()
     if color_txt.upper() == resalte.upper():
         resalte = "&HFFFFFF"
     cues = _parse_srt(srt_path)
@@ -717,6 +739,45 @@ def _titulo_unico(out_dir, base):
 
 
 _EXTS_DESCARGA = (".mp4", ".mkv", ".webm", ".mov", ".m4v")
+
+# Limpieza rodante (1.26, dictada por el dueño): en disco
+# se quedan como mucho 6 PEDAZOS del en vivo (6 × 10 min
+# = 1 hora) y 50 CLIPS por carpeta; al entrar uno nuevo
+# pasado el tope, se borra el más viejo. Nada de acumular
+# «un grupete como de cien videítos cortos» en el disco.
+MAX_PEDAZOS_EN_DISCO = 6
+MAX_CLIPS_EN_CARPETA = 50
+
+
+def podar_clips_carpeta(carpeta, maximo=MAX_CLIPS_EN_CARPETA):
+    """Deja en `carpeta` solo los `maximo` videos más
+    nuevos (por fecha de archivo) y borra los demás.
+    Solo toca archivos de video de la raíz de la carpeta
+    (los que empiezan por _ y las subcarpetas, fuera).
+    Devuelve cuántos borró. Nunca lanza."""
+    try:
+        candidatos = []
+        for n in os.listdir(carpeta):
+            if n.startswith("_"):
+                continue
+            if os.path.splitext(n)[1].lower() \
+                    not in _EXTS_DESCARGA:
+                continue
+            ruta = os.path.join(carpeta, n)
+            if os.path.isfile(ruta):
+                candidatos.append(ruta)
+        candidatos.sort(key=lambda r: os.path.getmtime(r),
+                        reverse=True)
+        borrados = 0
+        for ruta in candidatos[maximo:]:
+            try:
+                os.remove(ruta)
+                borrados += 1
+            except OSError:
+                pass
+        return borrados
+    except OSError:
+        return 0
 
 
 def info_remota(url):
@@ -1225,7 +1286,10 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                  watermark_image=None, watermark_frac=0.20,
                  patrocinio=None,
                  stream_url=None, max_reintentos=None,
-                 on_evento=None):
+                 on_evento=None, con_subtitulos=True,
+                 animacion_sub="color", on_motivo=None,
+                 encuadre="zoom", pedazo_minutos=10,
+                 on_pedazo=None):
     """
     Mira una transmisión en vivo de forma CONTINUA y va sacando
     clips sobre la marcha. No descarga el video entero ni desde el
@@ -1292,7 +1356,10 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                 on_status({"estado": texto,
                            "viendo_segundos": time.monotonic() - inicio,
                            "clips": len(clips),
-                           "segmentos": len(procesados)})
+                           "segmentos": len(procesados),
+                           "pedazo_actual":
+                               pedazo_estado["n"] + 1,
+                           "pedazos_listos": pedazo_estado["n"]})
             except Exception:
                 pass
 
@@ -1377,9 +1444,418 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
               "-safe", "0", "-i", lista, "-c", "copy", junto])
         return junto
 
+    # ---- Detección de momentos (corregida en 1.25) -------
+    # Falla real del dueño con la 1.24 en su PC: el en vivo
+    # «está guardando solamente» — guardaba segmentos y medía
+    # puntajes, pero NUNCA sacaba un clip. Causa raíz,
+    # reproducida en pruebas con un en vivo simulado de audio
+    # uniformemente duro (juego con música/acción constante):
+    # 1) el umbral era 1.8× la media de los últimos 20
+    #    segmentos: un en vivo parejo casi nunca lo cruza;
+    # 2) PEOR: el segmento que no cruzaba el umbral ENTRABA en
+    #    la línea base y la subía — los propios segmentos de
+    #    una racha de emoción (0.124, 0.145, 0.144…) elevaban
+    #    la base de 0.076 a 0.099 y el umbral se escapaba de
+    #    0.137 a 0.178: la racha se bloqueaba a sí misma y el
+    #    resultado era CERO clips en 4 minutos de en vivo.
+    # Corrección: umbral a 1.45×; la línea base solo aprende
+    # de lo NORMAL (un segmento que ya pasa 1.15× la base es
+    # candidato, no entra en la base); y una GARANTÍA: si en
+    # ~3 minutos de en vivo no salió ningún clip por el
+    # umbral, sale el clip del MEJOR momento de esa ventana
+    # (si tiene audio de verdad). Guardar sin cortar no
+    # puede volver a pasar.
+    SEGMENTOS_GARANTIA = 18
+    mejor = {"nombre": None, "energia": -1.0, "puntaje": -1.0}
+    # 1.26: el motivo de cada clip creado (ruta -> motivo) y
+    # las señales medidas por segmento, para que la app
+    # muestre POR QUÉ salió cada clip automático.
+    motivos = {}
+    datos_seg = {}
+    # 1.26: última línea base vista y último segmento ya
+    # convertido en clip: los usa el hilo de los oídos
+    # cuando una transcripción llega TARDE (ver _hilo_textos).
+    ultimo_promedio = [None]
+    ultimo_idx_clip = [-1]
+
+    # 1.26: los OÍDOS del monitor. Queja del dueño con la
+    # 1.24: «no está sacando lo más importante de cada clip»
+    # — el monitor decidía SOLO por volumen. Ahora un hilo
+    # transcribe cada segmento cerrado con Whisper local y
+    # el CONTENIDO (lo que se dijo) pesa en la decisión,
+    # junto a la energía y a las personas en escena. Sin
+    # Whisper disponible, todo sigue como en la 1.25 (solo
+    # energía): nada se rompe.
+    import queue as _queue
+    textos = {}
+    cola_textos = _queue.Queue()
+    encolados = set()
+    hay_oidos = False
+    try:
+        import ia_local as _ia_oidos
+        hay_oidos = bool(_ia_oidos._hay_whisper())
+    except Exception:
+        hay_oidos = False
+
+    def _hilo_textos():
+        while not stop_event.is_set():
+            try:
+                nombre_t = cola_textos.get(timeout=0.5)
+            except Exception:
+                continue
+            try:
+                ruta_t = os.path.join(buffer_dir, nombre_t)
+                if os.path.isfile(ruta_t):
+                    datos_t = _ia_oidos.transcribir(ruta_t)
+                    if datos_t.get("ok"):
+                        textos[nombre_t] = " ".join(
+                            (s.get("texto") or "")
+                            for s in datos_t.get("segmentos")
+                            or []).strip()
+                    else:
+                        textos[nombre_t] = ""
+                else:
+                    textos[nombre_t] = ""
+                # 1.26: si ese segmento ya se DECIDIÓ sin
+                # su texto (la transcripción llegó tarde:
+                # pasa en computadoras lentas o cuando la
+                # fuente vuelca el video de golpe), sus
+                # datos se completan ahora con el contenido
+                # y, si es el mejor de la ventana y todavía
+                # no salió en un clip, pasa a ser el
+                # candidato de la garantía: el contenido
+                # manda aunque llegue unos segundos después.
+                d_prev = datos_seg.get(nombre_t)
+                if d_prev is not None \
+                        and d_prev.get("pc") is None \
+                        and textos.get(nombre_t):
+                    texto_v = _texto_ventana(nombre_t)
+                    try:
+                        pc_t = _ia_oidos.puntaje_texto(texto_v)
+                    except Exception:
+                        pc_t = None
+                    if pc_t is not None:
+                        d_prev["texto"] = texto_v
+                        d_prev["pc"] = pc_t
+                        prom = ultimo_promedio[0]
+                        er = (d_prev["energia"] / prom) \
+                            if prom else 1.0
+                        comb = (0.5 * (er / 1.45)
+                                + 0.5 * min(pc_t / 0.6, 1.6))
+                        d_prev["puntaje"] = comb * (
+                            1.0 + 0.1 * min(
+                                d_prev.get("caras", 0), 3))
+                        try:
+                            idx_t = int(nombre_t[4:-4])
+                        except Exception:
+                            idx_t = -1
+                        if idx_t > ultimo_idx_clip[0] and (
+                                mejor["nombre"] is None
+                                or d_prev["puntaje"]
+                                > mejor["puntaje"]):
+                            mejor["nombre"] = nombre_t
+                            mejor["energia"] = \
+                                d_prev["energia"]
+                            mejor["puntaje"] = \
+                                d_prev["puntaje"]
+            except Exception:
+                textos[nombre_t] = ""
+            finally:
+                try:
+                    cola_textos.task_done()
+                except Exception:
+                    pass
+
+    if hay_oidos:
+        threading.Thread(target=_hilo_textos, daemon=True).start()
+        _evento("envivo_ia",
+                "Los oídos de la IA van transcribiendo el en "
+                "vivo: los clips se eligen también por lo que "
+                "se dice, no solo por el volumen.")
+
+    def _encolar_texto(nombre):
+        if hay_oidos and nombre not in encolados:
+            encolados.add(nombre)
+            cola_textos.put(nombre)
+
+    def _texto_ventana(nombre):
+        """Lo que se dijo en este segmento y los dos
+        anteriores (lo que los oídos ya transcribieron)."""
+        if nombre in textos:
+            try:
+                num = int(nombre[4:-4])
+            except Exception:
+                return textos.get(nombre, "")
+            partes = []
+            for k in (num - 2, num - 1, num):
+                partes.append(textos.get(f"seg_{k:05d}.ts", ""))
+            return " ".join(p for p in partes if p).strip()
+        return ""
+
+    def _caras_segmento(nombre):
+        """Cuántas caras se ven a mitad del segmento (los
+        ojos, una muestra): los momentos con más personas
+        pesan más al elegir el mejor sitio. Solo cuentan
+        caras con score y tamaño sanos: en una prueba el
+        detector alucinó miles de «caras» en un frame con
+        ruido y eso no puede pesar en la decisión."""
+        try:
+            import cv2 as _cv2
+            import ia_local as _ia_ojos
+            ruta_s = os.path.join(buffer_dir, nombre)
+            dur_s = _duracion_segmento(ruta_s)
+            png = os.path.join(buffer_dir, "_caras_tmp.png")
+            extraer_frame_visor(ruta_s, max(0.1, dur_s / 2.0),
+                                png, ancho=320)
+            frame = _cv2.imread(png)
+            if frame is None:
+                return 0
+            ancho_f = frame.shape[1]
+            buenas = [c for c in _ia_ojos.detectar_caras(frame)
+                      if c[4] >= 0.6
+                      and c[2] >= 0.05 * ancho_f
+                      and c[3] >= 0.05 * ancho_f]
+            return min(len(buenas), 12)
+        except Exception:
+            return 0
+
+    def _motivo_trigger(d):
+        """El motivo del momento, desde sus señales: lo que
+        se dijo manda; si no, las personas; si no, el tono."""
+        texto = (d.get("texto") or "")
+        t = " " + texto.lower() + " "
+        pc = d.get("pc")
+        try:
+            import ia_local as _ia_mot
+            if any(p in t for p in _ia_mot._RISAS):
+                return "😂 Momento alegre"
+        except Exception:
+            pass
+        if any(p in t for p in _PALABRAS_TRISTE):
+            return "😢 Momento muy triste"
+        palabras = len(texto.split())
+        if pc is not None and pc >= 0.15 and palabras >= 40:
+            return "🗣️ Discusión"
+        if pc is not None and pc >= 0.30:
+            return "💥 Momento interesante"
+        if (d.get("caras") or 0) >= 3:
+            return "👥 Más personas en escena"
+        return "🔊 Tono de voz alto"
+    desde_ultimo_clip = [0]
+
+    # ---- Pedazos del en vivo (1.26) ----
+    # La arquitectura que aprobó el dueño: el en vivo se
+    # baja en PEDAZOS de 5 o 10 minutos (elegible). Cuando
+    # un pedazo cierra, queda como UN archivo local
+    # (_pedazos/pedazo_NNN.mp4) y el visor lo reproduce
+    # como un video normal — fluido, porque es un archivo
+    # y no un stream peleando — con el retraso del pedazo,
+    # que él acepta. Los clips salen de este MISMO material
+    # local (los segmentos que forman cada pedazo), con
+    # todo el acceso que un archivo da: letras de Whisper,
+    # seguimiento de YuNet, energía y contenido.
+    pedazo_seg_objetivo = max(1, int(pedazo_minutos)) * 60
+    pedazos_dir = os.path.join(out_dir, "_pedazos")
+    pedazo_estado = {"n": 0, "segs": [], "dur": 0.0}
+
+    def _cerrar_pedazo():
+        segs = pedazo_estado["segs"]
+        if not segs:
+            return
+        pedazo_estado["n"] += 1
+        n = pedazo_estado["n"]
+        dur = pedazo_estado["dur"]
+        pedazo_estado["segs"] = []
+        pedazo_estado["dur"] = 0.0
+        try:
+            os.makedirs(pedazos_dir, exist_ok=True)
+            destino = os.path.join(
+                pedazos_dir, f"pedazo_{n:03d}.mp4")
+            lista = os.path.join(
+                pedazos_dir, f"_lista_{n:03d}.txt")
+            with open(lista, "w", encoding="utf-8") as f:
+                for nombre_s in segs:
+                    r = os.path.join(buffer_dir, nombre_s) \
+                        .replace("'", "'\\''")
+                    f.write(f"file '{r}'\n")
+            _run([FFMPEG, "-y", "-v", "error", "-f", "concat",
+                  "-safe", "0", "-i", lista, "-c", "copy",
+                  destino])
+            try:
+                os.remove(lista)
+            except OSError:
+                pass
+            if not os.path.isfile(destino):
+                raise RuntimeError("el pedazo no se creó")
+            _evento("envivo_pedazo",
+                    f"Pedazo {n} del en vivo listo "
+                    f"({dur / 60.0:.1f} min): se ve dentro "
+                    f"del programa con el retraso del "
+                    f"pedazo.")
+            if on_pedazo:
+                try:
+                    on_pedazo(n, destino, dur)
+                except Exception:
+                    pass
+            # Buffer rodante de pedazos (1.26): en disco
+            # se quedan los 6 más nuevos (con pedazos de
+            # 10 min, 1 hora); al entrar el séptimo se
+            # borra el más viejo, y así sucesivamente.
+            try:
+                pedazos = sorted(
+                    (os.path.join(pedazos_dir, x)
+                     for x in os.listdir(pedazos_dir)
+                     if x.startswith("pedazo_")
+                     and x.endswith(".mp4")),
+                    key=lambda r: os.path.getmtime(r))
+                while len(pedazos) > MAX_PEDAZOS_EN_DISCO:
+                    viejo = pedazos.pop(0)
+                    os.remove(viejo)
+                    _evento(
+                        "envivo_pedazo_borrado",
+                        "Pedazo viejo borrado para hacer "
+                        f"espacio: {os.path.basename(viejo)} "
+                        f"(se quedan los "
+                        f"{MAX_PEDAZOS_EN_DISCO} más nuevos).")
+            except OSError:
+                pass
+        except Exception as e:
+            _evento("envivo_pedazo_error",
+                    f"El pedazo {n} no se pudo armar: {e}")
+
+    def _anotar_segmento_pedazo(nombre):
+        d = _duracion_segmento(
+            os.path.join(buffer_dir, nombre))
+        pedazo_estado["segs"].append(nombre)
+        pedazo_estado["dur"] += d if d > 0 \
+            else segment_seconds
+        if pedazo_estado["dur"] >= pedazo_seg_objetivo:
+            _cerrar_pedazo()
+
+    def sacar_clip(nombre, motivo):
+        """Corta el clip del momento que termina en el
+        segmento `nombre`, sin dejar de mirar el stream.
+        True si el clip quedó creado en out_dir."""
+        numero = len(clips) + 1
+        tmp_dir = os.path.join(buffer_dir, f"_clip_tmp_{numero}")
+        try:
+            fuente_clip = fuente_tramo(nombre, tmp_dir)
+            # 1.26: las LETRAS de lo que se habla, quemadas en
+            # el clip. Queja del dueño con la 1.24: «no le
+            # está poniendo las letras en pantalla» — este
+            # camino NUNCA pasaba subtítulos a make_clips. Si
+            # el modo trae el texto prendido, se transcribe el
+            # tramo con Whisper local y el .srt va al corte
+            # con la animación elegida (karaoke "color" por
+            # defecto). Si la IA no oyó voces, el clip sale
+            # sin letras y el motivo queda en el historial:
+            # nada de silencio.
+            srt_clip = None
+            if con_subtitulos:
+                srt_clip = subtitulos_ia(fuente_clip, tmp_dir)
+                _evento("envivo_clip_letras",
+                        f"Clip {numero}: "
+                        + ("con las letras de lo que se habla "
+                           "(Whisper local)."
+                           if srt_clip else
+                           "sin letras: la IA no oyó voces "
+                           "claras en este tramo."))
+            hechos = make_clips(
+                fuente_clip, tmp_dir,
+                clip_seconds=clip_seconds, clip_count=1,
+                vertical=vertical, watermark_image=watermark_image,
+                watermark_frac=watermark_frac,
+                calidad=calidad, patrocinio=patrocinio,
+                subtitle_file=srt_clip,
+                animacion_sub=animacion_sub,
+                encuadre=encuadre)
+            if not hechos:
+                # Antes este camino era SILENCIOSO: ni clip
+                # ni error, y nadie sabía qué había pasado.
+                _evento("envivo_clip_error",
+                        f"El momento de {nombre} ({motivo}) "
+                        f"no dio ningún clip al cortarlo.")
+                return False
+            destino = os.path.join(
+                out_dir, f"clip_en_vivo_{numero:03d}.mp4")
+            os.replace(hechos[0], destino)
+            clips.append(destino)
+            motivos[destino] = motivo
+            # Limpieza rodante de clips (1.26): en la
+            # carpeta se quedan los 50 más nuevos; el
+            # reguero de videítos viejos se borra solo.
+            _podados = podar_clips_carpeta(out_dir)
+            if _podados:
+                _evento(
+                    "envivo_limpieza",
+                    f"Limpieza rodante: {_podados} clip(s) "
+                    f"viejo(s) borrado(s); se quedan los "
+                    f"{MAX_CLIPS_EN_CARPETA} más nuevos.")
+            _evento("envivo_clip",
+                    f"Clip {numero} del en vivo creado "
+                    f"desde {nombre} ({motivo}): {destino}")
+            if on_clip:
+                try:
+                    on_clip(destino)
+                except Exception:
+                    pass
+            # El motivo inicial también se avisa por
+            # on_motivo: la tarjeta del clip lo muestra
+            # desde que nace (el afinado de los ojos lo
+            # actualiza después si ve algo más fuerte).
+            if on_motivo:
+                try:
+                    on_motivo(destino, motivo)
+                except Exception:
+                    pass
+            # 1.26: el motivo se AFINA con los ojos sobre el
+            # clip ya cortado (caída, movimiento, personas)
+            # en un hilo: si los ojos ven algo más fuerte que
+            # el «tono alto» genérico, el motivo se actualiza
+            # y la app lo repinta (on_motivo).
+            def _afinar_motivo(ruta_d=destino, motivo_d=motivo):
+                try:
+                    ojos = analizar_motivo_clip(
+                        ruta_d, con_texto=False)
+                    nuevo = ojos.get("motivo") or ""
+                    if nuevo in ("🤸 Alguien se cae",
+                                 "🏃 Más movimiento",
+                                 "👥 Más personas en escena") \
+                            and motivo_d == "🔊 Tono de voz alto":
+                        motivos[ruta_d] = nuevo
+                        _evento("envivo_clip_motivo",
+                                f"{ruta_d}: motivo afinado a "
+                                f"«{nuevo}» por los ojos.")
+                        if on_motivo:
+                            try:
+                                on_motivo(ruta_d, nuevo)
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
+            threading.Thread(target=_afinar_motivo,
+                             daemon=True).start()
+            estado(f"Clip {numero} sacado del en vivo")
+            return True
+        except Exception as e:
+            # Un clip fallido nunca tumba el monitoreo del en vivo.
+            _evento("envivo_clip_error",
+                    f"Un momento bueno de {nombre} no se "
+                    f"pudo cortar: {e}")
+            estado("Un momento bueno no se pudo cortar; sigo viendo")
+            return False
+        finally:
+            try:
+                for n in os.listdir(tmp_dir):
+                    os.remove(os.path.join(tmp_dir, n))
+                os.rmdir(tmp_dir)
+            except OSError:
+                pass
+
     def procesar_segmento(nombre):
         ruta = os.path.join(buffer_dir, nombre)
         procesados.add(nombre)
+        _anotar_segmento_pedazo(nombre)
         energia = _energia_media_segmento(
             ruta, os.path.join(buffer_dir, "_energia_tmp.wav"))
         if energia is None:
@@ -1388,68 +1864,138 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                     f"del segmento (¿sin audio?); no cuenta "
                     f"para la línea base ni para clips.")
             return
-        if baseline:
-            promedio = sum(baseline) / len(baseline)
-            # Momento bueno: suena bastante más fuerte que lo normal
-            # hasta ahora y pasa un piso mínimo (no es silencio).
-            umbral = max(promedio * 1.8, promedio + 0.002)
-            es_momento = energia >= umbral \
-                and energia >= 0.003
-            _evento("envivo_puntaje",
-                    f"{nombre}: puntaje {energia:.5f} · "
-                    f"línea base {promedio:.5f} · umbral "
-                    f"{umbral:.5f} · "
-                    + ("MOMENTO BUENO: sale clip."
-                       if es_momento else
-                       "no llega: sigue como línea base."))
+        desde_ultimo_clip[0] += 1
+        promedio = (sum(baseline) / len(baseline)) if baseline \
+            else None
+        ultimo_promedio[0] = promedio
+        # 1.26: si los oídos están transcribiendo ESTE
+        # segmento, se les espera un poco (tope 4 s) antes de
+        # decidir: en un en vivo real la transcripción tarda
+        # menos que el segmento, y en una fuente rápida (un
+        # archivo que se vuelca de golpe) la decisión no se
+        # queda sin el contenido por la prisa.
+        if hay_oidos and nombre in encolados \
+                and nombre not in textos:
+            tope_t = time.monotonic() + 4.0
+            while nombre not in textos \
+                    and time.monotonic() < tope_t \
+                    and not stop_event.is_set():
+                stop_event.wait(0.2)
+        # 1.26: las TRES señales del momento — energía (el
+        # volumen de siempre), CONTENIDO (lo que se dijo en
+        # esta ventana, de los oídos) y PERSONAS (los ojos).
+        # El «mejor» de la ventana ya no es el más ruidoso:
+        # es el de mayor puntaje combinado.
+        texto_v = _texto_ventana(nombre)
+        pc = None
+        if hay_oidos and (texto_v or nombre in textos):
+            try:
+                import ia_local as _ia_pc
+                pc = _ia_pc.puntaje_texto(texto_v)
+            except Exception:
+                pc = None
+        caras = _caras_segmento(nombre)
+        energia_rel = (energia / promedio) if promedio else 1.0
+        if pc is None:
+            combinado = energia_rel / 1.45
         else:
+            combinado = (0.5 * (energia_rel / 1.45)
+                         + 0.5 * min(pc / 0.6, 1.6))
+        puntaje_seg = combinado * (1.0 + 0.1 * min(caras, 3))
+        datos_seg[nombre] = {"energia": energia, "pc": pc,
+                             "caras": caras, "texto": texto_v,
+                             "puntaje": puntaje_seg}
+        if mejor["nombre"] is None \
+                or puntaje_seg > mejor["puntaje"]:
+            mejor["nombre"] = nombre
+            mejor["energia"] = energia
+            mejor["puntaje"] = puntaje_seg
+        if promedio is None:
             es_momento = False
             _evento("envivo_puntaje",
                     f"{nombre}: puntaje {energia:.5f} · "
                     f"primer segmento medido: queda como "
                     f"inicio de la línea base.")
-        if not es_momento:
-            baseline.append(energia)
-            del baseline[:-20]  # solo importan los últimos 20
+        else:
+            # Momento bueno: 1.25 decidía SOLO por volumen
+            # (1.45× la línea base y un piso mínimo). 1.26:
+            # con oídos, manda el puntaje COMBINADO (volumen
+            # + contenido) y un grito extremo sigue valiendo
+            # solo; sin oídos, la regla es la de la 1.25 tal
+            # cual.
+            umbral = max(promedio * 1.45, promedio + 0.002)
+            if pc is None:
+                es_momento = energia >= umbral \
+                    and energia >= 0.003
+            else:
+                # El atajo por volumen solo vale para un
+                # estallido DE VERDAD (4× la energía media ≈
+                # el doble de volumen: un grito o una
+                # ovación); un ruido sostenido cualquiera ya
+                # no se cuela sin contenido. Y el camino del
+                # puntaje combinado exige CONTENIDO de
+                # verdad (pc ≥ 0.15): en la prueba E2E un
+                # ruido rosa fuerte (pc = 0, sin una sola
+                # palabra) se colaba porque el término de
+                # energía solo ya llegaba a 1.0.
+                es_momento = energia >= 0.003 and (
+                    (pc >= 0.15 and combinado >= 1.0)
+                    or energia >= promedio * 4.0)
+            _evento("envivo_puntaje",
+                    f"{nombre}: energía {energia:.5f} · "
+                    f"línea base {promedio:.5f} · umbral "
+                    f"{umbral:.5f} · contenido "
+                    + ("—" if pc is None else f"{pc:.2f}")
+                    + f" · personas {caras} · "
+                    + ("MOMENTO BUENO: sale clip."
+                       if es_momento else
+                       "no llega."))
+        if es_momento:
+            if sacar_clip(nombre,
+                          _motivo_trigger(datos_seg[nombre])):
+                try:
+                    ultimo_idx_clip[0] = int(nombre[4:-4])
+                except Exception:
+                    pass
+                mejor["nombre"] = None
+                mejor["energia"] = -1.0
+                mejor["puntaje"] = -1.0
+                desde_ultimo_clip[0] = 0
             return
-        # Momento bueno -> clip, sin dejar de mirar el stream.
-        numero = len(clips) + 1
-        tmp_dir = os.path.join(buffer_dir, f"_clip_tmp_{numero}")
-        try:
-            fuente_clip = fuente_tramo(nombre, tmp_dir)
-            hechos = make_clips(
-                fuente_clip, tmp_dir,
-                clip_seconds=clip_seconds, clip_count=1,
-                vertical=vertical, watermark_image=watermark_image,
-                watermark_frac=watermark_frac,
-                calidad=calidad, patrocinio=patrocinio)
-            if hechos:
-                destino = os.path.join(
-                    out_dir, f"clip_en_vivo_{numero:03d}.mp4")
-                os.replace(hechos[0], destino)
-                clips.append(destino)
-                _evento("envivo_clip",
-                        f"Clip {numero} del en vivo creado "
-                        f"desde {nombre}: {destino}")
-                if on_clip:
+        # Garantía anti «guarda solamente» (1.25): si la
+        # ventana de ~3 minutos no dio ningún clip por el
+        # umbral, sale el del mejor momento medido en ella.
+        # 1.26: el piso también lo pasa un momento de
+        # contenido fuerte aunque su volumen sea normal.
+        if desde_ultimo_clip[0] >= SEGMENTOS_GARANTIA \
+                and mejor["nombre"] is not None:
+            d_mejor = datos_seg.get(mejor["nombre"], {})
+            pasa_piso = (
+                mejor["energia"] >= 0.003
+                and (promedio is None
+                     or mejor["energia"] >= promedio * 1.15)
+            ) or (d_mejor.get("pc") or 0.0) >= 0.40
+            if pasa_piso:
+                nombre_mejor = mejor["nombre"]
+                if sacar_clip(nombre_mejor,
+                              _motivo_trigger(d_mejor)):
                     try:
-                        on_clip(destino)
+                        ultimo_idx_clip[0] = int(
+                            nombre_mejor[4:-4])
                     except Exception:
                         pass
-                estado(f"Clip {numero} sacado del en vivo")
-        except Exception as e:
-            # Un clip fallido nunca tumba el monitoreo del en vivo.
-            _evento("envivo_clip_error",
-                    f"Un momento bueno de {nombre} no se "
-                    f"pudo cortar: {e}")
-            estado("Un momento bueno no se pudo cortar; sigo viendo")
-        finally:
-            try:
-                for n in os.listdir(tmp_dir):
-                    os.remove(os.path.join(tmp_dir, n))
-                os.rmdir(tmp_dir)
-            except OSError:
-                pass
+                mejor["nombre"] = None
+                mejor["energia"] = -1.0
+                mejor["puntaje"] = -1.0
+                desde_ultimo_clip[0] = 0
+        # La línea base solo aprende de lo NORMAL: un
+        # segmento que ya supera 1.15× la base es candidato
+        # a momento y NO entra (si entrara, la base subiría
+        # con los propios momentos y el umbral se escaparía:
+        # la falla de la 1.24 reproducida en pruebas).
+        if promedio is None or energia < promedio * 1.15:
+            baseline.append(energia)
+            del baseline[:-20]  # solo importan los últimos 20
 
     es_local = os.path.isfile(url) or url.startswith("file://")
     # Un live de RED se reconecta de forma persistente (1.16);
@@ -1517,6 +2063,7 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                 # Todos los segmentos menos el último ya terminaron.
                 for nombre in listar_segmentos()[:-1]:
                     if nombre not in procesados:
+                        _encolar_texto(nombre)
                         procesar_segmento(nombre)
                 limpiar_buffer()
                 # Control de espacio en disco (1.16).
@@ -1561,9 +2108,30 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                     proc.kill()
         # El stream se detuvo o terminó: se procesa lo que quede,
         # incluido el último segmento, que ya quedó cerrado.
+        # 1.26: antes de decidir los últimos, se espera (con
+        # tope) a que los oídos terminen de transcribir lo
+        # encolado: las decisiones de cierre también son por
+        # contenido, no solo por volumen.
+        for nombre in listar_segmentos():
+            if nombre not in procesados:
+                _encolar_texto(nombre)
+        if hay_oidos:
+            # Tope amplio (120 s): en una computadora lenta
+            # la cola de transcripciones puede ir atrasada
+            # y los últimos clips también merecen decidirse
+            # por contenido. Si el dueño detuvo el en vivo,
+            # la espera se corta al momento.
+            tope_espera = time.monotonic() + 120.0
+            while cola_textos.unfinished_tasks > 0 \
+                    and time.monotonic() < tope_espera \
+                    and not stop_event.is_set():
+                stop_event.wait(0.2)
         for nombre in listar_segmentos():
             if nombre not in procesados:
                 procesar_segmento(nombre)
+        # El último pedazo se cierra con lo que haya: el
+        # material bajado nunca se queda sin presentar.
+        _cerrar_pedazo()
         existentes = listar_segmentos()
         if existentes:
             try:
@@ -1588,11 +2156,23 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
         estado(f"El en vivo se cortó; reconectando ({intento}) "
                f"en {espera} s…")
         stop_event.wait(espera)
+    # 1.25: si el en vivo terminó y NUNCA salió un clip pero
+    # sí hubo un mejor momento con audio de verdad, se corta
+    # ese antes de cerrar: «guardé todo y no saqué nada» no
+    # puede pasar ni en un en vivo corto.
+    if not clips and mejor["nombre"] is not None \
+            and mejor["energia"] >= 0.003:
+        sacar_clip(mejor["nombre"],
+                   _motivo_trigger(
+                       datos_seg.get(mejor["nombre"], {})))
     estado("En vivo detenido" if stop_event.is_set()
            else "La transmisión terminó")
     return {"clips": clips,
             "viendo_segundos": time.monotonic() - inicio,
-            "buffer_dir": buffer_dir}
+            "buffer_dir": buffer_dir,
+            "motivos": dict(motivos),
+            "pedazos": pedazo_estado["n"],
+            "pedazos_dir": pedazos_dir}
 
 
 # ---------- Rendimiento: GPU si hay, CPU si no (1.16) ----------
@@ -2081,6 +2661,27 @@ def extraer_frame_visor(video_path, segundo, out_png, ancho=480):
             _run(base + cola, timeout=25)
     else:
         _run(base + cola, timeout=25)
+    if not os.path.isfile(out_png) and segundo <= 90:
+        # Respaldo (1.25): hay segmentos que empiezan a mitad
+        # de un grupo de frames (pasa al cortar un en vivo que
+        # se repite en bucle y con algunas señales): la
+        # búsqueda rápida sale con código 0 pero NO escribe
+        # imagen, y el visor se quedaba «esperando la primera
+        # imagen» para siempre. Se reintenta UNA vez con
+        # búsqueda exacta (el -ss DESPUÉS del -i: ffmpeg
+        # decodifica desde el principio del segmento y
+        # descarta hasta el punto), que sí encuentra el frame.
+        # Solo con segundos chicos (segmentos del en vivo y
+        # miniaturas): en un video largo decodificar desde el
+        # principio sería demasiado lento.
+        cola_exacta = ["-i", video_path, "-ss",
+                       f"{segundo:.2f}", "-frames:v", "1",
+                       "-vf", f"scale={int(ancho)}:-2,setsar=1",
+                       out_png]
+        try:
+            _run(base + cola_exacta, timeout=25)
+        except Exception:
+            pass
     if not os.path.isfile(out_png):
         raise RuntimeError("No se pudo sacar la imagen de ese momento.")
     return out_png
@@ -2293,7 +2894,8 @@ def make_clip_desde(input_path, out_dir, desde, clip_seconds=30,
                     watermark_frac=0.20,
                     calidad="maxima", patrocinio=None,
                     nombre="clip_desde_visor",
-                    subtitle_file=None, animacion_sub="completo"):
+                    subtitle_file=None, animacion_sub="completo",
+                    encuadre="zoom"):
     """Crea UN clip que empieza (casi) en el segundo `desde` del
     video dado, usando make_clips para el formato final. Primero
     se recorta un tramo temporal que empieza justo en `desde`
@@ -2325,7 +2927,8 @@ def make_clip_desde(input_path, out_dir, desde, clip_seconds=30,
             vertical=vertical, watermark_image=watermark_image,
             watermark_frac=watermark_frac,
             calidad=calidad, patrocinio=patrocinio,
-            subtitle_file=sub_final, animacion_sub=animacion_sub)
+            subtitle_file=sub_final, animacion_sub=animacion_sub,
+            encuadre=encuadre)
     finally:
         for _r in (tmp, sub_tmp):
             if _r:
@@ -2343,11 +2946,76 @@ def make_clip_desde(input_path, out_dir, desde, clip_seconds=30,
     return destino
 
 
+def mejor_posicion_buffer(buffer_dir, ventana_seg, clip_seg):
+    """El mejor sitio para un clip de `clip_seg` segundos
+    dentro de los últimos `ventana_seg` del buffer rodante
+    (1.26): cada ventana candidata se puntúa por la energía
+    de su audio y, entre las tres mejores, por las personas
+    en escena (los ojos). Así un «30 ↩» no corta a ciegas el
+    final: busca lo mejor de esos 30 minutos. Devuelve el
+    inicio (segundos desde el buffer, como lo entiende
+    clip_desde_buffer) o None si no hay datos."""
+    info = info_buffer_en_vivo(buffer_dir)
+    segs = info["segmentos"]
+    total = info["total"]
+    if not segs or total <= 0:
+        return None
+    clip_seg = float(clip_seg)
+    desde = max(0.0, total - float(ventana_seg))
+    tmp_wav = os.path.join(buffer_dir, "_energia_tmp.wav")
+    energias = []
+    for s in segs:
+        if s["inicio"] + s["duracion"] < desde:
+            energias.append(None)
+            continue
+        e = _energia_media_segmento(s["ruta"], tmp_wav)
+        energias.append(e if e is not None else 0.0)
+    candidatos = []
+    for s in segs:
+        ini = s["inicio"]
+        if ini < desde - 0.01 or ini > total - clip_seg + 0.01:
+            continue
+        fin = ini + clip_seg
+        suma = 0.0
+        peso = 0.0
+        for j, s2 in enumerate(segs):
+            if energias[j] is None:
+                continue
+            solape = (min(s2["inicio"] + s2["duracion"], fin)
+                      - max(s2["inicio"], ini))
+            if solape > 0:
+                suma += energias[j] * solape
+                peso += solape
+        if peso > 0:
+            candidatos.append((ini, suma / peso))
+    if not candidatos:
+        return None
+    candidatos.sort(key=lambda c: -c[1])
+    mejor_ini, mejor_e = candidatos[0]
+    mejor_score = mejor_e
+    for ini, e in candidatos[:3]:
+        caras = 0
+        try:
+            import ia_local
+            png = os.path.join(buffer_dir, "_mejor_tmp.png")
+            frame_en_buffer(
+                buffer_dir,
+                max(0.0, total - (ini + clip_seg / 2.0)),
+                png, ancho=320)
+            caras = len(ia_local.detectar_caras_en_imagen(png))
+        except Exception:
+            caras = 0
+        score = e * (1.0 + 0.15 * min(caras, 3))
+        if score > mejor_score:
+            mejor_score, mejor_ini = score, ini
+    return mejor_ini
+
+
 def clip_desde_buffer(buffer_dir, posicion, clip_seconds=30,
                       out_dir=None, vertical=True,
                       watermark_image=None, watermark_frac=0.20,
                       calidad="maxima",
-                      patrocinio=None):
+                      patrocinio=None, encuadre="zoom"):
     """Crea un clip desde un punto del buffer rodante del en vivo.
     `posicion` son segundos contados desde el segmento más viejo
     del buffer (ver info_buffer_en_vivo). Concatena los segmentos
@@ -2386,7 +3054,8 @@ def clip_desde_buffer(buffer_dir, posicion, clip_seconds=30,
             clip_seconds=clip_seconds, vertical=vertical,
             watermark_image=watermark_image,
             watermark_frac=watermark_frac, calidad=calidad,
-            patrocinio=patrocinio, nombre="clip_en_vivo_visor")
+            patrocinio=patrocinio, nombre="clip_en_vivo_visor",
+            encuadre=encuadre)
     finally:
         for ruta in (lista, junto):
             try:
@@ -2774,7 +3443,8 @@ def subtitulos_ia(input_path, out_dir):
 def make_styled_video(input_path, out_dir, estilo="caricatura", vertical=True,
                       calidad="maxima", watermark_image=None,
                       watermark_frac=0.20, progress=None,
-                      subtitle_file=None, animacion_sub="completo"):
+                      subtitle_file=None, animacion_sub="completo",
+                      encuadre="zoom"):
     """
     Convierte el video completo a un estilo dibujado, solo con FFmpeg:
     - "caricatura": colores suaves y vivos con bordes marcados.
@@ -2788,6 +3458,20 @@ def make_styled_video(input_path, out_dir, estilo="caricatura", vertical=True,
         f"scale={w}:{h}:force_original_aspect_ratio=increase,"
         f"crop={w}:{h},setsar=1"
     )
+    if vertical and encuadre in ("zoom", "borroso"):
+        # 1.26: también en Caricatura el encuadre hace zoom
+        # al que habla (el estilo se aplica sobre el cuadro
+        # ya encuadrado). El «borroso» aquí equivale al zoom:
+        # el efecto de dibujo ES el fondo de este modo.
+        try:
+            total_v = video_duration_seconds(input_path)
+        except Exception:
+            total_v = 0.0
+        if total_v > 0:
+            cadena_z = _vf_zoom_hablante(
+                input_path, 0.0, total_v, w, h, t_base=0.0)
+            if cadena_z:
+                base = cadena_z
     if estilo == "fotonovela":
         estilo_fc = (
             "[0:v]split[a][b];"
@@ -2841,11 +3525,394 @@ def make_styled_video(input_path, out_dir, estilo="caricatura", vertical=True,
     return out_path
 
 
+# ---------- Seguimiento de la persona y motivo del clip (1.26) --
+# Queja del dueño probando la 1.24: «no le está siguiendo la
+# persona en vivo para cada clip» — el recorte vertical era un
+# crop FIJO al centro y la persona salía cortada si estaba a un
+# lado. Ahora el recorte SIGUE a la persona (ojos YuNet con el
+# SeguidorPersona de ia_local) y cada clip puede decir POR QUÉ
+# salió, con señales reales medidas del propio clip.
+
+def _trayectoria_persona(ruta, inicio, duracion, muestras=10):
+    """Muestrea el tramo [inicio, inicio+duracion] siguiendo a
+    la persona con los ojos de la IA local. Devuelve un dict:
+    {"puntos": [(t_rel, cx_norm)], "caras_max": int,
+     "caras_media": float, "movimiento": 0..1,
+     "caida": bool, "ancho": W, "alto": H}
+    Sin OpenCV o sin caras devuelve {"puntos": []} y el que
+    llama sigue con el recorte de siempre (al centro)."""
+    datos = {"puntos": [], "caras_max": 0, "caras_media": 0.0,
+             "movimiento": 0.0, "caida": False,
+             "ancho": 0, "alto": 0}
+    try:
+        import cv2
+        import ia_local
+        cap = cv2.VideoCapture(ruta)
+        if not cap.isOpened():
+            return datos
+        ancho = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        alto = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        datos["ancho"], datos["alto"] = ancho, alto
+        if ancho <= 0 or alto <= 0 or duracion <= 0:
+            cap.release()
+            return datos
+        seguidor = ia_local.SeguidorPersona()
+        conteos = []
+        prev_gray = None
+        movs = []
+        centros_y = []          # (t_rel, cy_norm) para la caída
+        for i in range(max(2, int(muestras))):
+            t_rel = duracion * (i + 0.5) / max(2, int(muestras))
+            cap.set(cv2.CAP_PROP_POS_MSEC,
+                    (inicio + t_rel) * 1000.0)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            caras = ia_local.detectar_caras(frame)
+            conteos.append(len(caras))
+            centro = seguidor.paso(frame)
+            if centro is not None:
+                datos["puntos"].append(
+                    (t_rel, centro[0] / float(ancho)))
+                centros_y.append((t_rel, centro[1] / float(alto)))
+            try:
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                gray = cv2.resize(gray, (160, 90))
+                if prev_gray is not None:
+                    dif = cv2.absdiff(gray, prev_gray)
+                    movs.append(float(dif.mean()) / 255.0)
+                prev_gray = gray
+            except Exception:
+                pass
+        cap.release()
+        if conteos:
+            datos["caras_max"] = max(conteos)
+            datos["caras_media"] = sum(conteos) / len(conteos)
+        if movs:
+            # La diferencia media típica de un video vivo ronda
+            # 0.02-0.10; se normaliza a 0..1 con techo en 0.20.
+            datos["movimiento"] = min(
+                1.0, (sum(movs) / len(movs)) / 0.20)
+        # Caída: el centro de la persona baja MUY rápido en la
+        # imagen (cy crece hacia abajo) en poco tiempo.
+        for a in range(len(centros_y)):
+            for b in range(a + 1, len(centros_y)):
+                dt = centros_y[b][0] - centros_y[a][0]
+                if dt <= 0 or dt > 1.6:
+                    continue
+                if centros_y[b][1] - centros_y[a][1] >= 0.35:
+                    datos["caida"] = True
+        return datos
+    except Exception:
+        return datos
+
+
+def _energia_por_tramos(ruta, inicio, duracion, paso=0.5):
+    """La energía (RMS 0..~1) del audio por tramos de `paso`
+    segundos dentro de [inicio, inicio+duracion]. Se usa
+    para saber EN QUÉ tramos hay voz al elegir al hablante.
+    [] si no se pudo medir."""
+    import math
+    import tempfile
+    fd, tmp = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
+    try:
+        _run([FFMPEG, "-y", "-v", "error",
+              "-ss", f"{float(inicio):.2f}", "-i", ruta,
+              "-t", f"{float(duracion):.2f}", "-vn",
+              "-ac", "1", "-ar", "16000", tmp])
+        import wave
+        wv = wave.open(tmp, "rb")
+        n = wv.getnframes()
+        crudos = wv.readframes(n)
+        wv.close()
+        import array
+        muestras = array.array("h")
+        muestras.frombytes(crudos)
+        por_tramo = max(1, int(16000 * paso))
+        salida = []
+        for i in range(0, len(muestras), por_tramo):
+            trozo = muestras[i:i + por_tramo]
+            if not trozo:
+                break
+            salida.append(
+                math.sqrt(sum(v * v for v in trozo)
+                          / len(trozo)) / 32768.0)
+        return salida
+    except Exception:
+        return []
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def _encuadre_hablante(ruta, inicio, duracion, paso=0.5):
+    """Quién habla y dónde está, tramo a tramo (1.26): los
+    ojos siguen TODAS las caras y el HABLANTE de cada tramo
+    se elige por la señal disponible — la cara que más se
+    mueve mientras hay voz (energía del audio del tramo),
+    con ventaja a la cara más grande y con HISTÉRESIS: el
+    encuadre solo cambia de persona si la otra gana claro
+    dos tramos seguidos (nada de saltos bruscos). Si nadie
+    se mueve, manda la cara principal (la más grande).
+    Devuelve {"puntos": [(t_rel, cx_norm, cy_norm)],
+    "cara_h": alto típico de la cara del hablante (fracción
+    del alto), "caras": cuántas personas se vieron,
+    "ancho", "alto"} o None si no se vio a nadie."""
+    try:
+        import cv2
+        import ia_local
+    except Exception:
+        return None
+    cap = cv2.VideoCapture(ruta)
+    if not cap.isOpened():
+        return None
+    W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    if W <= 0 or H <= 0 or duracion <= 0:
+        cap.release()
+        return None
+    n = max(2, int(duracion / paso))
+    energias = _energia_por_tramos(ruta, inicio, duracion, paso)
+    e_max = max(energias) if energias else 0.0
+    tracks = []
+    muestras = []
+    prev = {}
+    for i in range(n):
+        t = inicio + (i + 0.5) * paso
+        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            muestras.append({})
+            continue
+        caras = [c for c in ia_local.detectar_caras(frame)
+                 if c[4] >= 0.6 and c[2] >= 0.04 * W
+                 and c[3] >= 0.04 * H]
+        actual = {}
+        usados = set()
+        for (x, y, cw, ch, _s) in caras:
+            cx, cy = x + cw / 2.0, y + ch / 2.0
+            mejor_j, mejor_d = None, 0.30 * (W + H) / 2.0
+            for j, tr in enumerate(tracks):
+                if j in usados:
+                    continue
+                d = ((tr["cx"] - cx) ** 2
+                     + (tr["cy"] - cy) ** 2) ** 0.5
+                if d < mejor_d:
+                    mejor_j, mejor_d = j, d
+            if mejor_j is None:
+                tracks.append({"cx": cx, "cy": cy,
+                               "w": cw, "h": ch})
+                mejor_j = len(tracks) - 1
+            mov = 0.0
+            if mejor_j in prev:
+                px, py = prev[mejor_j]
+                mov = ((cx - px) ** 2 + (cy - py) ** 2) ** 0.5 \
+                    / float(W)
+            tracks[mejor_j].update(
+                {"cx": cx, "cy": cy, "w": cw, "h": ch})
+            usados.add(mejor_j)
+            actual[mejor_j] = (cx, cy, cw, ch, mov)
+        prev = {j: (v[0], v[1]) for j, v in actual.items()}
+        muestras.append(actual)
+    cap.release()
+    if not tracks:
+        return None
+    puntos = []
+    alturas = []
+    hablante = None
+    candidato = None
+    candidato_veces = 0
+    for i, actual in enumerate(muestras):
+        t_rel = (i + 0.5) * paso
+        e_norm = (energias[i] / e_max) if (
+            e_max > 0 and i < len(energias)) else 0.0
+
+        def _score(j):
+            _cx, _cy, _cw, ch, mov = actual[j]
+            return (mov * 3.0 + 0.02) * (0.4 + e_norm) \
+                * (0.5 + ch / float(H))
+
+        if actual:
+            mejor_j = max(actual, key=_score)
+            if hablante is None or hablante not in actual:
+                hablante = mejor_j
+                candidato, candidato_veces = None, 0
+            elif mejor_j != hablante:
+                s_new = _score(mejor_j)
+                s_cur = _score(hablante) \
+                    if hablante in actual else 0.0
+                if s_new > s_cur * 1.4:
+                    if candidato == mejor_j:
+                        candidato_veces += 1
+                    else:
+                        candidato, candidato_veces = mejor_j, 1
+                    if candidato_veces >= 2:
+                        hablante = mejor_j
+                        candidato, candidato_veces = None, 0
+                else:
+                    candidato, candidato_veces = None, 0
+            else:
+                candidato, candidato_veces = None, 0
+        if hablante is not None and hablante in actual:
+            cx, cy, _cw, ch, _m = actual[hablante]
+            puntos.append((t_rel, cx / float(W), cy / float(H)))
+            alturas.append(ch / float(H))
+        elif puntos:
+            puntos.append((t_rel, puntos[-1][1], puntos[-1][2]))
+    if not puntos:
+        return None
+    alturas.sort()
+    cara_h = alturas[len(alturas) // 2] if alturas else 0.18
+    return {"puntos": puntos, "cara_h": cara_h,
+            "caras": len(tracks), "ancho": W, "alto": H}
+
+
+def _vf_zoom_hablante(ruta, inicio, duracion, w, h, t_base=0.0):
+    """La cadena de encuadre CON ZOOM al que habla (1.26):
+    recorta en la fuente una ventana con la proporción del
+    destino, centrada en el hablante y con el tamaño que
+    manda su cara (la persona llena el cuadro, sin franjas
+    negras JAMÁS: siempre se recorta para llenar, nunca se
+    acolchona). El centro se mueve por escalones cortos
+    detrás del hablante (expresiones de ffmpeg por frame).
+    `t_base`: el reloj que traen los frames (con -copyts,
+    el tiempo original; si no, 0). None si no se vio a
+    nadie: manda el relleno centrado de siempre."""
+    # El muestreo se adapta al largo: en un clip corto se
+    # mira cada medio segundo; en un video largo, más
+    # espaciado (el encuadre cambia igual de hablante, solo
+    # que con menos escalones).
+    if duracion <= 30:
+        paso_m = 0.5
+    elif duracion <= 90:
+        paso_m = 1.0
+    else:
+        paso_m = 2.0
+    datos = _encuadre_hablante(ruta, inicio, duracion,
+                               paso=paso_m)
+    if not datos:
+        return None
+    W, H = datos["ancho"], datos["alto"]
+    # La ventana: el alto lo manda la cara del hablante
+    # (cara × ~4.2 = cabeza, hombros y torso), acotado a
+    # entre la mitad del cuadro y el cuadro entero.
+    wh = datos["cara_h"] * H * 4.2
+    wh = max(0.50 * H, min(float(H), wh))
+    ww = wh * (w / float(h))
+    if ww > W:
+        ww = float(W)
+        wh = ww * (h / float(w))
+    if wh > H:
+        wh = float(H)
+        ww = wh * (w / float(h))
+    ww_i = max(16, int(round(ww)))
+    wh_i = max(16, int(round(wh)))
+    puntos = datos["puntos"]
+    if len(puntos) > 14:
+        paso_i = len(puntos) / 14.0
+        puntos = [puntos[int(i * paso_i)] for i in range(14)]
+
+    def _valores(eje, tam_fuente, tam_ventana, frac):
+        vals = []
+        for (_t, cx, cy) in puntos:
+            c = (cx if eje == 0 else cy) * tam_fuente
+            v = int(round(c - tam_ventana * frac))
+            vals.append(max(0, min(int(tam_fuente - tam_ventana),
+                                   v)))
+        return vals
+
+    def _expr(vals):
+        if len(set(vals)) == 1:
+            return str(vals[0])
+        e = str(vals[-1])
+        for i in range(len(puntos) - 2, -1, -1):
+            tm = t_base + (puntos[i][0] + puntos[i + 1][0]) / 2.0
+            e = f"if(lt(t,{tm:.2f}),{vals[i]},{e})"
+        return e
+
+    xs = _valores(0, W, ww_i, 0.5)
+    ys = _valores(1, H, wh_i, 0.42)
+    return (f"crop={ww_i}:{wh_i}:x='{_expr(xs)}':y='{_expr(ys)}',"
+            f"scale={w}:{h},setsar=1")
+
+
+_PALABRAS_TRISTE = ("triste", "llorar", "llorando", "lágrimas",
+                    "lagrimas", "qué pena", "que pena", "dolor",
+                    "sufriendo", "murió", "murio", "falleció",
+                    "fallecio")
+
+
+def analizar_motivo_clip(ruta, con_texto=True):
+    """POR QUÉ salió este clip, con señales reales del propio
+    archivo: los ojos (personas, movimiento, caída), los
+    oídos (lo que se dijo, si se transcribe) y el puntaje de
+    contenido de la IA. Devuelve un dict con "motivo" (con su
+    emoji, listo para mostrar), "texto" (lo hablado, si se
+    pudo oír) y las señales crudas. Nunca inventa: sin señal
+    fuerte, el motivo es el tono de voz/alto volumen."""
+    salida = {"motivo": "🔊 Tono de voz alto", "texto": "",
+              "caras_max": 0, "caras_media": 0.0,
+              "movimiento": 0.0, "caida": False, "puntaje": 0.0}
+    try:
+        dur = video_duration_seconds(ruta)
+    except Exception:
+        dur = 0.0
+    if dur > 0:
+        datos = _trayectoria_persona(ruta, 0.0, dur, muestras=12)
+        salida["caras_max"] = datos["caras_max"]
+        salida["caras_media"] = datos["caras_media"]
+        salida["movimiento"] = datos["movimiento"]
+        salida["caida"] = datos["caida"]
+    texto = ""
+    puntaje = 0.0
+    if con_texto:
+        try:
+            import ia_local
+            datos_t = ia_local.transcribir(ruta)
+            if datos_t.get("ok"):
+                texto = " ".join(
+                    (s.get("texto") or "")
+                    for s in datos_t.get("segmentos") or []
+                ).strip()
+                puntaje = ia_local.puntaje_texto(texto)
+        except Exception:
+            texto, puntaje = "", 0.0
+    salida["texto"] = texto
+    salida["puntaje"] = puntaje
+    t = " " + texto.lower() + " "
+    try:
+        import ia_local
+        hay_risas = any(p in t for p in ia_local._RISAS)
+    except Exception:
+        hay_risas = "jaja" in t
+    palabras = len(texto.split())
+    ritmo = palabras / dur if dur > 0 else 0.0
+    if salida["caida"]:
+        salida["motivo"] = "🤸 Alguien se cae"
+    elif hay_risas:
+        salida["motivo"] = "😂 Momento alegre"
+    elif any(p in t for p in _PALABRAS_TRISTE):
+        salida["motivo"] = "😢 Momento muy triste"
+    elif ritmo >= 2.4 and palabras >= 12:
+        salida["motivo"] = "🗣️ Discusión"
+    elif puntaje >= 0.30:
+        salida["motivo"] = "💥 Momento interesante"
+    elif salida["caras_media"] >= 2.0 or salida["caras_max"] >= 3:
+        salida["motivo"] = "👥 Más personas en escena"
+    elif salida["movimiento"] >= 0.55:
+        salida["motivo"] = "🏃 Más movimiento"
+    return salida
+
+
 def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                vertical=True, watermark_image=None, watermark_frac=0.20,
                progress=None,
                calidad="maxima", subtitle_file=None, patrocinio=None,
-               animacion_sub="completo"):
+               animacion_sub="completo", seguir_persona=True,
+               encuadre="zoom"):
     """
     Corta el video en clips repartidos por todo el video.
     - vertical=True  -> 1080x1920 (Reels/TikTok), recorte central a pantalla completa
@@ -2904,18 +3971,89 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
 
     def _hacer_uno(i, start):
         out_path = os.path.join(out_dir, f"clip_{i + 1}.mp4")
-        vf_final = vf
-        if sub_name:
-            vf_final = vf + "," + _filtro_subs(sub_name, sub_es_ass)
+        # Reloj de los frames al recortar: con subtítulos el
+        # render va con -copyts y los tiempos son los del
+        # video original; sin ellos, empiezan en cero.
+        t_base = start if sub_name else 0.0
+        # Encuadre (1.26): ZOOM al que habla sobre la cadena
+        # de relleno de siempre. Sin caras detectadas queda
+        # el relleno centrado — en ningún camino hay franjas
+        # negras: siempre se recorta para LLENAR el cuadro.
+        cadena = vf
+        if vertical and seguir_persona:
+            cadena_zoom = _vf_zoom_hablante(
+                input_path, start, clip_seconds, w, h,
+                t_base=t_base)
+            if cadena_zoom:
+                cadena = cadena_zoom
+        sub_cadena = _filtro_subs(sub_name, sub_es_ass) \
+            if sub_name else ""
         extra_ts = ["-copyts"] if sub_name else []
-        if watermark_image:
+        limite = ["-to", str(start + clip_seconds)] if sub_name \
+            else ["-t", str(clip_seconds)]
+        es_borroso = bool(vertical and encuadre == "borroso")
+        if es_borroso:
+            # FONDO BORROSO ELEGANTE (1.26): el mismo video
+            # desenfocado llena la pantalla entera y el clip
+            # con zoom al hablante va centrado encima (a
+            # 3/4 del alto). Los subtítulos se queman sobre
+            # el cuadro ya compuesto.
+            fh = int(round(h * 0.75))
+            cadena_fg = None
+            if seguir_persona:
+                cadena_fg = _vf_zoom_hablante(
+                    input_path, start, clip_seconds, w, fh,
+                    t_base=t_base)
+            if not cadena_fg:
+                cadena_fg = (
+                    f"scale={w}:{fh}:"
+                    f"force_original_aspect_ratio=increase,"
+                    f"crop={w}:{fh},setsar=1")
+            fc = (
+                f"[0:v]split=2[ia][ib];"
+                f"[ia]scale={w}:{h}:"
+                f"force_original_aspect_ratio=increase,"
+                f"crop={w}:{h},gblur=sigma=45,"
+                f"eq=brightness=-0.06[bg];"
+                f"[ib]{cadena_fg}[fg];"
+                f"[bg][fg]overlay=(W-w)/2:(H-h)/2")
+            if sub_cadena:
+                fc += f"[comp];[comp]{sub_cadena}[base]"
+            else:
+                fc += "[base]"
+            if watermark_image:
+                fc += (
+                    f";[1:v]scale="
+                    f"{_ancho_marca(w, watermark_frac)}:-1,"
+                    f"format=rgba[marca];"
+                    f"[base][marca]overlay=(W-w)/2:H-h-40[out]")
+                mapa = "[out]"
+            else:
+                mapa = "[base]"
+            cmd = [
+                FFMPEG, "-y",
+                "-ss", f"{start:.2f}", *extra_ts,
+                "-i", input_path,
+            ]
+            if watermark_image:
+                cmd += ["-i", watermark_image]
+            cmd += [
+                *limite,
+                "-filter_complex", fc,
+                "-map", mapa, "-map", "0:a?",
+                *args_encoder(crf),
+                "-c:a", "aac", "-b:a", "160k",
+                out_path,
+            ]
+        elif watermark_image:
             # La imagen de marca de agua la sube el usuario del programa.
+            vf_final = cadena + ("," + sub_cadena if sub_cadena
+                                 else "")
             filter_complex = (
                 f"[0:v]{vf_final}[base];"
                 f"[1:v]scale={_ancho_marca(w, watermark_frac)}:-1,format=rgba[marca];"
                 "[base][marca]overlay=(W-w)/2:H-h-40[out]"
             )
-            limite = ["-to", str(start + clip_seconds)] if sub_name else ["-t", str(clip_seconds)]
             cmd = [
                 FFMPEG, "-y",
                 "-ss", f"{start:.2f}", *extra_ts,
@@ -2929,7 +4067,8 @@ def make_clips(input_path, out_dir, clip_seconds=30, clip_count=3,
                 out_path,
             ]
         else:
-            limite = ["-to", str(start + clip_seconds)] if sub_name else ["-t", str(clip_seconds)]
+            vf_final = cadena + ("," + sub_cadena if sub_cadena
+                                 else "")
             cmd = [
                 FFMPEG, "-y",
                 "-ss", f"{start:.2f}", *extra_ts,

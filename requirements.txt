@@ -6,3 +6,7 @@ edge-tts
 # El dueño autorizó el peso: «no importa lo que pese».
 opencv-python-headless
 faster-whisper
+
+# Visor Chromium incrustado (1.26): en Windows usa el
+# motor Edge WebView2 del sistema vía pywebview.
+pywebview
