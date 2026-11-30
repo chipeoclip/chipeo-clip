@@ -46,7 +46,7 @@ try:
 except Exception:  # sin el módulo, se cae al comportamiento 1.17
     seguridad_pc = None
 
-VERSION = "1.28"
+VERSION = "1.29"
 # Las direcciones de actualización se pueden apuntar a
 # otro servidor con variables de entorno (lo usa la
 # PRUEBA del actualizador, que sirve la versión nueva
@@ -4375,39 +4375,55 @@ class App(_BASE_APP):
         self._canvas_main = canvas_main
         self._frame_main = main
 
+        # Registro de áreas con scroll para la rueda (1.29):
+        # UN solo manejador global despacha según el widget
+        # que esté bajo el ratón (área principal, menú o una
+        # ventana registrada, como Patrocinios). Antes, la
+        # ventana de Patrocinios hacía bind_all con SU
+        # manejador y al cerrarse unbind_all(<MouseWheel>):
+        # dejaba la ventana principal SIN rueda para siempre
+        # y el dueño no podía bajar hasta el área de clips.
+        # Ya nadie hace bind_all/unbind_all por su cuenta.
+        canvas_main.configure(yscrollincrement=12)
+        canvas_menu.configure(yscrollincrement=12)
+        self._rueda_mapa = {}
+
+        def _registrar_rueda(widget, canvas):
+            self._rueda_mapa[widget] = canvas
+
+        self._registrar_rueda = _registrar_rueda
+        _registrar_rueda(main, canvas_main)
+        _registrar_rueda(canvas_main, canvas_main)
+        _registrar_rueda(cont_scroll, canvas_main)
+        _registrar_rueda(menu, canvas_menu)
+        _registrar_rueda(canvas_menu, canvas_menu)
+        _registrar_rueda(cont_menu, canvas_menu)
+
         def _rueda_main(event):
-            # La rueda mueve el área que esté bajo el ratón: el
-            # área principal O la columna izquierda del menú
-            # (cada una con su propio scroll, 1.15/1.16); no le
-            # roba la rueda a las demás ventanas (visor,
-            # diálogos...).
+            # La rueda mueve el área que esté bajo el ratón;
+            # no le roba la rueda a las ventanas sin scroll
+            # registrado (visor, diálogos...).
             try:
                 w = self.winfo_containing(event.x_root, event.y_root)
             except Exception:
                 w = None
-            canvas_menu = getattr(self, "_canvas_menu", None)
-            frame_menu = getattr(self, "_frame_menu", None)
             while w is not None:
-                destino = None
-                if w is main or w is canvas_main:
-                    destino = canvas_main
-                elif canvas_menu is not None and (
-                        w is frame_menu or w is canvas_menu):
-                    destino = canvas_menu
+                destino = self._rueda_mapa.get(w)
                 if destino is not None:
                     delta = getattr(event, "delta", 0)
                     if delta:
                         pasos = -int(delta / 120)
                         if pasos == 0:
                             pasos = -1 if delta > 0 else 1
-                        destino.yview_scroll(pasos, "units")
+                        destino.yview_scroll(pasos * 5, "units")
                     elif getattr(event, "num", 0) == 4:
-                        destino.yview_scroll(-1, "units")
+                        destino.yview_scroll(-5, "units")
                     elif getattr(event, "num", 0) == 5:
-                        destino.yview_scroll(1, "units")
+                        destino.yview_scroll(5, "units")
                     return
                 w = getattr(w, "master", None)
 
+        self._rueda_handler = _rueda_main
         self.bind_all("<MouseWheel>", _rueda_main)
         self.bind_all("<Button-4>", _rueda_main)
         self.bind_all("<Button-5>", _rueda_main)
@@ -5690,6 +5706,14 @@ class App(_BASE_APP):
         self._ver_clip(ruta)
 
     def _cambiar_modo(self, modo):
+        # Seguro de la rueda (1.29): al entrar a cualquier
+        # apartado se reafirman las ataduras globales del
+        # scroll, para que ninguna ventana pueda dejar al
+        # programa sin forma de bajar hasta los clips.
+        if getattr(self, "_rueda_handler", None) is not None:
+            self.bind_all("<MouseWheel>", self._rueda_handler)
+            self.bind_all("<Button-4>", self._rueda_handler)
+            self.bind_all("<Button-5>", self._rueda_handler)
         # Arrastrar y soltar (1.27): la ventana principal
         # se registra como zona de soltar la primera vez
         # que se entra a un apartado.
@@ -6960,16 +6984,19 @@ class App(_BASE_APP):
         cuerpo.bind("<Configure>", _ajustar_scroll)
         _lienzo.bind("<Configure>", _ajustar_scroll)
 
-        def _rueda(evento):
-            try:
-                _lienzo.yview_scroll(
-                    int(-evento.delta / 120), "units")
-            except Exception:
-                pass
-
-        win.bind_all("<MouseWheel>", _rueda)
-        win.bind("<Destroy>",
-                 lambda e: win.unbind_all("<MouseWheel>"))
+        # 1.29: la rueda la despacha el manejador global de
+        # la ventana principal según el widget bajo el
+        # ratón; esta ventana solo REGISTRA su lienzo y lo
+        # retira al cerrarse. Antes hacía bind_all con su
+        # propio manejador y unbind_all al cerrarse: dejaba
+        # la ventana principal sin rueda para siempre («no
+        # me deja bajar para ver esa área de clip»).
+        _lienzo.configure(yscrollincrement=12)
+        self._registrar_rueda(cuerpo, _lienzo)
+        self._registrar_rueda(_lienzo, _lienzo)
+        win.bind("<Destroy>", lambda e: (
+            self._rueda_mapa.pop(cuerpo, None),
+            self._rueda_mapa.pop(_lienzo, None)))
         tk.Label(cuerpo, text="🤝 Patrocinios", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16,
                                                      pady=12)
