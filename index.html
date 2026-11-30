@@ -758,8 +758,8 @@
     <div class="card">
       <h3>🎬 Mis clips</h3>
       <div class="opts">Aquí caen los clips que marcas (en Cortar y en En vivo) y los trabajos que creas en Gamer, Podcast, Caricatura y Fruti Novela. Quedan <b>guardados en este aparato</b>: aunque cierres la página, al volver siguen aquí. El corte final de cada uno lo procesa el programa en tu computadora.</div>
-      <div class="tnote" id="mc-conteo">Guardados: 0 de 100 · se quedan 30 días</div>
-      <div class="tnote">Tope: <b>100 clips guardados</b>, sin tope por hora — si en una hora sacas 10 o 20, entran todos; al pasar de 100 se borra el más viejo y la página te avisa. Los guardados se quedan <b>30 días</b> y los vencidos se limpian solos al abrir la página. Lo que se guarda es la <b>ficha</b> de cada clip (su video de origen, el tramo y el motivo), no el archivo de video.</div>
+      <div class="tnote" id="mc-conteo">Guardados: 0 de 10 según tu licencia · se quedan 30 días</div>
+      <div class="tnote">El tope depende de <b>tu licencia</b> en este navegador: usuario (o sin licencia) <b>10 clips guardados</b>, administrador <b>50</b>, dueño <b>100</b>. Sin tope por hora — si en una hora sacas 10 o 20, entran todos mientras quepan en tu tope; al pasarlo se borra el más viejo y la página te avisa. Los guardados se quedan <b>30 días</b> y los vencidos se limpian solos al abrir la página. Lo que se guarda es la <b>ficha</b> de cada clip (su video de origen, el tramo y el motivo), no el archivo de video.</div>
       <div class="oknote" id="mc-vacio" style="display:block">Todavía no has sacado clips. Ve a <b>Cortar</b>, carga un video y dale a «Crear clip desde aquí».</div>
       <div class="proc" id="proc-mc" role="status">
         <div class="proc-head"><span class="proc-name">Procesando tu trabajo…</span><span class="proc-pct">0%</span></div>
@@ -1033,6 +1033,7 @@
       <h3>🔄 Update · cambios de esta página</h3>
       <div class="opts">Registro de lo que se le ha hecho a la página web de ChipeoClip. Solo tú lo ves, como dueño.</div>
       <div style="margin-top:8px">
+        <div class="up-item"><b>Tope de Mis clips según tu licencia</b> — los clips guardados en cada aparato ahora dependen del tipo de licencia activa en ese navegador: usuario (o sin licencia) 10, administrador 50, dueño 100. Al activar una licencia mayor el tope crece al momento; si el tope baja y sobran fichas, se recortan las más viejas con el aviso de siempre. El contador de Mis clips muestra el número que te toca.</div>
         <div class="up-item"><b>Menú completo a la vista, insignia discreta, estado en vivo y motivos</b> — en el teléfono el menú completo (los 17 apartados y la Licencia) se despliega con el botón de tres punticos ⋯ de arriba, sin deslizar para los lados; fuera los clips de ejemplo: una tarjeta de clip aparece solo cuando se saca un clip de verdad; la insignia «EN VIVO» quedó pequeña en la esquina y se esconde sola al reproducir; el área de estado sobre cada visor dice qué está haciendo la página (analizando, buscando momentos, momento detectado, clip creado); cada clip lleva su motivo con las categorías del dueño (tono de voz alto, discusión, momento alegre, momento muy triste, momento interesante), detectadas con la energía del audio y lo que se habla; y Mis clips ahora guarda las fichas en el aparato: tope de 100 (sin tope por hora; al pasar, se borra el más viejo con aviso) y duración de 30 días con limpieza automática.</div>
         <div class="up-item"><b>Menú arriba y métricas reales</b> — en el teléfono el menú va arriba y fijo; la gráfica de actividad y la dona de Carga del día cuentan los clips reales de cada día (arrancan en cero, el pico es el total del día) y los procesos muestran su porcentaje de 1 en 1 con el tiempo estimado que falta.</div>
         <div class="up-item"><b>Página funcional</b> — cada apartado del menú ahora cambia la vista de verdad, como en el programa; el visor muestra solo video real (el embed del link o tu archivo) y, sin video, un estado vacío honesto: fuera la pantalla de mentira con play dibujado. Update queda visible solo para el dueño.</div>
@@ -1525,7 +1526,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     podcast: ['🎙 Podcast', 'Ángulos a elegir, con vista previa de tu propio video.'],
     caricatura: ['🎨 Caricatura', 'Previsualiza el efecto sobre tu video, aquí mismo.'],
     fruti: ['🍓 Fruti Novela', 'El módulo aparte, con su propia clave.'],
-    misclips: ['Mis clips', 'Tus clips guardados en este aparato: hasta 100, por 30 días.'],
+    misclips: ['Mis clips', 'Tus clips guardados en este aparato: el tope depende de tu licencia (10, 50 o 100), por 30 días.'],
     caratula: ['Carátula', 'Tu miniatura lista para bajar, creada en tu navegador.'],
     marca: ['Marca de agua', 'Tu imagen, tu esquina y tu tamaño.'],
     subtitulos: ['Subtítulos', 'Las letras de lo que se habla, con tu estilo.'],
@@ -1831,14 +1832,57 @@ var NUMERO_WHATSAPP_SOPORTE = "";
   // ---------- Guardado de Mis clips (regla del dueño) ----------
   // Los clips quedan guardados en el navegador de ESTE aparato
   // (localStorage): al cerrar y volver a abrir la página siguen
-  // ahí. Tope: 100 guardados, SIN tope por hora (si en una hora
-  // salen 10 o 20, entran todos); al pasar de 100 se borra el
-  // más viejo y la página avisa. Tiempo: 30 días — al abrir la
-  // página, los de más de 30 días se limpian solos.
+  // ahí. SIN tope por hora (si en una hora salen 10 o 20,
+  // entran todos mientras quepan en el tope); al pasar del
+  // tope se borra el más viejo y la página avisa. Tiempo:
+  // 30 días — al abrir la página, los de más de 30 días se
+  // limpian solos.
   // OJO honesto: se guarda la FICHA del clip (su video de
   // origen, el tramo y el motivo), no el archivo de video:
   // esta página no es un servidor de archivos.
-  var MC_KEY = 'cc_misclips_v1', MC_MAX = 100, MC_DIAS = 30;
+  var MC_KEY = 'cc_misclips_v1', MC_DIAS = 30;
+  // ---------- Tope de Mis clips SEGÚN LA LICENCIA ----------
+  // El tope de guardados depende del TIPO de licencia activa
+  // en ESTE navegador. La llave activa se guarda en
+  // localStorage ('cc_lic') con el formato CC-SERIE-FIRMA, y
+  // el tipo se reconoce por el comienzo de la SERIE (la parte
+  // del medio de la llave), igual que el dueño ya se
+  // reconocía por DUENO:
+  //   - SERIE que empieza con DUENO (ej. CC-DUENO1-XXXXXX)
+  //     → DUEÑO: 100 clips guardados.
+  //   - SERIE que empieza con ADMIN (ej. CC-ADMIN1-XXXXXX)
+  //     → ADMINISTRADOR: 50 clips guardados.
+  //   - Cualquier otra llave (usuario) y SIN llave activa
+  //     → USUARIO: 10 clips guardados.
+  function mcTipoLicencia(){
+    var p = licenciaGuardada().split('-');
+    if (p.length === 3 && p[0] === 'CC' && p[1].length >= 4 && p[2].length >= 4) {
+      if (p[1].indexOf('DUENO') === 0) return 'dueno';
+      if (p[1].indexOf('ADMIN') === 0) return 'admin';
+      return 'usuario';
+    }
+    return 'sin';
+  }
+  function mcMax(){
+    var t = mcTipoLicencia();
+    return t === 'dueno' ? 100 : (t === 'admin' ? 50 : 10);
+  }
+  // Aplica el tope que toca según la licencia activa: si hay
+  // más fichas que el tope (ej. la llave bajó de nivel o se
+  // quitó), se recortan las más viejas con el aviso de
+  // siempre; y el contador se repinta con el número que
+  // aplica (al activar una licencia mayor, el tope crece al
+  // momento).
+  function mcAplicarTope(){
+    var tope = mcMax();
+    if (misClips.length > tope) {
+      misClips.length = tope; // salen las más viejas (el final)
+      mcGuardar();
+      mcAvisoEspacio = true;
+      avisarEspacioSi();
+    }
+    renderMisClips();
+  }
   function mcGuardar(){
     try {
       var fichas = misClips.map(function(c){
@@ -1855,13 +1899,15 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     if (!Array.isArray(fichas)) fichas = [];
     var limite = Date.now() - MC_DIAS * 24 * 60 * 60 * 1000;
     fichas = fichas.filter(function(f){ return f && f.ts && f.ts >= limite; });
-    if (fichas.length > MC_MAX) fichas = fichas.slice(0, MC_MAX);
+    var tope = mcMax();
+    if (fichas.length > tope) { fichas = fichas.slice(0, tope); mcAvisoEspacio = true; }
     misClips = fichas.map(function(f){
       mcSeq++;
       return { id: mcSeq, tipo: f.tipo, titulo: f.titulo, detalle: f.detalle, motivo: f.motivo,
                player: f.player, parsed: f.parsed, ts: f.ts };
     });
     mcGuardar(); // deja guardada la lista ya limpia (sin vencidos)
+    avisarEspacioSi(); // si el tope recortó al cargar, avisa
   }
   function durSeleccionada(){
     var s = el('p1-dur');
@@ -1878,7 +1924,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     var lista = el('mc-lista');
     el('mc-vacio').style.display = misClips.length ? 'none' : 'block';
     var conteo = el('mc-conteo');
-    if (conteo) conteo.textContent = 'Guardados: ' + misClips.length + ' de ' + MC_MAX + ' · se quedan ' + MC_DIAS + ' días';
+    if (conteo) conteo.textContent = 'Guardados: ' + misClips.length + ' de ' + mcMax() + ' según tu licencia · se quedan ' + MC_DIAS + ' días';
     lista.innerHTML = '';
     misClips.forEach(function(c){
       var d = document.createElement('div');
@@ -1915,8 +1961,9 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     c.id = ++mcSeq;
     c.ts = Date.now();
     misClips.unshift(c);
-    if (misClips.length > MC_MAX) {
-      misClips.length = MC_MAX; // sale el más viejo (el del final)
+    var tope = mcMax();
+    if (misClips.length > tope) {
+      misClips.length = tope; // sale el más viejo (el del final)
       mcAvisoEspacio = true;
     }
     mcGuardar();
@@ -2357,6 +2404,9 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     } else if (esDueno()) {
       estado.textContent = 'Dueño · de por vida';
       clave.textContent = 'Clave: CC-DUENO••-••••••';
+    } else if (k.split('-')[1] && k.split('-')[1].indexOf('ADMIN') === 0) {
+      estado.textContent = 'Administrador';
+      clave.textContent = 'Clave: CC-ADMIN••-••••••';
     } else {
       var m = k.split('-')[1] ? k.split('-')[1].match(/D(\d{1,4})$/) : null;
       estado.textContent = 'Licencia activa' + (m ? ' · ' + m[1] + ' días' : '');
@@ -2366,6 +2416,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     el('update-dueno').style.display = esDueno() ? '' : 'none';
     el('update-bloqueado').style.display = esDueno() ? 'none' : '';
     if (vistaActual === 'update' && !esDueno()) { /* la vista muestra el candado */ }
+    mcAplicarTope(); // el tope de Mis clips sigue a la licencia activa
     if (window.CC_METRICAS) CC_METRICAS.render();
   }
   el('cf-activar').addEventListener('click', function(){
@@ -2381,6 +2432,10 @@ var NUMERO_WHATSAPP_SOPORTE = "";
       n.textContent = '👑 Licencia de DUEÑO activa en esta página. El apartado 🔄 Update ya está desbloqueado en el menú.';
       showToast('Licencia de dueño activa 👑 Update desbloqueado.');
       logHist('Licencia de dueño activada en la página: Update desbloqueado.');
+    } else if (p[1].indexOf('ADMIN') === 0) {
+      n.textContent = '✅ Licencia de ADMINISTRADOR activa en esta página. Tu tope de clips guardados en Mis clips sube a 50.';
+      showToast('Licencia de administrador activa ✅ Tope de Mis clips: 50.');
+      logHist('Licencia de administrador activada en la página: tope de Mis clips 50.');
     } else {
       n.textContent = '✅ Licencia activa en esta página. El apartado Update es solo para el dueño.';
       showToast('Licencia activa ✅');
