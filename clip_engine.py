@@ -941,6 +941,58 @@ def download_video(url, out_dir, progress=None, live_from_start=False):
 # de mirar el stream.
 
 
+def _mejor_variante_hls(url):
+    """Si la URL es una lista HLS MAESTRA (varias calidades
+    en un mismo link), devuelve la variante de MAYOR
+    calidad — más resolución y, a igual resolución, más
+    ancho de banda. Dejado solo, ffmpeg puede quedarse
+    con una rendition baja y el en vivo se bajaría en
+    mala calidad sin que nadie lo note (pedido del
+    dueño: máxima calidad siempre, sin caer en silencio
+    a una baja). Si no es lista maestra o algo falla,
+    devuelve la URL tal cual: esto nunca tumba el vivo."""
+    try:
+        if not isinstance(url, str) or not url.lower().startswith(
+                ("http://", "https://")):
+            return url
+        if ".m3u8" not in url.lower():
+            return url
+        import re as _re
+        import urllib.parse as _up
+        import urllib.request as _ur
+        req = _ur.Request(url, headers={"User-Agent":
+                                        "Mozilla/5.0"})
+        with _ur.urlopen(req, timeout=10) as r:
+            texto = r.read(262144).decode("utf-8", "replace")
+        if "#EXT-X-STREAM-INF" not in texto:
+            return url
+        mejor = None
+        lineas = texto.splitlines()
+        for i, ln in enumerate(lineas):
+            if not ln.startswith("#EXT-X-STREAM-INF"):
+                continue
+            mb = _re.search(r"BANDWIDTH=(\d+)", ln)
+            mr = _re.search(r"RESOLUTION=(\d+)x(\d+)", ln)
+            banda = int(mb.group(1)) if mb else 0
+            altura = int(mr.group(2)) if mr else 0
+            uri = ""
+            for sig in lineas[i + 1:]:
+                sig = sig.strip()
+                if sig and not sig.startswith("#"):
+                    uri = sig
+                    break
+            if not uri:
+                continue
+            clave = (altura, banda)
+            if mejor is None or clave > mejor[0]:
+                mejor = (clave, uri)
+        if mejor is None:
+            return url
+        return _up.urljoin(url, mejor[1])
+    except Exception:
+        return url
+
+
 def _resolver_stream_en_vivo(url):
     """
     Devuelve la lista de URLs directas del stream EN VIVO (borde en
@@ -955,7 +1007,9 @@ def _resolver_stream_en_vivo(url):
         return [url]
     if any(url.lower().split("?")[0].endswith(ext)
            for ext in (".m3u8", ".mpd", ".mp4", ".ts")):
-        return [url]
+        # Link directo: si es lista maestra, la mejor
+        # variante; si no, tal cual.
+        return [_mejor_variante_hls(url)]
     try:
         import yt_dlp
     except ImportError:
@@ -976,9 +1030,10 @@ def _resolver_stream_en_vivo(url):
         raise RuntimeError("No se pudo leer la transmisión en vivo.")
     directa = info.get("url")
     if directa:
-        return [directa]
+        return [_mejor_variante_hls(directa)]
     pedidas = info.get("requested_formats") or []
-    urls = [f.get("url") for f in pedidas if f.get("url")]
+    urls = [_mejor_variante_hls(f.get("url"))
+            for f in pedidas if f.get("url")]
     if urls:
         return urls
     raise RuntimeError("No se encontró la dirección directa del en vivo.")
@@ -1365,7 +1420,9 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                            "segmentos": len(procesados),
                            "pedazo_actual":
                                pedazo_estado["n"] + 1,
-                           "pedazos_listos": pedazo_estado["n"]})
+                           "pedazos_listos": pedazo_estado["n"],
+                           "pedazo_progreso":
+                               _progreso_pedazo()})
             except Exception:
                 pass
 
@@ -1697,6 +1754,15 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
     pedazo_seg_objetivo = max(1, int(pedazo_minutos)) * 60
     pedazos_dir = os.path.join(out_dir, "_pedazos")
     pedazo_estado = {"n": 0, "segs": [], "dur": 0.0}
+    # 1.28: medición REAL para el progreso de descarga del
+    # pedazo en curso (porciento de 1 en 1, tiempo estimado
+    # y megas, pedidos por el dueño): ritmo de la sesión
+    # (bytes por segundo de video, medido de los segmentos
+    # que ya bajaron), reloj del pedazo en curso y muestras
+    # recientes de bytes para la velocidad de descarga.
+    prog_pedazo = {"bytes_sesion": 0, "media_sesion": 0.0,
+                   "t0": None, "muestras": [],
+                   "calidad_txt": None, "calidad_pedazo": -1}
 
     def _cerrar_pedazo():
         segs = pedazo_estado["segs"]
@@ -1764,13 +1830,136 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                     f"El pedazo {n} no se pudo armar: {e}")
 
     def _anotar_segmento_pedazo(nombre):
-        d = _duracion_segmento(
-            os.path.join(buffer_dir, nombre))
+        ruta_seg = os.path.join(buffer_dir, nombre)
+        d = _duracion_segmento(ruta_seg)
+        if not pedazo_estado["segs"]:
+            # Primer segmento del pedazo: arranca su reloj
+            # (para el tiempo estimado) y se limpia la
+            # velocidad medida del pedazo anterior.
+            prog_pedazo["t0"] = time.monotonic()
+            prog_pedazo["muestras"] = []
         pedazo_estado["segs"].append(nombre)
         pedazo_estado["dur"] += d if d > 0 \
             else segment_seconds
+        # Ritmo medido de la sesión (para el progreso).
+        try:
+            prog_pedazo["bytes_sesion"] += \
+                os.path.getsize(ruta_seg)
+        except OSError:
+            pass
+        prog_pedazo["media_sesion"] += d if d > 0 \
+            else segment_seconds
         if pedazo_estado["dur"] >= pedazo_seg_objetivo:
             _cerrar_pedazo()
+
+    def _progreso_pedazo():
+        """Progreso de descarga del pedazo en curso, medido
+        de los segmentos reales que ya bajaron: porciento
+        exacto (de 1 en 1), segundos estimados para que el
+        pedazo cierre, megas bajados, megas totales del
+        pedazo estimados con el ritmo medido y velocidad
+        de descarga. Nada inventado: sin ritmo medido no
+        hay total ni estimado. None si aún no bajó nada."""
+        try:
+            objetivo = float(pedazo_seg_objetivo)
+            if objetivo <= 0:
+                return None
+            en_pedazo = set(pedazo_estado["segs"])
+            bytes_cerrados = 0
+            for nombre_s in en_pedazo:
+                try:
+                    bytes_cerrados += os.path.getsize(
+                        os.path.join(buffer_dir, nombre_s))
+                except OSError:
+                    pass
+            ritmo = 0.0
+            if prog_pedazo["media_sesion"] > 0:
+                ritmo = prog_pedazo["bytes_sesion"] / \
+                    prog_pedazo["media_sesion"]
+            # Lo ya bajado que aún no se anota a este pedazo
+            # (el segmento que se está escribiendo y los que
+            # esperan análisis): también es descarga de los
+            # minutos de este pedazo — pero SOLO los que le
+            # caben: se toman en orden hasta llenar lo que
+            # le falta al pedazo; los demás ya son de los
+            # pedazos que vienen y no se cuentan aquí.
+            bytes_extra = 0
+            media_extra = 0.0
+            falta = objetivo - pedazo_estado["dur"]
+            if falta > 0:
+                for nombre_s in listar_segmentos():
+                    if nombre_s in en_pedazo \
+                            or nombre_s in procesados:
+                        continue
+                    try:
+                        _tam_s = os.path.getsize(
+                            os.path.join(buffer_dir, nombre_s))
+                    except OSError:
+                        continue
+                    if ritmo > 0:
+                        _media_s = min(
+                            _tam_s / ritmo,
+                            segment_seconds * 1.5)
+                    else:
+                        _media_s = float(segment_seconds)
+                    bytes_extra += _tam_s
+                    media_extra += _media_s
+                    if media_extra >= falta:
+                        break
+            media = pedazo_estado["dur"] + media_extra
+            bytes_tot = bytes_cerrados + bytes_extra
+            if media <= 0 and bytes_tot <= 0:
+                return None
+            # Calidad REAL de lo que está bajando (1.28):
+            # la altura del último segmento cerrado de
+            # este pedazo, medida del archivo mismo — el
+            # estado dice la verdad, no una promesa. Se
+            # mide una vez por pedazo.
+            if pedazo_estado["segs"] and \
+                    prog_pedazo["calidad_pedazo"] != \
+                    pedazo_estado["n"]:
+                _w2, _h2 = _video_dims(os.path.join(
+                    buffer_dir, pedazo_estado["segs"][-1]))
+                if _h2 > 0:
+                    prog_pedazo["calidad_txt"] = f"{_h2}p"
+                prog_pedazo["calidad_pedazo"] = \
+                    pedazo_estado["n"]
+            porciento = int(media / objetivo * 100)
+            if pedazo_estado["dur"] < objetivo:
+                porciento = min(99, porciento)
+            ahora = time.monotonic()
+            muestras = prog_pedazo["muestras"]
+            muestras.append((ahora, bytes_tot))
+            while len(muestras) > 2 and \
+                    ahora - muestras[0][0] > 20:
+                muestras.pop(0)
+            velocidad = None
+            if len(muestras) >= 2:
+                dt = muestras[-1][0] - muestras[0][0]
+                if dt >= 3:
+                    velocidad = (muestras[-1][1]
+                                 - muestras[0][1]) / dt
+            eta = None
+            t0 = prog_pedazo["t0"]
+            if t0 is not None and media > 1:
+                ritmo_media = media / max(1.0, ahora - t0)
+                if ritmo_media > 0:
+                    eta = max(0.0, (objetivo - media)
+                              / ritmo_media)
+            return {
+                "n": pedazo_estado["n"] + 1,
+                "porciento": max(0, porciento),
+                "eta_seg": eta,
+                "mb_bajados": bytes_tot / 1e6,
+                "mb_total_est": (ritmo * objetivo / 1e6
+                                 if ritmo > 0 else None),
+                "vel_mbs": (velocidad / 1e6
+                            if velocidad is not None
+                            else None),
+                "calidad_txt": prog_pedazo["calidad_txt"],
+            }
+        except Exception:
+            return None
 
     def sacar_clip(nombre, motivo):
         """Corta el clip del momento que termina en el
@@ -5700,6 +5889,24 @@ ANIMACIONES_PATROCINIO = {
 POSICIONES_PATROCINIO = ("abajo-derecha", "abajo-izquierda",
                          "arriba-derecha", "arriba-izquierda")
 
+# 1.28: animaciones de ENTRADA y de SALIDA por separado (además de las
+# de siempre, que se traducen con _MAPA_ANIM_LEGACY).
+ANIM_ENTRADA_PATRO = ("fijo", "aparecer", "desde-izquierda",
+                      "desde-derecha", "desde-arriba", "desde-abajo",
+                      "desliza-esquina", "zoom-entra", "rebote",
+                      "giro")
+ANIM_SALIDA_PATRO = ("fijo", "desvanecer", "salir-izquierda",
+                     "salir-derecha", "salir-arriba", "salir-abajo")
+_MAPA_ANIM_LEGACY = {
+    "suave": ("aparecer", "desvanecer"),
+    "desliza": ("desliza-esquina", "fijo"),
+    "izquierda": ("desde-izquierda", "salir-derecha"),
+    "sube": ("desde-abajo", "salir-arriba"),
+    "zoom": ("zoom-entra", "desvanecer"),
+    "fijo": ("fijo", "fijo"),
+    "cintillo": ("fijo", "fijo"),
+}
+
 
 def _video_dims(path):
     """(ancho, alto) del video con ffprobe; (0, 0) si no se puede."""
@@ -5806,9 +6013,16 @@ def agregar_patrocinio(clip_path, patro):
     if not ventanas:
         return clip_path
     ini, fin = ventanas[0]
+    # 1.28: entrada/salida resueltas temprano (la escala del zoom
+    # las necesita).
+    _ent0 = str(patro.get("anim_entrada") or "").lower()
+    _sal0 = str(patro.get("anim_salida") or "").lower()
+    if _ent0 not in ANIM_ENTRADA_PATRO or _sal0 not in ANIM_SALIDA_PATRO:
+        _ent0, _sal0 = _MAPA_ANIM_LEGACY.get(anim, ("aparecer",
+                                                    "desvanecer"))
     # Zoom: entra un poco más grande (escala fija mayor + fundido);
     # el zoom continuo resultó frágil con overlay y se dejó así.
-    escala = 1.4 if anim == "zoom" else 1.0
+    escala = 1.4 if (anim == "zoom" or _ent0 == "zoom-entra") else 1.0
     if texto_cintillo:
         LW, LH = lw0, lh0
     else:
@@ -5822,53 +6036,135 @@ def agregar_patrocinio(clip_path, patro):
         "arriba-izquierda": (margen, margen),
     }
     X, Y = destinos[pos]
+    # 1.28: posición LIBRE — si el patrocinio trae pos_x/pos_y (el
+    # centro del logo como fracción 0-1 del cuadro, puesto arrastrando
+    # con el mouse en la previsualización), manda esa posición exacta.
+    try:
+        _px = float(patro.get("pos_x"))
+        _py = float(patro.get("pos_y"))
+        if 0.0 <= _px <= 1.0 and 0.0 <= _py <= 1.0:
+            X = int(min(max(_px * W - LW / 2, 0), max(0, W - LW)))
+            Y = int(min(max(_py * H - LH / 2, 0), max(0, H - LH)))
+    except (TypeError, ValueError):
+        pass
+    # 1.28: entrada y salida por separado (con traducción de las
+    # animaciones de siempre).
+    ent = str(patro.get("anim_entrada") or "").lower()
+    sal = str(patro.get("anim_salida") or "").lower()
+    if ent not in ANIM_ENTRADA_PATRO or sal not in ANIM_SALIDA_PATRO:
+        ent, sal = _MAPA_ANIM_LEGACY.get(anim, ("aparecer",
+                                                "desvanecer"))
+    # 1.28: CINTILLO CON VARIAS IMÁGENES ROTANDO — si el patrocinio
+    # trae 2+ imágenes, se van pasando una tras otra cada
+    # «rotar_seg» segundos dentro de cada ventana, en la posición
+    # elegida (esquina o libre). Si el pase falla, se sigue con el
+    # logo sencillo de abajo.
+    _logos_rot = []
+    tmp_path = clip_path + ".patro.mp4"
+    if not texto_cintillo:
+        for _r in (patro.get("logos") or []):
+            if _r and os.path.isfile(str(_r)):
+                _logos_rot.append(str(_r))
+    if len(_logos_rot) >= 2:
+        try:
+            _intervalo = float(patro.get("rotar_seg") or 5)
+            if _intervalo < 1:
+                _intervalo = 5.0
+            _periodo = _intervalo * len(_logos_rot)
+            _win = "+".join(f"between(t,{a:.2f},{b:.2f})"
+                            for a, b in ventanas)
+            _partes = []
+            _cmd_rot = [FFMPEG, "-y", "-v", "error", "-i", clip_path]
+            for _k, _ruta_img in enumerate(_logos_rot):
+                _cmd_rot += ["-loop", "1", "-framerate", "30",
+                             "-i", _ruta_img]
+                _partes.append(
+                    f"[{_k + 1}:v]scale={LW}:{LH},format=rgba"
+                    f"[lg{_k}]")
+            _prev = "[0:v]"
+            for _k in range(len(_logos_rot)):
+                _en_rot = (f"between(mod(t-{ini:.2f},{_periodo:.2f}),"
+                           f"{_k * _intervalo:.2f},"
+                           f"{(_k + 1) * _intervalo:.2f})")
+                _dest = (f"[rot{_k}]" if _k < len(_logos_rot) - 1
+                         else "[out]")
+                _partes.append(
+                    f"{_prev}[lg{_k}]overlay={X}:{Y}:"
+                    f"enable='({_win})*({_en_rot})'{_dest}")
+                _prev = _dest
+            _cmd_rot += ["-filter_complex", ";".join(_partes),
+                         "-map", "[out]", "-map", "0:a?",
+                         *args_encoder(18), "-c:a", "copy",
+                         "-t", f"{dur:.2f}", tmp_path]
+            _run_video(_cmd_rot)
+            os.replace(tmp_path, clip_path)
+            return clip_path
+        except Exception:
+            try:
+                if os.path.isfile(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
     cadena = f"[1:v]scale={LW}:{LH},format=rgba"
-    if anim in ("suave", "zoom") and len(ventanas) == 1 \
-            and not texto_cintillo:
-        cadena += (f",fade=t=in:st={ini:.2f}:d=0.6:alpha=1"
-                   f",fade=t=out:st={max(ini, fin - 0.6):.2f}:d=0.6:alpha=1")
+    if ent == "giro" and not texto_cintillo:
+        cadena += (f",rotate=a='(1-min(max((t-{ini:.2f})/0.7,0),1))"
+                   f"*6.283':c=none:ow=iw:oh=ih")
+    if len(ventanas) == 1 and not texto_cintillo and (
+            ent in ("aparecer", "zoom-entra")
+            or sal == "desvanecer"):
+        if ent in ("aparecer", "zoom-entra"):
+            cadena += f",fade=t=in:st={ini:.2f}:d=0.6:alpha=1"
+        if sal == "desvanecer":
+            cadena += (f",fade=t=out:st={max(ini, fin - 0.6):.2f}"
+                       f":d=0.6:alpha=1")
     cadena += "[logo]"
     if texto_cintillo:
         # El cintillo entra por la derecha y cruza la pantalla.
         x_expr = f"W-mod((t-{ini:.2f})*220,{W + LW})"
         y_expr = str(H - LH - 20)
-    elif anim == "izquierda":
-        # Entra deslizándose desde la izquierda hasta su esquina y,
-        # al terminar su tiempo, sale deslizándose hacia la derecha.
-        entra_x = f"-w+({X}+w)*(t-{ini:.2f})/0.7"
-        sale_x = f"{X}+(W-{X})*(t-{max(ini, fin - 0.7):.2f})/0.7"
-        x_expr = (f"if(lt(t,{ini + 0.7:.2f}),{entra_x},"
-                  f"if(gt(t,{fin - 0.7:.2f}),{sale_x},{X}))")
-        x_expr = f"if(lt(t,{fin:.2f}),{x_expr},{X})"
-        y_expr = str(Y)
-    elif anim == "sube":
-        # Sube desde abajo hasta su esquina y, al terminar su
-        # tiempo, se va subiendo hasta salir por arriba.
-        entra_y = f"H-(H-{Y})*(t-{ini:.2f})/0.7"
-        sale_y = f"{Y}-({Y}+h)*(t-{max(ini, fin - 0.7):.2f})/0.7"
-        y_expr = (f"if(lt(t,{ini + 0.7:.2f}),{entra_y},"
-                  f"if(gt(t,{fin - 0.7:.2f}),{sale_y},{Y}))")
-        y_expr = f"if(lt(t,{fin:.2f}),{y_expr},{Y})"
-        x_expr = str(X)
-    elif anim == "desliza":
-        # Entra deslizándose desde fuera de su esquina en 0.7 s.
-        if "derecha" in pos:
-            x_expr = (f"if(lt(t,{ini + 0.7:.2f}),"
-                      f"W-(W-{X})*(t-{ini:.2f})/0.7,{X})")
-        else:
-            x_expr = (f"if(lt(t,{ini + 0.7:.2f}),"
-                      f"-w+({X}+w)*(t-{ini:.2f})/0.7,{X})")
-        if "abajo" in pos:
-            y_expr = (f"if(lt(t,{ini + 0.7:.2f}),"
-                      f"H-(H-{Y})*(t-{ini:.2f})/0.7,{Y})")
-        else:
-            y_expr = (f"if(lt(t,{ini + 0.7:.2f}),"
-                      f"-h+({Y}+h)*(t-{ini:.2f})/0.7,{Y})")
-        # En las ventanas repetidas entra ya colocado (sin deslizar).
-        x_expr = f"if(lt(t,{fin:.2f}),{x_expr},{X})"
-        y_expr = f"if(lt(t,{fin:.2f}),{y_expr},{Y})"
     else:
-        x_expr, y_expr = str(X), str(Y)
+        # Expresiones de entrada (0.7 s) y de salida (0.7 s) según lo
+        # elegido; fuera de esos tramos el logo queda en (X, Y).
+        D = 0.7
+        p_e = f"((t-{ini:.2f})/{D})"
+        p_s = f"((t-{max(ini, fin - D):.2f})/{D})"
+        entra_x, entra_y = str(X), str(Y)
+        if ent == "desde-izquierda":
+            entra_x = f"-w+({X}+w)*{p_e}"
+        elif ent == "desde-derecha":
+            entra_x = f"W-(W-{X})*{p_e}"
+        elif ent == "desde-abajo":
+            entra_y = f"H-(H-{Y})*{p_e}"
+        elif ent == "desde-arriba":
+            entra_y = f"-h+({Y}+h)*{p_e}"
+        elif ent == "rebote":
+            entra_x = (f"-w+({X}+w)*{p_e}"
+                       f"+sin({p_e}*3.14159)*36*(1-{p_e})")
+        elif ent == "desliza-esquina":
+            if X + LW / 2 >= W / 2:
+                entra_x = f"W-(W-{X})*{p_e}"
+            else:
+                entra_x = f"-w+({X}+w)*{p_e}"
+            if Y + LH / 2 >= H / 2:
+                entra_y = f"H-(H-{Y})*{p_e}"
+            else:
+                entra_y = f"-h+({Y}+h)*{p_e}"
+        sale_x, sale_y = str(X), str(Y)
+        if sal == "salir-derecha":
+            sale_x = f"{X}+(W-{X})*{p_s}"
+        elif sal == "salir-izquierda":
+            sale_x = f"{X}-({X}+w)*{p_s}"
+        elif sal == "salir-arriba":
+            sale_y = f"{Y}-({Y}+h)*{p_s}"
+        elif sal == "salir-abajo":
+            sale_y = f"{Y}+(H-{Y})*{p_s}"
+        x_expr = (f"if(lt(t,{ini + D:.2f}),{entra_x},"
+                  f"if(gt(t,{fin - D:.2f}),{sale_x},{X}))")
+        y_expr = (f"if(lt(t,{ini + D:.2f}),{entra_y},"
+                  f"if(gt(t,{fin - D:.2f}),{sale_y},{Y}))")
+        # En las ventanas repetidas entra ya colocado (sin animar).
+        x_expr = f"if(lt(t,{fin:.2f}),{x_expr},{X})"
+        y_expr = f"if(lt(t,{fin:.2f}),{y_expr},{Y})"
     enable = "+".join(f"between(t,{a:.2f},{b:.2f})" for a, b in ventanas)
     fc = (f"{cadena};[0:v][logo]overlay='{x_expr}':'{y_expr}':"
           f"enable='{enable}'[out]")

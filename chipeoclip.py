@@ -46,7 +46,7 @@ try:
 except Exception:  # sin el módulo, se cae al comportamiento 1.17
     seguridad_pc = None
 
-VERSION = "1.27"
+VERSION = "1.28"
 # Las direcciones de actualización se pueden apuntar a
 # otro servidor con variables de entorno (lo usa la
 # PRUEBA del actualizador, que sirve la versión nueva
@@ -468,6 +468,15 @@ ANIMACIONES_PATRO = ("suave", "desliza", "izquierda", "sube",
                      "zoom", "fijo", "cintillo")
 POSICIONES_PATRO = ("abajo-derecha", "abajo-izquierda",
                     "arriba-derecha", "arriba-izquierda")
+# 1.28: entrada y salida del patrocinio por separado (las
+# mismas claves que entiende el motor) + posición "libre".
+ANIM_ENTRADA_PATRO_GUI = ("fijo", "aparecer", "desde-izquierda",
+                          "desde-derecha", "desde-arriba",
+                          "desde-abajo", "desliza-esquina",
+                          "zoom-entra", "rebote", "giro")
+ANIM_SALIDA_PATRO_GUI = ("fijo", "desvanecer", "salir-izquierda",
+                         "salir-derecha", "salir-arriba",
+                         "salir-abajo")
 
 # Tamaños de la marca de agua del usuario (1.15): fracción del
 # ancho del video que ocupa su imagen. "Muy pequeña" es el
@@ -583,7 +592,9 @@ _CAM_TAMANO_TXT = {v: k for k, v in _CAM_TAMANOS.items()}
 
 def agregar_patrocinador(nombre, enlace, logo="", ruta_patrocinios=None,
                          animacion="suave", posicion="abajo-derecha",
-                         segundos=5, repetir=0, en_clips=True):
+                         segundos=5, repetir=0, en_clips=True,
+                         logos=None, rotar_seg=5, anim_entrada="",
+                         anim_salida="", pos_x=None, pos_y=None):
     """Agrega un patrocinador validando nombre y enlace (http/https).
 
     El logo funciona como la marca de agua (imagen con fondo
@@ -624,7 +635,7 @@ def agregar_patrocinador(nombre, enlace, logo="", ruta_patrocinios=None,
     # manda.
     if animacion not in ANIMACIONES_PATRO:
         animacion = "suave"
-    if posicion not in POSICIONES_PATRO:
+    if posicion not in POSICIONES_PATRO and posicion != "libre":
         posicion = "abajo-derecha"
     try:
         segundos = int(segundos)
@@ -634,12 +645,40 @@ def agregar_patrocinador(nombre, enlace, logo="", ruta_patrocinios=None,
         repetir = int(repetir)
     except (TypeError, ValueError):
         repetir = 0
+    # 1.28: campos nuevos validados — imágenes del cintillo
+    # (solo las que existen), intervalo de rotación, entrada y
+    # salida por separado y la posición libre del mouse.
+    _logos_ok = []
+    for _r in (logos or []):
+        _r = str(_r or "").strip()
+        if _r and os.path.isfile(_r) and _r not in _logos_ok:
+            _logos_ok.append(_r)
+    try:
+        rotar_seg = int(rotar_seg)
+    except (TypeError, ValueError):
+        rotar_seg = 5
+    if anim_entrada not in ANIM_ENTRADA_PATRO_GUI:
+        anim_entrada = ""
+    if anim_salida not in ANIM_SALIDA_PATRO_GUI:
+        anim_salida = ""
+    try:
+        pos_x = float(pos_x)
+        pos_y = float(pos_y)
+        if not (0.0 <= pos_x <= 1.0 and 0.0 <= pos_y <= 1.0):
+            pos_x = pos_y = None
+    except (TypeError, ValueError):
+        pos_x = pos_y = None
     patrocinios = cargar_patrocinios(ruta_patrocinios)
     patrocinador = {"nombre": nombre, "enlace": enlace, "logo": logo,
                     "animacion": animacion, "posicion": posicion,
                     "segundos": max(1, segundos),
                     "repetir": max(0, repetir),
-                    "en_clips": bool(en_clips)}
+                    "en_clips": bool(en_clips),
+                    "logos": _logos_ok,
+                    "rotar_seg": max(1, rotar_seg),
+                    "anim_entrada": anim_entrada,
+                    "anim_salida": anim_salida,
+                    "pos_x": pos_x, "pos_y": pos_y}
     patrocinios.append(patrocinador)
     guardar_patrocinios(patrocinios, ruta_patrocinios)
     return patrocinador
@@ -662,6 +701,15 @@ def patrocinio_activo_para_clips(patrocinios=None):
                 "posicion": pat.get("posicion", "abajo-derecha"),
                 "segundos": pat.get("segundos", 5),
                 "repetir": pat.get("repetir", 0),
+                # 1.28: cintillo rotando, entrada/salida y la
+                # posición libre viajan al motor tal cual.
+                "logos": [r for r in (pat.get("logos") or [])
+                          if r and os.path.isfile(r)],
+                "rotar_seg": pat.get("rotar_seg", 5),
+                "anim_entrada": pat.get("anim_entrada", ""),
+                "anim_salida": pat.get("anim_salida", ""),
+                "pos_x": pat.get("pos_x"),
+                "pos_y": pat.get("pos_y"),
             }
     return None
 
@@ -1956,10 +2004,17 @@ def _logo_preview_pil(logo_img, ancho=110):
 
 
 def frame_preview_patrocinio(anim, posicion, t, logo_img=None,
-                             nombre="", es_ejemplo=False):
+                             nombre="", es_ejemplo=False,
+                             pos_libre=None, anim_entrada=None,
+                             anim_salida=None, logos=None,
+                             rotar_seg=5.0):
     """Un frame (PIL Image 480x270) de la previsualización del
     efecto de patrocinio en el instante t. Se exporta sin el
-    guion bajo para que las pruebas la puedan llamar directo."""
+    guion bajo para que las pruebas la puedan llamar directo.
+
+    1.28: pos_libre=(fx, fy) pone el logo donde el mouse lo dejó;
+    anim_entrada/anim_salida mandan si vienen; logos (lista de
+    imágenes PIL) rota el cintillo cada rotar_seg segundos."""
     from PIL import Image, ImageDraw
     W, H = 480, 270
     ciclo = _CICLO_PREVIEW_PATRO
@@ -1990,6 +2045,15 @@ def frame_preview_patrocinio(anim, posicion, t, logo_img=None,
         d.text((x + ancho_txt / 2, y + 18), texto, font=fuente,
                fill=(255, 255, 255, 255), anchor="mm")
     else:
+        # 1.28: cintillo con varias imágenes — la que toca según
+        # el tiempo y el intervalo elegido.
+        if logos:
+            try:
+                _intervalo = float(rotar_seg) or 5.0
+            except (TypeError, ValueError):
+                _intervalo = 5.0
+            logo_img = logos[int(float(t) // max(1.0, _intervalo))
+                             % len(logos)]
         logo = _logo_preview_pil(logo_img)
         LW, LH = logo.size
         margen = 18
@@ -2000,8 +2064,61 @@ def frame_preview_patrocinio(anim, posicion, t, logo_img=None,
             "arriba-izquierda": (margen, margen),
         }
         X, Y = destinos.get(posicion, destinos["abajo-derecha"])
+        if pos_libre:
+            try:
+                _fx, _fy = float(pos_libre[0]), float(pos_libre[1])
+                X = int(min(max(_fx * W - LW / 2, 0), W - LW))
+                Y = int(min(max(_fy * H - LH / 2, 0), H - LH))
+            except (TypeError, ValueError, IndexError):
+                pass
         x, y, alfa, escala = float(X), float(Y), 1.0, 1.0
-        if anim == "suave":
+        if anim_entrada is not None or anim_salida is not None:
+            # 1.28: entrada y salida por separado, igual que el
+            # motor: la entrada dura 0.7 s y la salida los
+            # últimos 0.7 s del ciclo.
+            ent = anim_entrada or "fijo"
+            sal = anim_salida or "fijo"
+            if tt < entra:
+                p = tt / entra
+                if ent == "desde-izquierda":
+                    x = -LW + (X + LW) * p
+                elif ent == "desde-derecha":
+                    x = W - (W - X) * p
+                elif ent == "desde-abajo":
+                    y = H - (H - Y) * p
+                elif ent == "desde-arriba":
+                    y = -LH + (Y + LH) * p
+                elif ent == "desliza-esquina":
+                    x0 = W if X + LW / 2 >= W / 2 else -LW
+                    y0 = H if Y + LH / 2 >= H / 2 else -LH
+                    x = x0 + (X - x0) * p
+                    y = y0 + (Y - y0) * p
+                elif ent == "rebote":
+                    import math as _m
+                    x = (-LW + (X + LW) * p
+                         + _m.sin(p * 3.14159) * 14 * (1 - p))
+                elif ent == "aparecer":
+                    alfa = p
+                elif ent == "zoom-entra":
+                    escala = 0.6 + 0.8 * p
+                    alfa = min(1.0, p / 0.6) if p < 0.6 else 1.0
+                elif ent == "giro":
+                    ang = (1 - p) * 360
+                    logo = logo.rotate(ang, expand=False,
+                                       resample=Image.BICUBIC)
+            elif tt > sale:
+                q = (tt - sale) / (ciclo - sale)
+                if sal == "salir-derecha":
+                    x = X + (W - X) * q
+                elif sal == "salir-izquierda":
+                    x = X - (X + LW) * q
+                elif sal == "salir-arriba":
+                    y = Y - (Y + LH) * q
+                elif sal == "salir-abajo":
+                    y = Y + (H - Y) * q
+                elif sal == "desvanecer":
+                    alfa = max(0.0, 1.0 - q)
+        elif anim == "suave":
             if tt < 0.6:
                 alfa = tt / 0.6
             elif tt > ciclo - 0.6:
@@ -2046,6 +2163,168 @@ def frame_preview_patrocinio(anim, posicion, t, logo_img=None,
                             fill=(0, 0, 0, 170))
         d.text((58, 20), "EJEMPLO", font=_fuente_pil(13, bold=True),
                fill=(255, 220, 120, 255), anchor="mm")
+    return img
+
+
+def frame_preview_modo(modo, vertical, t, cam_pos="arriba",
+                       encuadre="zoom", logo_img=None,
+                       pos_libre=None, posicion="abajo-derecha",
+                       color_resalte=(255, 255, 0), con_subs=True,
+                       logos=None, rotar_seg=5.0,
+                       anim_entrada="fijo", anim_salida="fijo"):
+    """1.28 — «Así va a quedar»: un frame de cómo saldrá el clip
+    del modo con las opciones elegidas (orientación, distribución
+    del modo, letras con su color, logo/cintillo en su posición
+    con su animación). Canvas 270x480 (vertical) o 480x270."""
+    from PIL import Image, ImageDraw, ImageFilter
+    W, H = (270, 480) if vertical else (480, 270)
+    ciclo = 5.0
+    tt = float(t) % ciclo
+
+    def escena(ancho, alto):
+        im = Image.new("RGB", (ancho, alto), (18, 32, 74))
+        dd = ImageDraw.Draw(im, "RGBA")
+        dd.rectangle([0, int(alto * 0.62), ancho, alto],
+                     fill=(23, 66, 46))
+        dd.polygon([(0, int(alto * 0.62)),
+                    (int(ancho * 0.25), int(alto * 0.30)),
+                    (int(ancho * 0.5), int(alto * 0.62))],
+                   fill=(35, 80, 58))
+        dd.polygon([(int(ancho * 0.37), int(alto * 0.62)),
+                    (int(ancho * 0.69), int(alto * 0.24)),
+                    (ancho, int(alto * 0.62))], fill=(28, 70, 50))
+        return im, dd
+
+    def persona(dd, cx, cy, r, tono=(240, 200, 150)):
+        dd.ellipse([cx - r, cy - r, cx + r, cy + r], fill=tono)
+        dd.pieslice([cx - int(r * 1.5), cy + int(r * 0.7),
+                     cx + int(r * 1.5), cy + int(r * 2.4)],
+                    180, 360, fill=(56, 120, 200))
+
+    img, d = escena(W, H)
+    if modo == "podcast":
+        if vertical:
+            d.rectangle([0, H // 2 - 1, W, H // 2 + 1],
+                        fill=(240, 240, 240))
+            persona(d, W // 2, int(H * 0.22), max(18, W // 9))
+            persona(d, W // 2, int(H * 0.72), max(18, W // 9),
+                    tono=(200, 170, 140))
+        else:
+            d.rectangle([W // 2 - 1, 0, W // 2 + 1, H],
+                        fill=(240, 240, 240))
+            persona(d, int(W * 0.25), int(H * 0.42), max(16, H // 9))
+            persona(d, int(W * 0.75), int(H * 0.42), max(16, H // 9),
+                    tono=(200, 170, 140))
+    elif modo == "gamer":
+        franja = int(H * 0.32)
+        y0 = 0 if cam_pos == "arriba" else H - franja
+        d.rectangle([0, y0, W, y0 + franja], fill=(12, 20, 44))
+        persona(d, W // 2, y0 + franja // 3, max(14, franja // 4))
+        yg = franja if cam_pos == "arriba" else 0
+        d.rectangle([int(W * 0.08), yg + int(H * 0.12),
+                     int(W * 0.5), yg + int(H * 0.3)],
+                    fill=(90, 60, 140))
+        d.rectangle([int(W * 0.55), yg + int(H * 0.2),
+                     int(W * 0.9), yg + int(H * 0.42)],
+                    fill=(140, 90, 50))
+    elif modo == "envivo" and encuadre == "borroso":
+        fondo = img.filter(ImageFilter.GaussianBlur(8))
+        img = fondo
+        d = ImageDraw.Draw(img, "RGBA")
+        inset_w, inset_h = int(W * 0.8), int(H * 0.6)
+        x0, y0 = (W - inset_w) // 2, (H - inset_h) // 2
+        mini, dm = escena(inset_w, inset_h)
+        persona(dm, inset_w // 2, int(inset_h * 0.4),
+                max(14, inset_w // 9))
+        img.paste(mini, (x0, y0))
+        d.rectangle([x0, y0, x0 + inset_w, y0 + inset_h],
+                    outline=(240, 240, 240), width=2)
+    else:
+        persona(d, W // 2, int(H * 0.4), max(16, min(W, H) // 8))
+    if modo == "envivo":
+        d.ellipse([12, 12, 24, 24], fill=(230, 40, 40))
+        d.text((30, 12), "EN VIVO", font=_fuente_pil(13, bold=True),
+               fill=(255, 255, 255))
+    d.rectangle([0, 0, W, H], outline=(90, 130, 200), width=2)
+    # Las letras de lo que se habla, con su color de resalte.
+    if con_subs:
+        fuente = _fuente_pil(15 if vertical else 14, bold=True)
+        parte1, parte2 = "Lo que están ", "hablando"
+        c1 = d.textbbox((0, 0), parte1, font=fuente)
+        c2 = d.textbbox((0, 0), parte2, font=fuente)
+        ancho = (c1[2] - c1[0]) + (c2[2] - c2[0]) + 24
+        x0 = (W - ancho) // 2
+        y0 = H - (64 if vertical else 52)
+        d.rounded_rectangle([x0, y0, x0 + ancho, y0 + 30], radius=8,
+                            fill=(0, 0, 0, 170))
+        d.text((x0 + 12, y0 + 15), parte1, font=fuente,
+               fill=(255, 255, 255), anchor="lm")
+        d.text((x0 + 12 + (c1[2] - c1[0]), y0 + 15), parte2,
+               font=fuente,
+               fill=tuple(color_resalte) + (255,), anchor="lm")
+    # El logo / cintillo del patrocinio, en su sitio y animado.
+    logo_src = logo_img
+    if logos:
+        try:
+            _iv = float(rotar_seg) or 5.0
+        except (TypeError, ValueError):
+            _iv = 5.0
+        logo_src = logos[int(float(t) // max(1.0, _iv)) % len(logos)]
+    if logo_src is not None:
+        logo = _logo_preview_pil(logo_src)
+        LW, LH = logo.size
+        escala_v = W / 480.0
+        if escala_v != 1.0:
+            logo = logo.resize(
+                (max(20, int(LW * escala_v)),
+                 max(12, int(LH * escala_v))), Image.LANCZOS)
+            LW, LH = logo.size
+        margen = max(8, int(18 * escala_v))
+        destinos = {
+            "abajo-derecha": (W - LW - margen, H - LH - margen),
+            "abajo-izquierda": (margen, H - LH - margen),
+            "arriba-derecha": (W - LW - margen, margen),
+            "arriba-izquierda": (margen, margen),
+        }
+        X, Y = destinos.get(posicion, destinos["abajo-derecha"])
+        if pos_libre:
+            try:
+                X = int(min(max(float(pos_libre[0]) * W - LW / 2, 0),
+                            W - LW))
+                Y = int(min(max(float(pos_libre[1]) * H - LH / 2, 0),
+                            H - LH))
+            except (TypeError, ValueError, IndexError):
+                pass
+        x, y, alfa = float(X), float(Y), 1.0
+        if tt < 0.7:
+            p = tt / 0.7
+            if anim_entrada == "desde-izquierda":
+                x = -LW + (X + LW) * p
+            elif anim_entrada == "desde-derecha":
+                x = W - (W - X) * p
+            elif anim_entrada == "desde-abajo":
+                y = H - (H - Y) * p
+            elif anim_entrada == "desde-arriba":
+                y = -LH + (Y + LH) * p
+            elif anim_entrada in ("aparecer", "zoom-entra"):
+                alfa = p
+        elif tt > ciclo - 0.7:
+            q = (tt - (ciclo - 0.7)) / 0.7
+            if anim_salida == "salir-derecha":
+                x = X + (W - X) * q
+            elif anim_salida == "salir-izquierda":
+                x = X - (X + LW) * q
+            elif anim_salida == "salir-arriba":
+                y = Y - (Y + LH) * q
+            elif anim_salida == "salir-abajo":
+                y = Y + (H - Y) * q
+            elif anim_salida == "desvanecer":
+                alfa = max(0.0, 1.0 - q)
+        if alfa < 1.0:
+            a = logo.split()[3].point(
+                lambda v: int(v * max(0.0, alfa)))
+            logo.putalpha(a)
+        img.paste(logo, (int(x), int(y)), logo)
     return img
 
 
@@ -2376,10 +2655,21 @@ class VisorVideo:
             self._web_vid = vid
             ped_min = int(self.est.get("pedazo_min", 10) or 10)
             if es_vivo:
+                # 1.28: la carpeta de pedazos va registrada:
+                # la página los adopta también desde el
+                # disco, no solo por el aviso en cola (la
+                # falla del dueño: pedazos cerrados que el
+                # visor nunca adoptó).
+                _dir_ped = None
+                if getattr(self, "buffer_dir", None):
+                    _dir_ped = os.path.join(
+                        os.path.dirname(self.buffer_dir),
+                        "_pedazos")
                 self._web_cola = visor_web.registrar_visor(
                     vid, fuente={"tipo": "pedazos",
                                  "en_vivo": True},
-                    pedazo_min=ped_min)
+                    pedazo_min=ped_min,
+                    dir_pedazos=_dir_ped)
             else:
                 self._web_cola = visor_web.registrar_visor(
                     vid, archivo=archivo)
@@ -2464,10 +2754,23 @@ class VisorVideo:
                         int(datos.get("minutos", 1)))
                 elif accion == "detener":
                     self._detener_en_vivo()
+            # 1.28: el estado que ve la página sale del
+            # estado CRUDO del monitor y del progreso del
+            # pedazo (frescos siempre), no de la etiqueta
+            # del visor de fotogramas — en modo web esa
+            # etiqueta casi no cambia y la página se
+            # quedaba con un texto viejo y fijo.
+            _estado_vivo = (self.est.get("live_estado")
+                            or "").strip()
+            _prog_vivo = (self.est.get("live_progreso_txt")
+                          or "").strip()
+            _txt_estado = " · ".join(
+                x for x in (_estado_vivo, _prog_vivo) if x) \
+                or self.lbl_estado.cget("text")
             visor_web.poner_estado(
-                self._web_vid,
-                self.lbl_estado.cget("text"),
-                clips=len(self.est.get("clips_live") or []))
+                self._web_vid, _txt_estado,
+                clips=len(self.est.get("clips_live") or []),
+                progreso=_prog_vivo)
         except Exception:
             pass
 
@@ -2910,8 +3213,12 @@ class VisorVideo:
             else:
                 detalle = ("La señal del en vivo está tardando "
                            "en llegar.")
+            _prog25 = (self.est.get("live_progreso_txt")
+                       or "").strip()
             self.lbl_estado.config(
-                text=detalle + " Sigo intentando solo; si el "
+                text=detalle
+                       + (f" {_prog25}." if _prog25 else "")
+                       + " Sigo intentando solo; si el "
                        "en vivo es de YouTube, revisa que el "
                        "link sea del en vivo que está al aire "
                        "ahora.")
@@ -2923,6 +3230,10 @@ class VisorVideo:
             texto = crudo if crudo.endswith("…") else crudo + "…"
         else:
             texto = "Conectando con el en vivo…"
+        _prog_t = (self.est.get("live_progreso_txt")
+                   or "").strip()
+        if _prog_t:
+            texto += " · " + _prog_t
         self.lbl_estado.config(text=texto)
 
     def _drenar_cola_ui(self):
@@ -3723,6 +4034,51 @@ except Exception:
     _HAY_DND = False
 
 
+def formato_progreso_pedazo(prog):
+    """La línea del pedazo para el área de estado del En
+    vivo (1.28, pedido del dueño): «Pedazo 3 · 64% ·
+    faltan ~35 s · 182 MB de ~285 MB · 1,2 MB/s». Solo
+    entran números medidos por el motor: si el total no
+    se conoce, van los megas bajados y la velocidad."""
+    def _mb(v):
+        if v is None:
+            return None
+        if v >= 10:
+            return f"{v:,.0f}".replace(",", " ")
+        return f"{v:.1f}".replace(".", ",")
+
+    partes = [f"Pedazo {prog.get('n', 1)}"]
+    if prog.get("calidad_txt"):
+        # La calidad REAL medida de lo que se está
+        # bajando (ej.: «bajando en 1080p»).
+        partes.append(f"bajando en {prog['calidad_txt']}")
+    partes.append(f"{int(prog.get('porciento', 0))}%")
+    eta = prog.get("eta_seg")
+    if eta is not None:
+        if eta < 90:
+            partes.append(f"faltan ~{int(round(eta))} s")
+        else:
+            partes.append(
+                f"faltan ~{int(eta // 60)} min "
+                f"{int(eta % 60):02d} s")
+    mb = _mb(prog.get("mb_bajados"))
+    tot = _mb(prog.get("mb_total_est"))
+    vel = prog.get("vel_mbs")
+    vel_txt = (f"{vel:.1f}".replace(".", ",")
+               if vel is not None else None)
+    if mb is not None and tot is not None:
+        seg = f"{mb} MB de ~{tot} MB"
+        if vel_txt is not None:
+            seg += f" · {vel_txt} MB/s"
+        partes.append(seg)
+    elif mb is not None:
+        seg = f"{mb} MB bajados"
+        if vel_txt is not None:
+            seg += f" · {vel_txt} MB/s"
+        partes.append(seg)
+    return " · ".join(partes)
+
+
 class App(_BASE_APP):
     def __init__(self):
         super().__init__()
@@ -4192,6 +4548,8 @@ class App(_BASE_APP):
                        side="left")
         g2 = tk.Frame(fila2, bg=BG)
         g2.pack(side="left", padx=(14, 0))
+        tk.Label(g2, text="Orientación:", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 11)).pack(side="left")
         self.formato = tk.StringVar(value="vertical")
         _combo_opciones(
             g2, self.formato,
@@ -4227,7 +4585,16 @@ class App(_BASE_APP):
             width=37, font=("Segoe UI", 11),
             command=lambda _v=None: self._encuadre_cambio()
         ).pack(side="left", padx=2)
-        self._grupos_fila2 = [g1, g2, g3, g4]
+        # 1.28: «Así va a quedar» en TODOS los apartados — la
+        # previsualización viva de cómo saldrá el clip con las
+        # opciones elegidas, como la de Patrocinios.
+        g5 = tk.Frame(fila2, bg=BG)
+        g5.pack(side="left", padx=(14, 0))
+        tk.Button(g5, text="👁 Así va a quedar", bg=AZUL_OSCURO,
+                  fg="white", relief="flat",
+                  font=("Segoe UI", 11, "bold"),
+                  command=self._ver_preview_modo).pack(side="left")
+        self._grupos_fila2 = [g1, g2, g3, g4, g5]
 
         self.fila_gamer = tk.Frame(main, bg=BG)
         tk.Label(self.fila_gamer, text="Modo Gamer · ¿Dónde va la cámara?:", bg=BG, fg=SUAVE,
@@ -6290,6 +6657,128 @@ class App(_BASE_APP):
 
         threading.Thread(target=trabajo, daemon=True).start()
 
+    def _ver_preview_modo(self):
+        """1.28 — «Así va a quedar» generalizado: una ventana con
+        la previsualización VIVA de cómo saldrá el clip del
+        apartado actual con las opciones elegidas ahora mismo
+        (orientación, distribución del modo, letras con su
+        color, logo/cintillo en su posición con su animación).
+        Cambia las opciones y vuelve a abrirla: refleja todo."""
+        modo = self.modo
+        vertical = self.formato.get() == "vertical"
+        est = {}
+        try:
+            est = self._estado_modo(modo)
+        except Exception:
+            est = {}
+        patro = patrocinio_activo_para_clips()
+        logo_pil = None
+        logos_pil = []
+        if patro:
+            try:
+                from PIL import Image
+                if patro.get("logo") and os.path.isfile(patro["logo"]):
+                    with Image.open(patro["logo"]) as _im:
+                        logo_pil = _im.convert("RGBA")
+                for _r in (patro.get("logos") or []):
+                    try:
+                        with Image.open(_r) as _im:
+                            logos_pil.append(_im.convert("RGBA"))
+                    except Exception:
+                        pass
+            except Exception:
+                logo_pil, logos_pil = None, []
+        # Color de resalte ASS (&HAABBGGRR) → RGB para dibujar.
+        _ass = _COLORES_RESALTE.get(self.resalte_color.get(),
+                                    "&H00FFFF")
+        try:
+            _v = int(_ass.replace("&H", ""), 16)
+            rgb = ((_v >> 0) & 255, (_v >> 8) & 255,
+                   (_v >> 16) & 255)
+        except Exception:
+            rgb = (255, 255, 0)
+        win = tk.Toplevel(self)
+        win.title("Así va a quedar tu clip")
+        win.configure(bg=BG)
+        tk.Label(win, text="👁 Así va a quedar tu clip", bg=BG,
+                 fg=TEXTO, font=("Segoe UI", 13, "bold")).pack(
+                     anchor="w", padx=16, pady=(12, 4))
+        lbl = tk.Label(win, bg="#0a1230")
+        lbl.pack(anchor="w", padx=16)
+        _pos_txt = "sin logo"
+        if patro:
+            if patro.get("pos_x") is not None:
+                _pos_txt = (f"posición libre "
+                            f"({int(patro['pos_x'] * 100)}% · "
+                            f"{int(patro.get('pos_y', 0) * 100)}%)")
+            else:
+                _pos_txt = str(patro.get("posicion",
+                                         "abajo-derecha"))
+            if len(patro.get("logos") or []) >= 2:
+                _pos_txt += (f" · cintillo rotando cada "
+                             f"{patro.get('rotar_seg', 5)} s")
+        _nombres_modo = {"normal": "Cortar", "envivo": "En vivo",
+                         "gamer": "Gamer", "podcast": "Podcast",
+                         "caricatura": "Caricatura"}
+        resumen = (
+            f"Apartado: {_nombres_modo.get(modo, modo)} · "
+            f"Orientación: "
+            f"{'Vertical (redes)' if vertical else 'Horizontal (YouTube)'}"
+            f" · Duración del clip: {self.duracion.get()} s\n"
+            f"Encuadre: "
+            f"{'Fondo borroso elegante' if self.encuadre.get() == 'borroso' else 'Zoom al que habla'}"
+            f" · Letras: "
+            f"{'sí, resalte ' + self.resalte_color.get() if est.get('con_subs', True) else 'no'}"
+            f" · Logo del patrocinio: {_pos_txt}")
+        tk.Label(win, text=resumen, bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 10), justify="left",
+                 wraplength=460).pack(anchor="w", padx=16, pady=8)
+        estado = {"foto": None, "t0": time.monotonic(), "vivo": True}
+
+        def _tick():
+            if not estado["vivo"]:
+                return
+            try:
+                if not win.winfo_exists():
+                    estado["vivo"] = False
+                    return
+            except Exception:
+                estado["vivo"] = False
+                return
+            try:
+                from PIL import ImageTk
+                frame = frame_preview_modo(
+                    modo, vertical,
+                    time.monotonic() - estado["t0"],
+                    cam_pos=self.cam_pos.get(),
+                    encuadre=self.encuadre.get(),
+                    logo_img=logo_pil,
+                    pos_libre=((patro.get("pos_x"),
+                                patro.get("pos_y"))
+                               if patro and patro.get("pos_x")
+                               is not None else None),
+                    posicion=(patro.get("posicion", "abajo-derecha")
+                              if patro else "abajo-derecha"),
+                    color_resalte=rgb,
+                    con_subs=bool(est.get("con_subs", True)),
+                    logos=logos_pil or None,
+                    rotar_seg=(patro.get("rotar_seg", 5)
+                               if patro else 5),
+                    anim_entrada=(patro.get("anim_entrada")
+                                  or "fijo") if patro else "fijo",
+                    anim_salida=(patro.get("anim_salida")
+                                 or "fijo") if patro else "fijo")
+                estado["foto"] = ImageTk.PhotoImage(frame)
+                lbl.config(image=estado["foto"])
+            except Exception:
+                pass
+            try:
+                win.after(150, _tick)
+            except Exception:
+                estado["vivo"] = False
+
+        win.after(120, _tick)
+
     def _ver_preview_gamer(self):
         self._ver_preview_real("gamer")
 
@@ -6444,15 +6933,51 @@ class App(_BASE_APP):
         win = tk.Toplevel(self)
         win.title("Patrocinios")
         win.configure(bg=BG)
-        win.geometry("620x1000")
-        tk.Label(win, text="🤝 Patrocinios", bg=BG, fg=TEXTO,
+        win.geometry("640x980")
+        # 1.28: la ventana creció (cintillo, entrada/salida,
+        # arrastre) — todo el contenido va en un marco con
+        # scroll para que nada se aplaste en pantallas bajas.
+        _lienzo = tk.Canvas(win, bg=BG, highlightthickness=0)
+        _barra = tk.Scrollbar(win, orient="vertical",
+                              command=_lienzo.yview)
+        _lienzo.configure(yscrollcommand=_barra.set)
+        _barra.pack(side="right", fill="y")
+        _lienzo.pack(side="left", fill="both", expand=True)
+        cuerpo = tk.Frame(_lienzo, bg=BG)
+        _vent = _lienzo.create_window((0, 0), window=cuerpo,
+                                      anchor="nw")
+
+        def _ajustar_scroll(evento=None):
+            _lienzo.configure(
+                scrollregion=_lienzo.bbox("all"))
+            try:
+                _ancho = max(_lienzo.winfo_width(),
+                             cuerpo.winfo_reqwidth())
+                _lienzo.itemconfig(_vent, width=_ancho)
+            except Exception:
+                pass
+
+        cuerpo.bind("<Configure>", _ajustar_scroll)
+        _lienzo.bind("<Configure>", _ajustar_scroll)
+
+        def _rueda(evento):
+            try:
+                _lienzo.yview_scroll(
+                    int(-evento.delta / 120), "units")
+            except Exception:
+                pass
+
+        win.bind_all("<MouseWheel>", _rueda)
+        win.bind("<Destroy>",
+                 lambda e: win.unbind_all("<MouseWheel>"))
+        tk.Label(cuerpo, text="🤝 Patrocinios", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=16,
                                                      pady=12)
-        tk.Label(win, text="Tus patrocinadores salen en el encabezado "
+        tk.Label(cuerpo, text="Tus patrocinadores salen en el encabezado "
                            "de arriba del programa: 'Patrocinado por: ...'",
                  bg=BG, fg=SUAVE, font=("Segoe UI", 10),
                  wraplength=520, justify="left").pack(anchor="w", padx=16)
-        lista = tk.Listbox(win, bg=PANEL, fg=TEXTO, relief="flat",
+        lista = tk.Listbox(cuerpo, bg=PANEL, fg=TEXTO, relief="flat",
                            font=("Segoe UI", 10),
                            selectbackground=AZUL_OSCURO)
         lista.pack(fill="both", expand=True, padx=16, pady=8)
@@ -6477,23 +7002,23 @@ class App(_BASE_APP):
                 lista.insert("end", "Todavía no hay patrocinadores.")
             self._refrescar_banner_patrocinios()
 
-        tk.Label(win, text="Agregar patrocinador:", bg=BG, fg=TEXTO,
+        tk.Label(cuerpo, text="Agregar patrocinador:", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16,
                                                      pady=(4, 2))
-        ent_nombre = tk.Entry(win, bg=PANEL, fg=TEXTO,
+        ent_nombre = tk.Entry(cuerpo, bg=PANEL, fg=TEXTO,
                               insertbackground=TEXTO, relief="flat",
                               font=("Segoe UI", 10))
         ent_nombre.pack(fill="x", padx=16, ipady=4)
-        tk.Label(win, text="Nombre", bg=BG, fg=SUAVE,
+        tk.Label(cuerpo, text="Nombre", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 9)).pack(anchor="w", padx=16)
-        ent_enlace = tk.Entry(win, bg=PANEL, fg=TEXTO,
+        ent_enlace = tk.Entry(cuerpo, bg=PANEL, fg=TEXTO,
                               insertbackground=TEXTO, relief="flat",
                               font=("Segoe UI", 10))
         ent_enlace.pack(fill="x", padx=16, ipady=4)
-        tk.Label(win, text="Enlace (opcional: solo si el patrocinador "
+        tk.Label(cuerpo, text="Enlace (opcional: solo si el patrocinador "
                            "tiene uno, https://…)", bg=BG,
                  fg=SUAVE, font=("Segoe UI", 9)).pack(anchor="w", padx=16)
-        fila_logo = tk.Frame(win, bg=BG)
+        fila_logo = tk.Frame(cuerpo, bg=BG)
         fila_logo.pack(fill="x", padx=16)
         ent_logo = tk.Entry(fila_logo, bg=PANEL, fg=TEXTO,
                             insertbackground=TEXTO, relief="flat",
@@ -6512,39 +7037,125 @@ class App(_BASE_APP):
         tk.Button(fila_logo, text="Elegir logo", bg=PANEL, fg=TEXTO,
                   relief="flat", command=elegir_logo).pack(side="left",
                                                            padx=6, ipady=4)
-        tk.Label(win, text="Logo (opcional): una imagen PNG o JPG",
+        tk.Label(cuerpo, text="Logo (opcional): una imagen PNG o JPG",
                  bg=BG, fg=SUAVE, font=("Segoe UI", 9)).pack(anchor="w",
                                                              padx=16)
-        tk.Label(win, text="El logo sale SOBRE los clips, como la marca "
+        tk.Label(cuerpo, text="El logo sale SOBRE los clips, como la marca "
                            "de agua, pero con animación:",
                  bg=BG, fg=TEXTO, font=("Segoe UI", 10, "bold")).pack(
                      anchor="w", padx=16, pady=(8, 2))
+        # 1.28: la animación se elige en DOS desplegables —
+        # cómo ENTRA y cómo SALE — con más opciones que antes.
         var_anim = tk.StringVar(value="Suave (aparece y desaparece "
                                       "poco a poco)")
-        combo_anim = ttk.Combobox(
-            win, textvariable=var_anim, state="readonly",
-            values=["Suave (aparece y desaparece poco a poco)",
-                    "Desliza desde una esquina",
-                    "De izquierda a derecha",
-                    "Sube y se va",
-                    "Zoom (entra agrandándose)",
-                    "Sin animación (fijo mientras dura)",
-                    "Cintillo de texto (abajo, cruzando la pantalla)"],
-            font=("Segoe UI", 10))
-        combo_anim.pack(fill="x", padx=16, ipady=2)
-        tk.Label(win, text="Animación del logo en los clips", bg=BG,
-                 fg=SUAVE, font=("Segoe UI", 9)).pack(anchor="w", padx=16)
+        _ENTRADAS = [("Aparecer (fundido suave)", "aparecer"),
+                     ("Desde la izquierda", "desde-izquierda"),
+                     ("Desde la derecha", "desde-derecha"),
+                     ("Desde arriba", "desde-arriba"),
+                     ("Desde abajo", "desde-abajo"),
+                     ("Desliza desde la esquina", "desliza-esquina"),
+                     ("Zoom que entra", "zoom-entra"),
+                     ("Rebote suave al entrar", "rebote"),
+                     ("Giro corto al entrar", "giro"),
+                     ("Sin animación (aparece fijo)", "fijo")]
+        _SALIDAS = [("Desvanecer (fundido suave)", "desvanecer"),
+                    ("Salir a la derecha", "salir-derecha"),
+                    ("Salir a la izquierda", "salir-izquierda"),
+                    ("Salir hacia arriba", "salir-arriba"),
+                    ("Salir hacia abajo", "salir-abajo"),
+                    ("Sin animación (se queda hasta el final)",
+                     "fijo")]
+        var_ent = tk.StringVar(value="aparecer")
+        var_sal = tk.StringVar(value="desvanecer")
+        fila_ent = tk.Frame(cuerpo, bg=BG)
+        fila_ent.pack(fill="x", padx=16)
+        tk.Label(fila_ent, text="Entra:", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 10)).pack(side="left")
+        _combo_opciones(fila_ent, var_ent, _ENTRADAS, width=30,
+                        font=("Segoe UI", 10)).pack(side="left", padx=4)
+        fila_sal = tk.Frame(cuerpo, bg=BG)
+        fila_sal.pack(fill="x", padx=16, pady=2)
+        tk.Label(fila_sal, text="Sale:", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 10)).pack(side="left")
+        _combo_opciones(fila_sal, var_sal, _SALIDAS, width=30,
+                        font=("Segoe UI", 10)).pack(side="left", padx=4)
+        var_cintillo_txt = tk.BooleanVar(value=False)
+        tk.Checkbutton(
+            win, text="Cintillo de texto (sin logo: el nombre cruza "
+                      "la pantalla por abajo)",
+            variable=var_cintillo_txt, bg=BG, fg=TEXTO,
+            selectcolor=PANEL, activebackground=BG,
+            font=("Segoe UI", 10)).pack(anchor="w", padx=16, pady=2)
+        tk.Label(cuerpo, text="Animación de entrada y salida del logo "
+                           "en los clips", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 9)).pack(anchor="w", padx=16)
         var_pos = tk.StringVar(value="abajo-derecha")
-        fila_pos = tk.Frame(win, bg=BG)
+        fila_pos = tk.Frame(cuerpo, bg=BG)
         fila_pos.pack(fill="x", padx=16)
         _combo_opciones(
             fila_pos, var_pos,
             [("Abajo · derecha", "abajo-derecha"),
              ("Abajo · izquierda", "abajo-izquierda"),
              ("Arriba · derecha", "arriba-derecha"),
-             ("Arriba · izquierda", "arriba-izquierda")],
-            width=18, font=("Segoe UI", 10)).pack(side="left", padx=2)
-        fila_tiempos = tk.Frame(win, bg=BG)
+             ("Arriba · izquierda", "arriba-izquierda"),
+             ("Libre · donde lo deje el mouse", "libre")],
+            width=30, font=("Segoe UI", 10)).pack(side="left", padx=2)
+        # 1.28: CINTILLO CON VARIAS IMÁGENES — se suben varias
+        # y van rotando en el clip con el intervalo elegido.
+        tk.Label(cuerpo, text="Cintillo con varias imágenes (opcional): "
+                           "salen rotando una tras otra en el clip",
+                 bg=BG, fg=TEXTO, font=("Segoe UI", 10, "bold")).pack(
+                     anchor="w", padx=16, pady=(8, 2))
+        lista_cintillo = tk.Listbox(cuerpo, bg=PANEL, fg=TEXTO,
+                                    relief="flat", height=3,
+                                    font=("Segoe UI", 9),
+                                    selectbackground=AZUL_OSCURO)
+        lista_cintillo.pack(fill="x", padx=16)
+        cintillo_imgs = []
+
+        def _refrescar_cintillo():
+            lista_cintillo.delete(0, "end")
+            for _r in cintillo_imgs:
+                lista_cintillo.insert("end", os.path.basename(_r))
+            if not cintillo_imgs:
+                lista_cintillo.insert(
+                    "end", "Sin imágenes: se usa el logo de arriba.")
+
+        def _agregar_img_cintillo():
+            rutas = filedialog.askopenfilenames(
+                title="Elige las imágenes del cintillo",
+                filetypes=[("Imágenes", "*.png *.jpg *.jpeg"),
+                           ("Todos", "*.*")])
+            for _r in rutas or ():
+                if _r not in cintillo_imgs:
+                    cintillo_imgs.append(_r)
+            _refrescar_cintillo()
+
+        def _quitar_img_cintillo():
+            sel = lista_cintillo.curselection()
+            if sel and sel[0] < len(cintillo_imgs):
+                cintillo_imgs.pop(sel[0])
+                _refrescar_cintillo()
+
+        fila_cint = tk.Frame(cuerpo, bg=BG)
+        fila_cint.pack(fill="x", padx=16, pady=3)
+        tk.Button(fila_cint, text="Agregar imágenes", bg=PANEL,
+                  fg=TEXTO, relief="flat",
+                  command=_agregar_img_cintillo).pack(side="left")
+        tk.Button(fila_cint, text="Quitar", bg=PANEL, fg=TEXTO,
+                  relief="flat",
+                  command=_quitar_img_cintillo).pack(side="left",
+                                                      padx=6)
+        tk.Label(fila_cint, text="Cambiar cada:", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 10)).pack(side="left", padx=(8, 2))
+        var_rotar = tk.StringVar(value="5")
+        ttk.Combobox(fila_cint, textvariable=var_rotar, width=4,
+                     values=["3", "5", "10", "15", "30"],
+                     font=("Segoe UI", 10)).pack(side="left")
+        tk.Label(fila_cint, text="segundos", bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 10)).pack(side="left", padx=2)
+        _refrescar_cintillo()
+        fila_tiempos = tk.Frame(cuerpo, bg=BG)
         fila_tiempos.pack(fill="x", padx=16, pady=4)
         tk.Label(fila_tiempos, text="Segundos en pantalla:", bg=BG,
                  fg=SUAVE, font=("Segoe UI", 10)).pack(side="left")
@@ -6559,7 +7170,7 @@ class App(_BASE_APP):
                    width=4, bg=PANEL, fg=TEXTO,
                    relief="flat").pack(side="left", padx=4)
         var_enclips = tk.BooleanVar(value=True)
-        tk.Checkbutton(win, text="Mostrar en los clips", variable=var_enclips,
+        tk.Checkbutton(cuerpo, text="Mostrar en los clips", variable=var_enclips,
                        bg=BG, fg=TEXTO, selectcolor=PANEL,
                        activebackground=BG, font=("Segoe UI", 10)).pack(
                            anchor="w", padx=16, pady=2)
@@ -6568,18 +7179,40 @@ class App(_BASE_APP):
         # VE moviéndose en un recuadro tipo video, con la
         # animación y la posición elegidas en este formulario; al
         # cambiarlas, la previsualización cambia al momento.
-        tk.Label(win, text="Así se va a ver el efecto en tus clips:",
+        tk.Label(cuerpo, text="Así se va a ver el efecto en tus clips:",
                  bg=BG, fg=TEXTO,
                  font=("Segoe UI", 10, "bold")).pack(anchor="w",
                                                      padx=16,
                                                      pady=(8, 2))
-        lbl_preview = tk.Label(win, bg="#0a1230")
+        lbl_preview = tk.Label(cuerpo, bg="#0a1230")
         lbl_preview.pack(anchor="w", padx=16)
-        lbl_preview_txt = tk.Label(win, text="", bg=BG, fg=SUAVE,
+        lbl_preview_txt = tk.Label(cuerpo, text="", bg=BG, fg=SUAVE,
                                    font=("Segoe UI", 9))
         lbl_preview_txt.pack(anchor="w", padx=16)
         preview = {"foto": None, "logo_ruta": None, "logo_img": None,
-                   "t0": time.monotonic(), "vivo": True}
+                   "t0": time.monotonic(), "vivo": True,
+                   "pos_libre": None, "logos_clave": None,
+                   "logos_pil": []}
+
+        def _logos_cintillo_pil():
+            """Las imágenes del cintillo como PIL (con caché por
+            la lista actual del formulario)."""
+            clave = tuple(cintillo_imgs)
+            if clave != preview["logos_clave"]:
+                preview["logos_clave"] = clave
+                preview["logos_pil"] = []
+                try:
+                    from PIL import Image
+                    for _r in cintillo_imgs:
+                        try:
+                            with Image.open(_r) as _im:
+                                preview["logos_pil"].append(
+                                    _im.convert("RGBA"))
+                        except Exception:
+                            pass
+                except Exception:
+                    preview["logos_pil"] = []
+            return preview["logos_pil"]
 
         def _logo_para_preview():
             """El logo a mover en la previsualización: el elegido
@@ -6618,26 +7251,45 @@ class App(_BASE_APP):
                 return
             try:
                 from PIL import ImageTk
-                anim = _ANIM_POR_TEXTO.get(var_anim.get(), "suave")
+                anim = ("cintillo" if var_cintillo_txt.get()
+                        else "suave")
                 logo_img, propio = _logo_para_preview()
                 nombre = ent_nombre.get().strip()
                 if not nombre:
                     pats = cargar_patrocinios()
                     nombre = pats[0].get("nombre", "") if pats else ""
+                try:
+                    _rot = float(var_rotar.get())
+                except (TypeError, ValueError):
+                    _rot = 5.0
                 frame = frame_preview_patrocinio(
                     anim, var_pos.get(),
                     time.monotonic() - preview["t0"],
                     logo_img=logo_img,
                     nombre=nombre or "Patrocinador",
-                    es_ejemplo=not propio)
+                    es_ejemplo=not propio,
+                    pos_libre=(preview["pos_libre"]
+                               if var_pos.get() == "libre" else None),
+                    anim_entrada=var_ent.get(),
+                    anim_salida=var_sal.get(),
+                    logos=_logos_cintillo_pil() or None,
+                    rotar_seg=_rot)
                 preview["foto"] = ImageTk.PhotoImage(frame)
                 lbl_preview.config(image=preview["foto"])
-                lbl_preview_txt.config(
-                    text=("Previsualización con el logo elegido."
-                          if propio else
-                          "Previsualización con un logo de EJEMPLO: "
-                          "elige el logo del patrocinador y se verá "
-                          "ese."))
+                if var_pos.get() == "libre" and preview["pos_libre"]:
+                    _fx, _fy = preview["pos_libre"]
+                    lbl_preview_txt.config(
+                        text=f"Posición libre: {int(_fx * 100)}% · "
+                             f"{int(_fy * 100)}% — arrastra el logo "
+                             f"con el mouse y ahí saldrá en el clip.")
+                else:
+                    lbl_preview_txt.config(
+                        text=("Previsualización con el logo elegido. "
+                              "Puedes arrastrarlo con el mouse."
+                              if propio else
+                              "Previsualización con un logo de "
+                              "EJEMPLO: elige el logo del "
+                              "patrocinador y se verá ese."))
             except Exception:
                 pass
             try:
@@ -6646,6 +7298,85 @@ class App(_BASE_APP):
                 preview["vivo"] = False
 
         win.after(150, _tick_preview)
+
+        # 1.28: ARRASTRAR EL LOGO CON EL MOUSE sobre la
+        # previsualización — queda en posición libre (fracciones
+        # del cuadro) y así mismo sale en el clip exportado. Al
+        # soltar, si hay un patrocinador elegido en la lista, su
+        # posición guardada se actualiza al momento.
+        def _arrastrar(evento, guardar=False):
+            try:
+                w = max(1, lbl_preview.winfo_width())
+                h = max(1, lbl_preview.winfo_height())
+                fx = min(1.0, max(0.0, evento.x / w))
+                fy = min(1.0, max(0.0, evento.y / h))
+            except Exception:
+                return
+            preview["pos_libre"] = (fx, fy)
+            if var_pos.get() != "libre":
+                var_pos.set("libre")
+            if guardar:
+                sel = lista.curselection()
+                if sel and sel[0] < len(nombres_en_lista):
+                    pats = cargar_patrocinios()
+                    for pat in pats:
+                        if pat.get("nombre") == \
+                                nombres_en_lista[sel[0]]:
+                            pat["pos_x"] = round(fx, 4)
+                            pat["pos_y"] = round(fy, 4)
+                            pat["posicion"] = "libre"
+                            break
+                    guardar_patrocinios(pats)
+
+        lbl_preview.bind("<ButtonPress-1>",
+                         lambda e: _arrastrar(e))
+        lbl_preview.bind("<B1-Motion>", lambda e: _arrastrar(e))
+        lbl_preview.bind("<ButtonRelease-1>",
+                         lambda e: _arrastrar(e, guardar=True))
+
+        def _cargar_en_formulario(evento=None):
+            """Al elegir un patrocinador guardado, su configuración
+            completa baja al formulario (biblioteca reusable)."""
+            sel = lista.curselection()
+            if not sel or sel[0] >= len(nombres_en_lista):
+                return
+            pat = None
+            for p in cargar_patrocinios():
+                if p.get("nombre") == nombres_en_lista[sel[0]]:
+                    pat = p
+                    break
+            if not pat:
+                return
+            ent_nombre.delete(0, "end")
+            ent_nombre.insert(0, pat.get("nombre", ""))
+            ent_enlace.delete(0, "end")
+            ent_enlace.insert(0, pat.get("enlace", ""))
+            ent_logo.delete(0, "end")
+            ent_logo.insert(0, pat.get("logo", ""))
+            var_ent.set(pat.get("anim_entrada") or "aparecer")
+            var_sal.set(pat.get("anim_salida") or "desvanecer")
+            var_cintillo_txt.set(
+                str(pat.get("animacion", "")).lower() == "cintillo")
+            if pat.get("pos_x") is not None \
+                    and pat.get("pos_y") is not None:
+                preview["pos_libre"] = (float(pat["pos_x"]),
+                                        float(pat["pos_y"]))
+                var_pos.set("libre")
+            else:
+                preview["pos_libre"] = None
+                var_pos.set(pat.get("posicion", "abajo-derecha"))
+            var_seg.set(pat.get("segundos", 5))
+            var_rep.set(pat.get("repetir", 0))
+            var_enclips.set(bool(pat.get("en_clips", True)))
+            cintillo_imgs.clear()
+            cintillo_imgs.extend(
+                r for r in (pat.get("logos") or [])
+                if r and os.path.isfile(r))
+            var_rotar.set(str(pat.get("rotar_seg", 5)))
+            _refrescar_cintillo()
+            preview["logo_ruta"] = None  # fuerza recargar el logo
+
+        lista.bind("<<ListboxSelect>>", _cargar_en_formulario)
 
         _ANIM_POR_TEXTO = {
             "Suave (aparece y desaparece poco a poco)": "suave",
@@ -6659,13 +7390,25 @@ class App(_BASE_APP):
 
         def agregar():
             try:
+                _fx = _fy = None
+                if var_pos.get() == "libre" and preview["pos_libre"]:
+                    _fx, _fy = preview["pos_libre"]
+                try:
+                    _rot = int(float(var_rotar.get()))
+                except (TypeError, ValueError):
+                    _rot = 5
                 agregar_patrocinador(
                     ent_nombre.get(), ent_enlace.get(),
                     logo=ent_logo.get(),
-                    animacion=_ANIM_POR_TEXTO.get(var_anim.get(), "suave"),
+                    animacion=("cintillo" if var_cintillo_txt.get()
+                               else "suave"),
                     posicion=var_pos.get(),
                     segundos=var_seg.get(), repetir=var_rep.get(),
-                    en_clips=var_enclips.get())
+                    en_clips=var_enclips.get(),
+                    logos=list(cintillo_imgs), rotar_seg=_rot,
+                    anim_entrada=var_ent.get(),
+                    anim_salida=var_sal.get(),
+                    pos_x=_fx, pos_y=_fy)
             except ValueError as e:
                 messagebox.showerror("Patrocinios", str(e))
                 return
@@ -6674,6 +7417,8 @@ class App(_BASE_APP):
             ent_nombre.delete(0, "end")
             ent_enlace.delete(0, "end")
             ent_logo.delete(0, "end")
+            cintillo_imgs.clear()
+            _refrescar_cintillo()
             refrescar()
 
         def eliminar():
@@ -6686,7 +7431,7 @@ class App(_BASE_APP):
             if eliminar_patrocinador(nombres_en_lista[sel[0]]):
                 refrescar()
 
-        fila_botones = tk.Frame(win, bg=BG)
+        fila_botones = tk.Frame(cuerpo, bg=BG)
         fila_botones.pack(fill="x", padx=16, pady=10)
         tk.Button(fila_botones, text="Agregar", bg=AZUL, fg=SOBRE_AZUL,
                   relief="flat", font=("Segoe UI", 10, "bold"),
@@ -8101,7 +8846,7 @@ class App(_BASE_APP):
                         '}',
                         'esperar_marca() {',
                         '  w=0',
-                        '  while [ "$w" -lt 60 ]; do',
+                        '  while [ "$w" -lt 90 ]; do',
                         '    if [ -f "$MARCA" ]; then '
                         'return 0; fi',
                         '    w=$((w+1)); sleep 1',
@@ -8112,7 +8857,7 @@ class App(_BASE_APP):
                         '|| echo 0; }',
                         'echo "" >> "$LOG"',
                         'echo "[upd] Actualizando ChipeoClip '
-                        '(actualizador 1.26)" >> "$LOG"',
+                        '(actualizador 1.28)" >> "$LOG"',
                         "espera=0",
                         'while kill -0 "$PIDVIEJO" '
                         '2>/dev/null; do',
@@ -8308,10 +9053,30 @@ class App(_BASE_APP):
                 nombre_exe = os.path.basename(actual)
                 prep = actual + ".nuevo"
                 respaldo = actual + ".respaldo"
+                # 1.28 (falla EN VIVO del dueño: «actualiza
+                # pero no abre solo»): la bandera y la marca
+                # viven junto al exe que de verdad va a
+                # quedar abierto. Si este proceso aún no
+                # corre desde la ruta fija, al abrirse se
+                # instala solo y se relanza DESDE AHÍ — la
+                # marca tiene que esperarlo en esa carpeta:
+                # si quedara junto a la copia suelta, la
+                # versión nueva abriría bien pero el
+                # actualizador nunca vería la marca, la
+                # mataría creyendo que falló y tras la
+                # reversa el programa no se reabriría solo.
+                carpeta_marca = carpeta_exe
+                try:
+                    _fijo = ruta_exe_instalado()
+                    if necesita_instalarse(actual, _fijo):
+                        carpeta_marca = os.path.dirname(_fijo)
+                except Exception:
+                    pass
                 bandera = os.path.join(
-                    carpeta_exe, "actualizacion_en_curso.txt")
+                    carpeta_marca,
+                    "actualizacion_en_curso.txt")
                 marca = os.path.join(
-                    carpeta_exe, "actualizacion_ok.txt")
+                    carpeta_marca, "actualizacion_ok.txt")
                 lineas = [
                     "@echo off",
                     "setlocal EnableDelayedExpansion",
@@ -8322,6 +9087,8 @@ class App(_BASE_APP):
                     f'set "RESPALDO={respaldo}"',
                     f'set "BANDERA={bandera}"',
                     f'set "MARCA={marca}"',
+                    f'set "DIRMARCA={carpeta_marca}"',
+                    f'set "CARPETA={carpeta_exe}"',
                     f'set "MEI={mei_dir}"',
                     f'set "NOMBRE={nombre_exe}"',
                     f'set "LOCK={lock_upd}"',
@@ -8330,7 +9097,7 @@ class App(_BASE_APP):
                     f"set ORIG={tam_orig}",
                     'echo. >> "%LOG%"',
                     'echo [%date% %time%] Actualizando ChipeoClip '
-                    '(actualizador 1.26) >> "%LOG%"',
+                    '(actualizador 1.28) >> "%LOG%"',
                     "set /a espera=0",
                     ":esperar_cierre",
                     'tasklist /fi "PID eq %PIDVIEJO%" /nh 2>nul '
@@ -8401,16 +9168,18 @@ class App(_BASE_APP):
                     'del "%NUEVO%" 2>nul',
                     'del "%LOCK%" 2>nul',
                     'del "%MARCA%" 2>nul',
+                    'if not exist "%DIRMARCA%" '
+                    'mkdir "%DIRMARCA%" 2>nul',
                     'echo ok > "%BANDERA%"',
                     'echo [%date% %time%] Version nueva '
                     'instalada: se abre (arranque 1) '
                     '>> "%LOG%"',
-                    'start "" "%DESTINO%"',
+                    'start "" /d "%CARPETA%" "%DESTINO%"',
                     "set /a v=0",
                     ":verificar1",
                     'if exist "%MARCA%" goto confirmado',
                     "set /a v+=1",
-                    "if !v! GEQ 60 goto reintento",
+                    "if !v! GEQ 90 goto reintento",
                     "ping -n 2 127.0.0.1 >nul",
                     "goto verificar1",
                     ":reintento",
@@ -8424,12 +9193,12 @@ class App(_BASE_APP):
                     'otra espera >> "%LOG%"',
                     'taskkill /F /IM "%NOMBRE%" >> "%LOG%" 2>&1',
                     "ping -n 11 127.0.0.1 >nul",
-                    'start "" "%DESTINO%"',
+                    'start "" /d "%CARPETA%" "%DESTINO%"',
                     "set /a v=0",
                     ":verificar2",
                     'if exist "%MARCA%" goto confirmado',
                     "set /a v+=1",
-                    "if !v! GEQ 60 goto reversa",
+                    "if !v! GEQ 90 goto reversa",
                     "ping -n 2 127.0.0.1 >nul",
                     "goto verificar2",
                     ":confirmado",
@@ -8454,7 +9223,7 @@ class App(_BASE_APP):
                     '>> "%LOG%" 2>&1',
                     'del "%BANDERA%" 2>nul',
                     'del "%MARCA%" 2>nul',
-                    'start "" "%DESTINO%"',
+                    'start "" /d "%CARPETA%" "%DESTINO%"',
                     'del "%RESPALDO%" 2>nul',
                     'echo [%date% %time%] Version anterior '
                     'restaurada y abierta >> "%LOG%"',
@@ -8469,7 +9238,7 @@ class App(_BASE_APP):
                     'del "%PREP%" 2>nul',
                     'del "%LOCK%" 2>nul',
                     'del "%BANDERA%" 2>nul',
-                    'start "" "%DESTINO%"',
+                    'start "" /d "%CARPETA%" "%DESTINO%"',
                     'del "%~f0"',
                     "exit /b 1",
                     "",
@@ -8517,7 +9286,7 @@ class App(_BASE_APP):
                     pass
                 registrar_evento(
                     "actualizacion",
-                    "Actualizador 1.26 lanzado sin ventana "
+                    "Actualizador 1.28 lanzado sin ventana "
                     f"(PID {proc_upd.pid}); el .bat espera a "
                     "que muera este PID y se libere su "
                     "carpeta temporal, respalda el .exe, lo "
@@ -9943,6 +10712,19 @@ class App(_BASE_APP):
         def on_status(info):
             texto = (f"Viendo en vivo · {_fmt(info['viendo_segundos'])}"
                      f" viendo · {info['clips']} clip(s) sacados")
+            # 1.28: el pedazo que se está bajando se ve en
+            # vivo — porciento de 1 en 1, tiempo estimado
+            # y megas — medido por el motor.
+            prog = info.get("pedazo_progreso")
+            if prog:
+                texto += "\n" + formato_progreso_pedazo(prog)
+                # El VISOR también lo enseña mientras
+                # espera el primer pedazo (su pantalla de
+                # espera nunca va muda ni con texto fijo).
+                est["live_progreso_txt"] = \
+                    formato_progreso_pedazo(prog)
+            else:
+                est["live_progreso_txt"] = ""
             est["live_tiempo"] = _fmt(info["viendo_segundos"])
             est["live_estado"] = info.get("estado", "")
             self._set_estado_modo(modo, texto)

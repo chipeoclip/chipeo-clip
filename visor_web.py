@@ -166,6 +166,7 @@ v.addEventListener("error", function(){
 }, true);
 
 var pedazoViendo = 0, pedazosUltimo = 0, modoPedazos = false;
+var ultimoProgreso = "";
 
 function cargarPedazo(n){
   pedazoViendo = n;
@@ -202,8 +203,13 @@ function vigilarPedazos(){
     } else {
       if (pedazosUltimo >= 1) pintarChips();
       if (pedazoViendo === 0)
-        msg.textContent = "Bajando el en vivo en pedazos… "
-          + "el primer pedazo se ve aquí en cuanto cierre.";
+        // La espera NUNCA va muda ni con texto fijo: si
+        // el motor ya mide la descarga, se enseña su
+        // progreso real (porciento, tiempo y megas).
+        msg.textContent = ultimoProgreso
+          ? "Bajando el primer pedazo · " + ultimoProgreso
+          : "Bajando el en vivo en pedazos… "
+            + "el primer pedazo se ve aquí en cuanto cierre.";
     }
   }).catch(function(){});
   setTimeout(vigilarPedazos, 3000);
@@ -261,6 +267,11 @@ setInterval(function(){
   .then(function(e){
     if (e.estado)
       document.getElementById("estado").textContent = e.estado;
+    if (e.progreso !== undefined)
+      ultimoProgreso = e.progreso || "";
+    if (modoPedazos && pedazoViendo === 0 && ultimoProgreso)
+      msg.textContent = "Bajando el primer pedazo · "
+        + ultimoProgreso;
   }).catch(function(){});
 }, 2000);
 </script></body></html>"""
@@ -326,11 +337,12 @@ class _Manejador(BaseHTTPRequestHandler):
                 self._json({"estado": ""})
                 return
             self._json({"estado": vis.get("estado", ""),
-                        "clips": vis.get("clips", 0)})
+                        "clips": vis.get("clips", 0),
+                        "progreso": vis.get("progreso", "")})
             return
         if ruta == "/pedazos":
             vis = self._visor()
-            pedazos = (vis or {}).get("pedazos") or {}
+            pedazos = _pedazos_actuales(vis)
             self._json({
                 "ultimo": max(pedazos) if pedazos else 0,
                 "lista": sorted(pedazos),
@@ -347,13 +359,14 @@ class _Manejador(BaseHTTPRequestHandler):
                 # Pedazo pedido y no está (lo borró el
                 # buffer rodante): 404 honesto, sin servir
                 # otro por la libre.
-                archivo = (vis.get("pedazos") or {}).get(
+                archivo = _pedazos_actuales(vis).get(
                     int(ped) if ped.isdigit() else -1)
             elif vis:
                 archivo = vis.get("archivo")
-                if not archivo and vis.get("pedazos"):
-                    archivo = vis["pedazos"][
-                        max(vis["pedazos"])]
+                if not archivo:
+                    _mapa_m = _pedazos_actuales(vis)
+                    if _mapa_m:
+                        archivo = _mapa_m[max(_mapa_m)]
             if not archivo or not os.path.isfile(archivo):
                 self.send_error(404)
                 return
@@ -440,7 +453,7 @@ def asegurar_servidor():
 
 
 def registrar_visor(vid, fuente=None, archivo=None,
-                    pedazo_min=10):
+                    pedazo_min=10, dir_pedazos=None):
     """Registra un visor: su fuente (dict para /fuente), su
     archivo local si es un video de la computadora, y su
     cola de acciones (los botones de la página)."""
@@ -449,13 +462,41 @@ def registrar_visor(vid, fuente=None, archivo=None,
             "fuente": fuente or {"tipo": "pendiente"},
             "archivo": archivo,
             "estado": "",
+            "progreso": "",
             "clips": 0,
             "cola": queue.Queue(),
             "pedazos": {},
             "pedazo_min": pedazo_min,
+            "dir_pedazos": dir_pedazos,
         }
     asegurar_servidor()
     return _VISORES[vid]["cola"]
+
+
+def _pedazos_actuales(vis):
+    """Los pedazos que la página puede ver: los anotados
+    por el programa MÁS los que haya en la carpeta de
+    pedazos en disco (1.28, falla EN VIVO del dueño: el
+    visor se quedó esperando para siempre aunque los
+    pedazos SÍ cerraban — si un aviso se pierde por el
+    camino, la página igual adopta el pedazo desde el
+    disco en su siguiente ronda de 3 s; y los borrados
+    por el buffer rodante dejan de ofrecerse)."""
+    mapa = {}
+    for n, r in ((vis or {}).get("pedazos") or {}).items():
+        if r and os.path.isfile(r):
+            mapa[int(n)] = r
+    carpeta = (vis or {}).get("dir_pedazos")
+    if carpeta and os.path.isdir(carpeta):
+        for nombre in os.listdir(carpeta):
+            if nombre.startswith("pedazo_") \
+                    and nombre.endswith(".mp4"):
+                try:
+                    mapa[int(nombre[7:10])] = os.path.join(
+                        carpeta, nombre)
+                except ValueError:
+                    pass
+    return mapa
 
 
 def poner_pedazo(vid, numero, ruta):
@@ -482,12 +523,14 @@ def poner_fuente(vid, fuente):
             _VISORES[vid]["fuente"] = fuente
 
 
-def poner_estado(vid, texto, clips=None):
+def poner_estado(vid, texto, clips=None, progreso=None):
     with _LOCK:
         if vid in _VISORES:
             _VISORES[vid]["estado"] = texto or ""
             if clips is not None:
                 _VISORES[vid]["clips"] = clips
+            if progreso is not None:
+                _VISORES[vid]["progreso"] = progreso
 
 
 def desregistrar_visor(vid):
