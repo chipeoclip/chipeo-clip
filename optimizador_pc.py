@@ -338,7 +338,7 @@ def calcular_perfil(hw=None):
         hilos = 0
 
     # Fragmentos de descarga simultáneos (yt-dlp).
-    fragmentos = {"potente": 16, "media": 8, "debil": 4}[nivel]
+    fragmentos = {"potente": 16, "media": 16, "debil": 8}[nivel]
 
     # Buffers según la RAM: minutos del buffer rodante del en vivo
     # y frames precargados del visor (a 12 fps).

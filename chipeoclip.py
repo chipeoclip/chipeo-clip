@@ -46,7 +46,7 @@ try:
 except Exception:  # sin el módulo, se cae al comportamiento 1.17
     seguridad_pc = None
 
-VERSION = "1.30"
+VERSION = "1.31"
 # Las direcciones de actualización se pueden apuntar a
 # otro servidor con variables de entorno (lo usa la
 # PRUEBA del actualizador, que sirve la versión nueva
@@ -86,6 +86,107 @@ AYUDA_ERROR_DLL = (
     "desde el enlace oficial y ábrelo de nuevo. Si sigue "
     "saliendo, agrega la carpeta donde está el programa a las "
     "exclusiones de tu antivirus y vuelve a intentarlo.")
+
+
+def _descargar_con_rangos(url, destino, esperado, reportar_bytes,
+                          conexiones=8):
+    """Descarga un archivo con VARIAS conexiones a la vez:
+    el archivo se parte en trozos de 4 MB que una cuadrilla
+    de conexiones va bajando y pegando en su sitio. Devuelve
+    True si el archivo quedó completo en destino.
+
+    Por qué trozos chicos y no partes grandes: medido en la
+    práctica, una conexión larga que se corta a mitad (pasa
+    con conexiones inestables) pierde SOLO su trozo de 4 MB,
+    que se reintenta hasta 3 veces; la descarga entera solo
+    se rinde si un trozo falla las 3 veces. Ante cualquier
+    problema mayor (el servidor no acepta rangos, el archivo
+    es chico) devuelve False y el llamador cae a la descarga
+    de una conexión de siempre: esta vía rápida NUNCA puede
+    tumbar la descarga normal. reportar_bytes(n) recibe el
+    total bajado, para el % de la ventana."""
+    try:
+        req = urllib.request.Request(
+            url, method="HEAD",
+            headers={"User-Agent": "ChipeoClip"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            rangos = (r.headers.get("Accept-Ranges")
+                      or "").lower()
+            final = r.geturl()
+            if not esperado:
+                cl = r.headers.get("Content-Length")
+                esperado = int(cl) if cl else 0
+    except Exception:
+        return False
+    if not esperado or esperado < 16 * 1024 * 1024 \
+            or "bytes" not in rangos:
+        return False
+    trozo = 4 * 1024 * 1024
+    n_trozos = (esperado + trozo - 1) // trozo
+    try:
+        with open(destino, "wb") as f:
+            f.truncate(esperado)
+    except Exception:
+        return False
+    estado_r = {"siguiente": 0, "hecho": 0, "fallos": []}
+    candado = threading.Lock()
+
+    def trabajador():
+        while True:
+            with candado:
+                i = estado_r["siguiente"]
+                estado_r["siguiente"] += 1
+            if i >= n_trozos:
+                return
+            ini = i * trozo
+            fin = min(esperado - 1, ini + trozo - 1)
+            logrado = False
+            ultimo_error = None
+            for _intento in range(3):
+                try:
+                    rq = urllib.request.Request(
+                        final, headers={
+                            "User-Agent": "ChipeoClip",
+                            "Range": f"bytes={ini}-{fin}"})
+                    with urllib.request.urlopen(
+                            rq, timeout=45) as r:
+                        if getattr(r, "status", 200) != 206:
+                            raise OSError(
+                                "el servidor no aceptó rangos")
+                        datos = r.read()
+                    if len(datos) != fin - ini + 1:
+                        raise OSError("un trozo bajó incompleto")
+                    with open(destino, "r+b") as f:
+                        f.seek(ini)
+                        f.write(datos)
+                    with candado:
+                        estado_r["hecho"] += len(datos)
+                        reportar_bytes(estado_r["hecho"])
+                    logrado = True
+                    break
+                except Exception as e:
+                    ultimo_error = e
+            if not logrado:
+                with candado:
+                    estado_r["fallos"].append(ultimo_error)
+
+    obreros = []
+    for _ in range(max(2, min(conexiones, n_trozos))):
+        h = threading.Thread(target=trabajador)
+        h.start()
+        obreros.append(h)
+    for h in obreros:
+        h.join()
+    if estado_r["fallos"]:
+        try:
+            os.remove(destino)
+        except OSError:
+            pass
+        return False
+    try:
+        return os.path.getsize(destino) == esperado
+    except OSError:
+        return False
 
 
 def _version_mayor(remota, local):
@@ -5007,7 +5108,10 @@ class App(_BASE_APP):
         # que se veía como frizado/saltos.
         error_vista = None
         llegaron = False
-        minis = []
+        # 1.31: las miniaturas que no cupieron en el tick
+        # anterior esperan aquí; pintarlas TODAS de golpe era
+        # un tirón de la ventana cuando salían muchos clips.
+        minis = list(getattr(self, "_minis_pendientes", []))
         while True:
             try:
                 item = self._vista_cola.get_nowait()
@@ -5021,7 +5125,8 @@ class App(_BASE_APP):
             else:
                 error_vista = item
                 llegaron = True
-        for _tag, ruta_mini, titulo_mini, link_mini in minis:
+        self._minis_pendientes = minis[3:]
+        for _tag, ruta_mini, titulo_mini, link_mini in minis[:3]:
             try:
                 self._vista_mostrar_miniatura(
                     ruta_mini, titulo_mini, link_mini)
@@ -5045,12 +5150,19 @@ class App(_BASE_APP):
         # fallaba la tarjeta se quedaba con «…» para siempre,
         # sin imagen (la misma familia de falla que la 1.20
         # corrigió en la vista previa).
-        while True:
+        # 1.31: como mucho 3 miniaturas por tick (cada una
+        # decodifica una imagen en ESTE hilo): con una tanda
+        # grande de clips, vaciar la cola entera trababa la
+        # ventana unos segundos. El resto sale en los ticks
+        # siguientes, sin que se note.
+        hechas_t = 0
+        while hechas_t < 3:
             try:
                 lbl_t, png_t, grande_t = \
                     self._thumbs_cola.get_nowait()
             except Exception:
                 break
+            hechas_t += 1
             try:
                 from PIL import Image, ImageTk
                 with Image.open(png_t) as im:
@@ -8878,56 +8990,82 @@ class App(_BASE_APP):
                         esperado_release = int(cl) if cl else 0
                 except Exception:
                     esperado_release = 0
-                # 1.16: la descarga reporta su avance EN VIVO (antes
-                # el banner se quedaba en un texto fijo y el dueño lo
-                # veía "en cero", sin saber si iba por 10% o 90%).
-                req = urllib.request.Request(
-                    URL_EXE_NUEVO, headers={"User-Agent": "ChipeoClip"})
-                with urllib.request.urlopen(req, timeout=120) as r:
-                    esperado = r.headers.get("Content-Length")
-                    esperado = int(esperado) if esperado else 0
-                    if esperado_release:
-                        esperado = esperado_release
-                    bajados = 0
-                    ultimo_pct = -1
-                    ultimo_mb = -1
-                    with open(destino_tmp, "wb") as f:
-                        while True:
-                            bloque = r.read(1024 * 256)
-                            if not bloque:
-                                break
-                            f.write(bloque)
-                            bajados += len(bloque)
-                            if esperado:
-                                pct = int(bajados * 100 / esperado)
-                                if pct != ultimo_pct:
-                                    # 1.25 (punto 10): el %
-                                    # de la actualización
-                                    # también sube de 1 en 1:
-                                    # se reporta cada entero
-                                    # entre el último mostrado
-                                    # y el nuevo.
-                                    for x in range(
-                                            ultimo_pct + 1,
-                                            pct + 1):
-                                        reportar(
-                                            f"Descargando "
-                                            f"actualización… "
-                                            f"{x}% "
-                                            f"({bajados // 1048576} de "
-                                            f"{esperado // 1048576} MB) "
-                                            f"· no cierres el programa.")
-                                    ultimo_pct = pct
-                            else:
-                                # Sin Content-Length no hay %:
-                                # se avisan los MB bajados.
-                                mb = bajados // 1048576
-                                if mb != ultimo_mb:
-                                    ultimo_mb = mb
-                                    reportar(
-                                        f"Descargando actualización… "
-                                        f"{mb} MB bajados · no "
-                                        f"cierres el programa.")
+                # 1.31: la actualización baja con VARIAS
+                # conexiones a la vez (rangos en paralelo): el
+                # .exe pesa ~250 MB y con una sola conexión el
+                # servidor frena la descarga (la queja del
+                # dueño: «apenas usa el 15%»). Si los rangos
+                # fallan o el servidor no los acepta, se cae a
+                # la descarga de una conexión de siempre, y la
+                # verificación de tamaño exacto de abajo sigue
+                # mandando igual que antes.
+                _est_desc = {"esperado": esperado_release,
+                             "ultimo_pct": -1, "ultimo_mb": -1}
+
+                def reportar_bytes(bajados):
+                    esperado_d = _est_desc["esperado"]
+                    if esperado_d:
+                        pct = int(bajados * 100 / esperado_d)
+                        if pct != _est_desc["ultimo_pct"]:
+                            # 1.25 (punto 10): el % de la
+                            # actualización también sube de
+                            # 1 en 1: se reporta cada entero
+                            # entre el último mostrado y el
+                            # nuevo.
+                            for x in range(
+                                    _est_desc["ultimo_pct"] + 1,
+                                    pct + 1):
+                                reportar(
+                                    f"Descargando "
+                                    f"actualización… "
+                                    f"{x}% "
+                                    f"({bajados // 1048576} de "
+                                    f"{esperado_d // 1048576} MB) "
+                                    f"· no cierres el programa.")
+                            _est_desc["ultimo_pct"] = pct
+                    else:
+                        # Sin Content-Length no hay %: se
+                        # avisan los MB bajados.
+                        mb = bajados // 1048576
+                        if mb != _est_desc["ultimo_mb"]:
+                            _est_desc["ultimo_mb"] = mb
+                            reportar(
+                                f"Descargando actualización… "
+                                f"{mb} MB bajados · no "
+                                f"cierres el programa.")
+
+                bajado_paralelo = False
+                try:
+                    bajado_paralelo = _descargar_con_rangos(
+                        URL_EXE_NUEVO, destino_tmp,
+                        esperado_release, reportar_bytes)
+                except Exception:
+                    bajado_paralelo = False
+                if not bajado_paralelo:
+                    # La descarga de siempre, una conexión
+                    # (1.16: reporta su avance EN VIVO; antes
+                    # el banner se quedaba en un texto fijo y
+                    # el dueño lo veía "en cero").
+                    req = urllib.request.Request(
+                        URL_EXE_NUEVO,
+                        headers={"User-Agent": "ChipeoClip"})
+                    with urllib.request.urlopen(
+                            req, timeout=120) as r:
+                        esperado = r.headers.get("Content-Length")
+                        esperado = int(esperado) if esperado else 0
+                        if esperado_release:
+                            esperado = esperado_release
+                        _est_desc["esperado"] = esperado
+                        bajados = 0
+                        with open(destino_tmp, "wb") as f:
+                            while True:
+                                bloque = r.read(1024 * 256)
+                                if not bloque:
+                                    break
+                                f.write(bloque)
+                                bajados += len(bloque)
+                                reportar_bytes(bajados)
+                esperado = _est_desc["esperado"]
                 real = os.path.getsize(destino_tmp)
                 if esperado and real != esperado:
                     raise _DescargaIncompleta(

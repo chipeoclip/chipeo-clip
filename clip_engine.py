@@ -840,6 +840,112 @@ def ultima_descarga(carpeta):
     return max(candidatos, key=lambda r: os.path.getmtime(r))
 
 
+# ============================================================
+# DESCARGAS CON TODAS LAS CONEXIONES (1.31)
+# El dueño midió su queja en pantalla: el programa bajaba con
+# UNA sola conexión y el servidor frena cada conexión por su
+# cuenta (su En vivo enseñó 0,2 MB/s teniendo internet de
+# sobra). La cura es bajar con MUCHAS conexiones a la vez:
+#
+# - Videos grabados (archivos sueltos por HTTP): los baja
+#   aria2c con 16 conexiones (yt-dlp lo maneja como su
+#   descargador externo y él mismo le pasa -x16 -s16 -k1M).
+#   aria2c no cabe en el .exe sin tocar el empaquetado, así
+#   que el programa lo trae UNA sola vez (~2,5 MB) desde la
+#   release oficial de aria2 en GitHub, verificando el
+#   SHA-256 del .zip Y del .exe contra los valores fijados
+#   aquí abajo: si un solo byte no cuadra, no se instala
+#   nada. Queda en ~/ChipeoClip/bin (sobrevive a las
+#   actualizaciones). Si la descarga de aria2c falla, o si
+#   aria2c falla al bajar un video (antivirus, servidor que
+#   no lo acepta), se reintenta con la descarga nativa de
+#   yt-dlp de siempre: la velocidad NUNCA tumba la descarga.
+# - Videos en pedazos (HLS/DASH): yt-dlp baja los fragmentos
+#   en paralelo (concurrent_fragment_downloads del perfil).
+# - En vivo: los segmentos HLS pasan por la precarga en
+#   paralelo de _PrecargaHLS (más abajo, junto al monitor).
+# ============================================================
+
+ARIA2_ZIP_URL = ("https://github.com/aria2/aria2/releases/"
+                 "download/release-1.37.0/"
+                 "aria2-1.37.0-win-64bit-build1.zip")
+ARIA2_ZIP_SHA256 = ("67d015301eef0b612191212d564c5bb0a14b5b9c"
+                    "4796b76454276a4d28d9b288")
+ARIA2_EXE_SHA256 = ("be2099c214f63a3cb4954b09a0becd6e2e34660"
+                    "b886d4c898d260febfe9d70c2")
+_ARIA2 = {"ruta": None, "resuelto": False}
+
+
+def _aria2c_presente():
+    """aria2c ya disponible SIN bajar nada: junto al programa
+    (si un día se empaqueta), en la carpeta de datos del
+    programa (~/ChipeoClip/bin, donde lo deja la descarga
+    verificada) o en el PATH del sistema."""
+    nombre = "aria2c.exe" if os.name == "nt" else "aria2c"
+    bases = []
+    if getattr(sys, "_MEIPASS", None):
+        bases.append(sys._MEIPASS)
+    bases.append(os.path.dirname(os.path.abspath(sys.executable)))
+    bases.append(os.path.dirname(os.path.abspath(__file__)))
+    bases.append(os.path.join(os.path.expanduser("~"),
+                              "ChipeoClip", "bin"))
+    for base in bases:
+        cand = os.path.join(base, nombre)
+        if os.path.isfile(cand):
+            return cand
+    return shutil.which(nombre)
+
+
+def _aria2c_descargar():
+    """Trae el aria2c oficial a ~/ChipeoClip/bin verificando
+    hashes. Cualquier problema (red, hash distinto, zip raro)
+    devuelve None y no deja nada a medias."""
+    if os.name != "nt":
+        return None
+    import hashlib
+    import io as _io
+    import urllib.request
+    import zipfile
+    destino_dir = os.path.join(os.path.expanduser("~"),
+                               "ChipeoClip", "bin")
+    destino = os.path.join(destino_dir, "aria2c.exe")
+    try:
+        req = urllib.request.Request(
+            ARIA2_ZIP_URL, headers={"User-Agent": "ChipeoClip"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            datos = r.read()
+        if hashlib.sha256(datos).hexdigest() != ARIA2_ZIP_SHA256:
+            return None
+        with zipfile.ZipFile(_io.BytesIO(datos)) as z:
+            nombres = [n for n in z.namelist()
+                       if n.endswith("aria2c.exe")]
+            if not nombres:
+                return None
+            exe = z.read(nombres[0])
+        if hashlib.sha256(exe).hexdigest() != ARIA2_EXE_SHA256:
+            return None
+        os.makedirs(destino_dir, exist_ok=True)
+        tmp = destino + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(exe)
+        os.replace(tmp, destino)
+        return destino
+    except Exception:
+        return None
+
+
+def ruta_aria2c():
+    """La ruta de aria2c o None. Se resuelve UNA vez por
+    sesión: buscar el que ya está y, solo en Windows, intentar
+    la descarga verificada una vez; si no se puede, la sesión
+    entera sigue con la descarga nativa."""
+    if _ARIA2["resuelto"]:
+        return _ARIA2["ruta"]
+    _ARIA2["resuelto"] = True
+    _ARIA2["ruta"] = _aria2c_presente() or _aria2c_descargar()
+    return _ARIA2["ruta"]
+
+
 def download_video(url, out_dir, progress=None, live_from_start=False):
     """
     Descarga el video completo de un link (YouTube, TikTok, Kick, etc.)
@@ -897,7 +1003,7 @@ def download_video(url, out_dir, progress=None, live_from_start=False):
         elif progress and d.get("status") == "finished":
             progress(90)
 
-    opciones = _opciones_ytdlp({
+    base_opciones = {
         "format": "bv*+ba/b",
         "merge_output_format": "mp4",
         "outtmpl": out_template,
@@ -909,16 +1015,87 @@ def download_video(url, out_dir, progress=None, live_from_start=False):
         # fragmentos del video se bajan EN PARALELO para
         # aprovechar todo el internet de la PC, no un solo
         # hilo de descarga. 1.18: cuántos a la vez lo dice el
-        # perfil de la PC (potente 16, media 8, débil 4); sin
-        # perfil, 8 como antes.
+        # perfil de la PC; 1.31: sin perfil, 16 (antes 8).
         "concurrent_fragment_downloads":
-            _perfil_valor("fragmentos_descarga", 8),
-    })
-    try:
-        with yt_dlp.YoutubeDL(opciones) as ydl:
+            _perfil_valor("fragmentos_descarga", 16),
+    }
+
+    def _intentar(con_aria2):
+        opciones = dict(base_opciones)
+        if con_aria2:
+            opciones["external_downloader"] = aria2
+        with yt_dlp.YoutubeDL(_opciones_ytdlp(opciones)) as ydl:
             ydl.download([url])
+
+    # 1.31: con aria2c, yt-dlp NO reporta el avance por sus
+    # ganchos (comprobado midiéndolo: el gancho no recibe ni
+    # una muestra en toda la descarga), así que el progreso
+    # se vigila por el TAMAÑO de los .part que aria2c va
+    # escribiendo, contra el total estimado de los formatos
+    # pedidos. La barra del dueño sigue subiendo igual.
+    aria2 = None if live_from_start else ruta_aria2c()
+    parar_poll = threading.Event()
+
+    def _vigilar_tamano():
+        total_est = 0
+        if info_previa:
+            for f in (info_previa.get("requested_formats")
+                      or []):
+                total_est += (f.get("filesize")
+                              or f.get("filesize_approx") or 0)
+            if not total_est:
+                total_est = (info_previa.get("filesize")
+                             or info_previa.get("filesize_approx")
+                             or 0)
+        if not total_est:
+            return
+        mayor = 0
+        while not parar_poll.wait(0.3):
+            try:
+                suma = 0
+                for nombre in os.listdir(out_dir):
+                    if nombre.startswith(nombre_final + ".") \
+                            and ".part" in nombre:
+                        try:
+                            suma += os.path.getsize(
+                                os.path.join(out_dir, nombre))
+                        except OSError:
+                            pass
+                if suma > mayor:
+                    mayor = suma
+                    if progress:
+                        progress(5 + int(80 * min(
+                            1.0, mayor / total_est)))
+            except Exception:
+                pass
+
+    try:
+        if aria2:
+            threading.Thread(target=_vigilar_tamano,
+                             daemon=True).start()
+        try:
+            _intentar(bool(aria2))
+        finally:
+            parar_poll.set()
     except Exception as e:
-        raise RuntimeError(_error_descarga_amable(e))
+        if not aria2:
+            raise RuntimeError(_error_descarga_amable(e))
+        # aria2c falló bajando ESTE video: fuera sus .part
+        # (escribe los pedazos desordenados; la descarga
+        # nativa no puede continuar sobre ese archivo) y se
+        # reintenta UNA vez a la manera de siempre antes de
+        # rendirse. La velocidad nunca tumba la descarga.
+        for nombre in os.listdir(out_dir):
+            if nombre.startswith(nombre_final + ".") \
+                    and ".part" in nombre:
+                try:
+                    os.remove(os.path.join(out_dir, nombre))
+                except OSError:
+                    pass
+        try:
+            _intentar(False)
+        except Exception as e2:
+            raise RuntimeError(_error_descarga_amable(e2))
     for name in sorted(os.listdir(out_dir)):
         if os.path.splitext(name)[0] == nombre_final \
                 and not name.endswith(".part"):
@@ -1333,6 +1510,237 @@ def _ancho_marca(ancho_video, frac=0.20):
         frac = 0.20
     px = int(ancho_video * frac)
     return max(120, px) if frac >= 0.20 else max(24, px)
+
+
+# ---------- Precarga HLS en paralelo (1.31) ----------
+class _PrecargaHLS:
+    """Proxy HLS local con precarga de segmentos EN PARALELO.
+
+    El monitor del en vivo le pasaba la lista HLS a ffmpeg
+    directamente, y ffmpeg baja los segmentos DE UNO EN UNO:
+    cuando el servidor frena cada conexión (el dueño vio
+    0,2 MB/s en su pantalla teniendo internet de sobra), la
+    captura se queda atrás del borde y cada pedazo tarda más
+    que su duración. Este proxy se pone en el medio: ffmpeg
+    lee de 127.0.0.1 (al instante, de la caché) y el proxy
+    baja los segmentos de la lista con VARIAS conexiones a
+    la vez, por ráfagas: al conectar y al reconectar, todo
+    el tramo que el servidor ya tiene (el DVR) cae en
+    segundos en vez de en minutos, y en el borde del vivo
+    cada segmento nuevo se precarga en cuanto aparece en la
+    lista. El resto del monitor (segmentos, análisis, clips,
+    pedazos, visor) no se entera: recibe el mismo ffmpeg con
+    la misma salida de siempre.
+
+    Seguridad: el proxy solo entra si la dirección resulta
+    ser una lista HLS de verdad (se comprueba al crearlo);
+    si algo falla al crearlo o al servir, el monitor usa la
+    dirección directa de siempre. Esto nunca tumba el vivo.
+    """
+
+    def __init__(self, url_real, conexiones=8):
+        import http.server
+        import tempfile
+        self.url_real = url_real
+        self.cache = {}          # url -> ruta local (None = bajando)
+        self.fallidos = set()
+        self.cond = threading.Condition()
+        from concurrent.futures import ThreadPoolExecutor
+        self.pool = ThreadPoolExecutor(
+            max_workers=max(2, int(conexiones)))
+        self.carpeta = tempfile.mkdtemp(prefix="cc_hls_")
+        self.sirviendo = []
+        self.cerrado = False
+        # Comprobación de que es HLS de verdad + resolución de
+        # la lista de medios (si era una maestra, la mejor
+        # variante, como ya hacía _mejor_variante_hls).
+        texto = self._leer(url_real).decode("utf-8", "replace")
+        if "#EXTM3U" not in texto:
+            raise ValueError("no es una lista HLS")
+        self.url_media = url_real
+        if "#EXT-X-STREAM-INF" in texto:
+            mejor = _mejor_variante_hls(url_real)
+            texto2 = self._leer(mejor).decode("utf-8", "replace")
+            if "#EXTM3U" not in texto2 \
+                    or "#EXT-X-STREAM-INF" in texto2:
+                raise ValueError("variante HLS no válida")
+            self.url_media = mejor
+        proxy = self
+
+        class Manejador(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                try:
+                    if self.path.startswith("/lista"):
+                        proxy._servir_lista(self)
+                    elif self.path.startswith("/seg"):
+                        proxy._servir_segmento(self)
+                    else:
+                        self.send_error(404)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                except Exception:
+                    try:
+                        self.send_error(502)
+                    except Exception:
+                        pass
+
+        self.server = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), Manejador)
+        self.puerto = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever,
+                         daemon=True).start()
+
+    def url(self):
+        return f"http://127.0.0.1:{self.puerto}/lista"
+
+    def _leer(self, url, timeout=10):
+        import urllib.request
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read()
+
+    def _servir_lista(self, h):
+        import re as _re
+        import urllib.parse as _up
+        media = self.url_media
+        texto = self._leer(media).decode("utf-8", "replace")
+        salida = []
+        for ln in texto.splitlines():
+            s = ln.strip()
+            if s and not s.startswith("#"):
+                absoluta = _up.urljoin(media, s)
+                self._encolar(absoluta)
+                salida.append("/seg?u=" + _up.quote(absoluta,
+                                                    safe=""))
+            elif 'URI="' in s:
+                m = _re.search(r'URI="([^"]+)"', s)
+                if not m:
+                    salida.append(ln)
+                    continue
+                absoluta = _up.urljoin(media, m.group(1))
+                if s.startswith("#EXT-X-MAP"):
+                    # El segmento inicial (fMP4) se precarga
+                    # igual que los demás.
+                    self._encolar(absoluta)
+                    s = s.replace(m.group(1), "/seg?u=" + _up.quote(
+                        absoluta, safe=""))
+                else:
+                    # Llaves y demás: dirección absoluta del
+                    # origen, para que ffmpeg las lea directas.
+                    s = s.replace(m.group(1), absoluta)
+                salida.append(s)
+            else:
+                salida.append(ln)
+        datos = ("\n".join(salida) + "\n").encode()
+        h.send_response(200)
+        h.send_header("Content-Type",
+                      "application/vnd.apple.mpegurl")
+        h.send_header("Content-Length", str(len(datos)))
+        h.end_headers()
+        h.wfile.write(datos)
+
+    def _encolar(self, url):
+        with self.cond:
+            if url in self.cache or self.cerrado:
+                return
+            self.cache[url] = None
+        self.pool.submit(self._bajar, url)
+
+    def _bajar(self, url):
+        try:
+            datos = self._leer(url, timeout=20)
+            import hashlib
+            nombre = hashlib.sha1(
+                url.encode("utf-8")).hexdigest() + ".seg"
+            ruta = os.path.join(self.carpeta, nombre)
+            with open(ruta, "wb") as f:
+                f.write(datos)
+            with self.cond:
+                self.cache[url] = ruta
+                self.cond.notify_all()
+        except Exception:
+            with self.cond:
+                self.cache.pop(url, None)
+                self.fallidos.add(url)
+                self.cond.notify_all()
+
+    def _servir_segmento(self, h):
+        import urllib.parse as _up
+        qs = _up.urlparse(h.path).query
+        url = _up.parse_qs(qs).get("u", [None])[0]
+        if not url:
+            h.send_error(400)
+            return
+        with self.cond:
+            if url not in self.cache and url not in self.fallidos:
+                self.cache[url] = None
+                self.pool.submit(self._bajar, url)
+            limite = time.monotonic() + 25
+            while self.cache.get(url) is None:
+                if url in self.fallidos or self.cerrado:
+                    break
+                queda = limite - time.monotonic()
+                if queda <= 0:
+                    break
+                self.cond.wait(timeout=queda)
+            ruta = self.cache.get(url)
+        if ruta is None:
+            # Último recurso: bajarlo al momento, como antes.
+            try:
+                datos = self._leer(url, timeout=20)
+            except Exception:
+                h.send_error(502)
+                return
+            h.send_response(200)
+            h.send_header("Content-Type", "video/MP2T")
+            h.send_header("Content-Length", str(len(datos)))
+            h.end_headers()
+            h.wfile.write(datos)
+            return
+        tam = os.path.getsize(ruta)
+        h.send_response(200)
+        h.send_header("Content-Type", "video/MP2T")
+        h.send_header("Content-Length", str(tam))
+        h.end_headers()
+        with open(ruta, "rb") as f:
+            shutil.copyfileobj(f, h.wfile, 1024 * 256)
+        self._marcar_servido(url)
+
+    def _marcar_servido(self, url):
+        # Disco acotado: se quedan los últimos servidos y los
+        # que faltan por servir; el resto se borra.
+        with self.cond:
+            if url in self.sirviendo:
+                self.sirviendo.remove(url)
+            self.sirviendo.append(url)
+            while len(self.sirviendo) > 4:
+                viejo = self.sirviendo.pop(0)
+                ruta = self.cache.pop(viejo, None)
+                if ruta:
+                    try:
+                        os.remove(ruta)
+                    except OSError:
+                        pass
+
+    def cerrar(self):
+        self.cerrado = True
+        with self.cond:
+            self.cond.notify_all()
+        try:
+            self.server.shutdown()
+        except Exception:
+            pass
+        try:
+            self.pool.shutdown(wait=False)
+        except Exception:
+            pass
+        shutil.rmtree(self.carpeta, ignore_errors=True)
 
 
 def monitor_live(url, out_dir, on_status=None, on_clip=None,
@@ -2276,6 +2684,7 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
         return min(60, 5 * (2 ** min(n, 4)))
 
     intento = 0
+    proxies_hls = {}
     ultimo_chequeo_disco = 0.0
     estado("Conectando con el en vivo…")
     while not stop_event.is_set():
@@ -2299,10 +2708,32 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                 "No se pudo conectar con el en vivo.\n" + str(e))
         cmd = [FFMPEG, "-y", "-v", "error"]
         for entrada in entradas:
-            if str(entrada).lower().startswith(("http://", "https://")):
+            entrada_cmd = entrada
+            # 1.31: si la entrada es una lista HLS, ffmpeg la
+            # lee del proxy local de precarga en paralelo en
+            # vez del servidor directo (ver _PrecargaHLS). Si
+            # el proxy no se puede crear, se usa la dirección
+            # de siempre: el vivo nunca se cae por esto.
+            if isinstance(entrada, str) and entrada.lower().startswith(
+                    ("http://", "https://")) and any(
+                        marca in entrada.lower() for marca in
+                        (".m3u8", "manifest", "hls")) and not entrada.lower().split("?")[0].endswith(
+                        (".mp4", ".ts", ".mp3")):
+                try:
+                    if entrada not in proxies_hls:
+                        proxies_hls[entrada] = _PrecargaHLS(
+                            entrada,
+                            conexiones=_perfil_valor(
+                                "fragmentos_descarga", 16))
+                    entrada_cmd = proxies_hls[entrada].url()
+                except Exception:
+                    entrada_cmd = entrada
+            if str(entrada_cmd).lower().startswith(
+                    ("http://", "https://")) and not str(
+                        entrada_cmd).startswith("http://127.0.0.1"):
                 cmd += ["-reconnect", "1", "-reconnect_streamed", "1",
                         "-reconnect_delay_max", "5"]
-            cmd += ["-i", str(entrada)]
+            cmd += ["-i", str(entrada_cmd)]
         if len(entradas) > 1:
             cmd += ["-map", "0:v:0", "-map", "1:a:0"]
         patron = os.path.join(buffer_dir, "seg_%05d.ts")
@@ -2432,6 +2863,11 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
         sacar_clip(mejor["nombre"],
                    _motivo_trigger(
                        datos_seg.get(mejor["nombre"], {})))
+    for _proxy in proxies_hls.values():
+        try:
+            _proxy.cerrar()
+        except Exception:
+            pass
     estado("En vivo detenido" if stop_event.is_set()
            else "La transmisión terminó")
     return {"clips": clips,

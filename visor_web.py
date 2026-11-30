@@ -88,7 +88,9 @@ _HTML = """<!DOCTYPE html>
   font-family:'Segoe UI',Arial,sans-serif;height:100%}
  #caja{display:flex;flex-direction:column;height:100%}
  #zona{position:relative;flex:1;background:#000;min-height:0}
- video{width:100%;height:100%;object-fit:contain;background:#000}
+ video{width:100%;height:100%;object-fit:contain;background:#000;
+  position:absolute;inset:0}
+ #v2{visibility:hidden}
  #insignia{position:absolute;top:10px;left:10px;background:#dc2626;
   color:#fff;font-weight:700;font-size:13px;padding:4px 10px;
   border-radius:999px;letter-spacing:.4px;transition:opacity .6s}
@@ -112,6 +114,7 @@ _HTML = """<!DOCTYPE html>
 <div id="caja">
  <div id="zona">
   <video id="v" autoplay muted playsinline controls></video>
+  <video id="v2" muted playsinline preload="auto"></video>
   <div id="insignia" style="display:none">🔴 EN VIVO</div>
   <button id="sonido" style="display:none">🔊 Toca para oír</button>
   <div id="msg">Conectando con el video…</div>
@@ -130,6 +133,7 @@ _HTML = """<!DOCTYPE html>
 <script>
 var vid = new URLSearchParams(location.search).get("id");
 var v = document.getElementById("v");
+var v2 = document.getElementById("v2");
 var msg = document.getElementById("msg");
 var ins = document.getElementById("insignia");
 var btnS = document.getElementById("sonido");
@@ -154,19 +158,31 @@ document.getElementById("filaNums").appendChild(bDet);
 btnS.onclick = function(){
   v.muted = false; v.play(); btnS.style.display = "none";
 };
-v.addEventListener("playing", function(){
+function alReproducir(){
   msg.style.display = "none";
   if (esVivo) setTimeout(function(){ ins.style.opacity = "0"; }, 1200);
   if (v.muted) btnS.style.display = "block";
-});
-v.addEventListener("error", function(){
+}
+function alError(){
   msg.style.display = "block";
   msg.textContent = "El video no cargó aquí. El programa sigue "
     + "trabajando; cierra y abre el visor de nuevo.";
-}, true);
+}
+// Los avisos se escuchan en LOS DOS reproductores (1.31:
+// el oculto precarga el pedazo siguiente), pero solo
+// cuentan los del que se está viendo (el === v).
+[v, v2].forEach(function(el){
+  el.addEventListener("playing", function(){
+    if (el === v) alReproducir();
+  });
+  el.addEventListener("error", function(){
+    if (el === v) alError();
+  }, true);
+});
 
 var pedazoViendo = 0, pedazosUltimo = 0, modoPedazos = false;
 var ultimoProgreso = "";
+var precargado = 0;
 
 function cargarPedazo(n){
   pedazoViendo = n;
@@ -174,6 +190,42 @@ function cargarPedazo(n){
   v.play().catch(function(){});
   msg.style.display = "none";
   pintarChips();
+  precargado = 0;
+  if (n < pedazosUltimo) precargar(n + 1);
+}
+// 1.31: el pedazo siguiente se baja EN EL REPRODUCTOR
+// OCULTO mientras el actual se ve; al terminar el actual,
+// el cambio es enseñar el que ya está listo — sin el
+// hueco negro de cargar el siguiente desde cero.
+function precargar(n){
+  if (precargado === n || n < 1) return;
+  precargado = n;
+  v2.src = "/media?id="+vid+"&pedazo="+n;
+  v2.load();
+}
+function seguirSinCorte(){
+  var sig = pedazoViendo + 1;
+  if (precargado !== sig || v2.readyState < 3){
+    // El siguiente no está listo: el cambio de siempre.
+    cargarPedazo(sig);
+    return;
+  }
+  var viejo = v, estabaMute = v.muted;
+  v = v2; v2 = viejo;
+  pedazoViendo = sig;
+  v.muted = estabaMute;
+  v.controls = true;
+  v.style.visibility = "visible";
+  v.play().catch(function(){});
+  viejo.pause();
+  viejo.removeAttribute("src");
+  viejo.load();
+  viejo.controls = false;
+  viejo.style.visibility = "hidden";
+  precargado = 0;
+  msg.style.display = "none";
+  pintarChips();
+  if (sig < pedazosUltimo) precargar(sig + 1);
 }
 function pintarChips(){
   var c = document.getElementById("chips");
@@ -211,17 +263,29 @@ function vigilarPedazos(){
           : "Bajando el en vivo en pedazos… "
             + "el primer pedazo se ve aquí en cuanto cierre.";
     }
+    if (modoPedazos && pedazoViendo > 0
+        && pedazoViendo < pedazosUltimo){
+      // 1.31: mientras el pedazo actual se ve, el
+      // siguiente se precarga en el reproductor oculto.
+      if (v.ended) cargarPedazo(pedazoViendo + 1);
+      else precargar(pedazoViendo + 1);
+    }
   }).catch(function(){});
   setTimeout(vigilarPedazos, 3000);
 }
-v.addEventListener("ended", function(){
+function alTerminar(){
   if (!modoPedazos) return;
   if (pedazoViendo < pedazosUltimo)
-    cargarPedazo(pedazoViendo + 1);
+    seguirSinCorte();
   else
     msg.style.display = "block",
     msg.textContent = "Vas al día con los pedazos. "
       + "El siguiente se ve aquí en cuanto cierre.";
+}
+[v, v2].forEach(function(el){
+  el.addEventListener("ended", function(){
+    if (el === v) alTerminar();
+  });
 });
 
 function cargarFuente(){
