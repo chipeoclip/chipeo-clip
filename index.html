@@ -1560,7 +1560,7 @@ var REGISTRO_PAGOS = {
 // Escribe el número con código de país, solo dígitos, entre
 // las comillas. Ejemplo: "18095551234". Si queda vacío, la
 // burbujita avisa que falta configurarlo; NO se inventa número.
-var NUMERO_WHATSAPP_SOPORTE = "";
+var NUMERO_WHATSAPP_SOPORTE = "18092576616";
 
 // >>> CUADERNO CENTRAL DE ACTIVIDAD (Panel del dueño) <<<
 // REGISTRO_URL queda VACÍA por ahora, a propósito: la actividad
@@ -2588,7 +2588,9 @@ var REGISTRO_URL = "";
   }
   function compartirWhatsAppClip(c){
     if (!c) return;
-    window.open('https://wa.me/?text=' + encodeURIComponent(textoClipParaCompartir(c)), '_blank');
+    var num = (NUMERO_WHATSAPP_SOPORTE || '').replace(/\D/g, '');
+    var destino = num ? 'https://wa.me/' + num : 'https://wa.me/';
+    window.open(destino + '?text=' + encodeURIComponent(textoClipParaCompartir(c)), '_blank');
   }
   function renderMisClips(){
     // Si había un clip sonando en una tarjeta, la lista se va
