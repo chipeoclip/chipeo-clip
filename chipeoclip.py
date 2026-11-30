@@ -46,7 +46,7 @@ try:
 except Exception:  # sin el módulo, se cae al comportamiento 1.17
     seguridad_pc = None
 
-VERSION = "1.26"
+VERSION = "1.27"
 # Las direcciones de actualización se pueden apuntar a
 # otro servidor con variables de entorno (lo usa la
 # PRUEBA del actualizador, que sirve la versión nueva
@@ -3684,7 +3684,24 @@ class VisorVideo:
             pass
 
 
-class App(tk.Tk):
+# Arrastrar y soltar (1.27): el dueño coge un video de
+# su carpeta y lo suelta encima del programa. Con
+# tkinterdnd2 presente, la ventana raíz es la suya (una
+# Tk con el paquete TkDND cargado); sin él, el programa
+# abre igual con la Tk normal y el soltado simplemente
+# no existe — nada se rompe.
+try:
+    from tkinterdnd2 import TkinterDnD as _TkDnD
+    from tkinterdnd2 import DND_FILES as _DND_FILES
+    _BASE_APP = _TkDnD.Tk
+    _HAY_DND = True
+except Exception:
+    _BASE_APP = tk.Tk
+    _DND_FILES = None
+    _HAY_DND = False
+
+
+class App(_BASE_APP):
     def __init__(self):
         super().__init__()
         # La configuración se lee ANTES de construir la ventana: el tema
@@ -5232,7 +5249,65 @@ class App(tk.Tk):
             self._img_menu = None
         return self._img_menu
 
+    def _registrar_dnd(self, widget, modo):
+        """Registra una ventana como zona de soltar
+        (1.27): la principal y los visores aceptan que el
+        dueño deje caer un video encima."""
+        if not _HAY_DND:
+            return
+        try:
+            widget.drop_target_register(_DND_FILES)
+            widget.dnd_bind(
+                "<<Drop>>",
+                lambda e, m=modo: self._al_soltar_en(e, m))
+        except Exception:
+            pass
+
+    def _al_soltar_en(self, event, modo):
+        """El dueño soltó algo encima del programa: si
+        es un archivo de video, se carga en el apartado
+        indicado (o en Cortar si ese apartado no carga
+        videos) IGUAL que con el botón de archivo, y se
+        presenta en el visor."""
+        try:
+            rutas = self.tk.splitlist(event.data)
+        except Exception:
+            rutas = []
+        for ruta in rutas:
+            if ruta and os.path.isfile(ruta):
+                self._cargar_video_soltado(ruta, modo)
+                break
+        return "break"
+
+    def _cargar_video_soltado(self, ruta, modo):
+        if modo is None:
+            modo = self.modo
+        if modo not in ("normal", "podcast", "gamer",
+                        "caricatura", "envivo"):
+            modo = "normal"
+        if modo != self.modo:
+            self._cambiar_modo(modo)
+        self.archivo_local = ruta
+        try:
+            self.link.delete(0, "end")
+            self.link.insert(0, ruta)
+        except Exception:
+            pass
+        registrar_evento(
+            "archivo_soltado",
+            f"Video soltado sobre el programa: {ruta} "
+            f"(apartado {modo}).")
+        # Se presenta en el visor, listo para trabajar.
+        self._ver_clip(ruta)
+
     def _cambiar_modo(self, modo):
+        # Arrastrar y soltar (1.27): la ventana principal
+        # se registra como zona de soltar la primera vez
+        # que se entra a un apartado.
+        if _HAY_DND and not getattr(self, "_dnd_listo",
+                                    False):
+            self._dnd_listo = True
+            self._registrar_dnd(self, None)
         # 1.24 (punto F): si el panel de Fruti Novela está
         # ocupando el área principal y se va a OTRO sitio, el
         # área se restaura tal cual estaba antes de seguir.
@@ -5426,6 +5501,18 @@ class App(tk.Tk):
                     or est["progreso"] or est["resultado"]:
                 if est["estado"]:
                     self.estado.config(text=est["estado"])
+            elif _HAY_DND and modo in (
+                    "normal", "podcast", "gamer",
+                    "caricatura", "envivo"):
+                # La zona de soltar se nota (1.27): el
+                # estado invita a arrastrar el video.
+                _txt_e = self.estado.cget("text")
+                if "Suelta el video" not in _txt_e:
+                    self.estado.config(
+                        text=_txt_e
+                        + " · Suelta el video aquí: "
+                          "arrástralo desde tu carpeta y "
+                          "déjalo caer sobre el programa.")
         # Etiqueta del botón principal según el modo (1.15). En
         # En vivo el botón grande ABRE EL VISOR (y el visor
         # arranca el monitor si no está corriendo); en los demás
@@ -6299,6 +6386,7 @@ class App(tk.Tk):
             except Exception:
                 est["visor"] = None
         est["visor"] = VisorVideo(self, modo)
+        self._registrar_dnd(est["visor"].win, modo)
 
     def _refrescar_banner_patrocinios(self):
         """Muestra u oculta el encabezado de patrocinios según el
@@ -7928,14 +8016,26 @@ class App(tk.Tk):
                             "el archivo descargado no es un programa "
                             "válido (no empieza por MZ)")
                 actual = sys.executable
+                # Datos del ciclo con TIEMPOS (1.26, caso
+                # «DLL _MEI»): la carpeta temporal _MEI del
+                # proceso que se va y el tamaño del exe
+                # actual (para el respaldo y su verificación).
+                mei_dir = getattr(sys, "_MEIPASS", "") or ""
+                try:
+                    tam_orig = os.path.getsize(actual)
+                except OSError:
+                    tam_orig = 0
                 if os.name != "nt":
                     # PRUEBA POSIX del actualizador (1.26):
-                    # el mismo ciclo que el .bat de Windows,
+                    # el MISMO ciclo que el .bat de Windows,
                     # en shell — esperar a que muera el PID
-                    # exacto, copiar a un archivo de
-                    # preparación verificando el tamaño,
-                    # reemplazar y RELANZAR SIEMPRE (la
-                    # nueva; si algo falla, la de antes).
+                    # exacto Y a que su carpeta _MEI quede
+                    # libre, margen de seguridad generoso,
+                    # respaldo del exe actual, reemplazo
+                    # verificado, relanzamiento ÚNICO con
+                    # marca de arranque, un reintento y, si
+                    # la nueva no levanta, REVERSA al
+                    # respaldo (la anterior queda abierta).
                     carpeta_exe_p = os.path.dirname(
                         os.path.abspath(actual))
                     log_p = os.path.join(carpeta_exe_p,
@@ -7944,18 +8044,52 @@ class App(tk.Tk):
                         os.environ.get("TEMP", "."),
                         "chipeo_update.sh")
                     prep_p = actual + ".nuevo"
+                    respaldo_p = actual + ".respaldo"
+                    bandera_p = os.path.join(
+                        carpeta_exe_p,
+                        "actualizacion_en_curso.txt")
+                    marca_p = os.path.join(
+                        carpeta_exe_p, "actualizacion_ok.txt")
+                    _lanzar = (
+                        '  chmod +x "$DESTINO" 2>/dev/null; '
+                        'env -i HOME="$HOME" PATH="$PATH" '
+                        'DISPLAY="${DISPLAY:-}" '
+                        'XAUTHORITY="${XAUTHORITY:-}" '
+                        'TMPDIR="${TMPDIR:-/tmp}" '
+                        'TEMP="${TEMP:-/tmp}" '
+                        'LANG="${LANG:-C.UTF-8}" '
+                        '"$DESTINO" >> "$LOG" 2>&1 &')
                     lineas_sh = [
                         "#!/bin/sh",
                         f'LOG="{log_p}"',
                         f'NUEVO="{destino_tmp}"',
                         f'DESTINO="{actual}"',
                         f'PREP="{prep_p}"',
+                        f'RESPALDO="{respaldo_p}"',
+                        f'BANDERA="{bandera_p}"',
+                        f'MARCA="{marca_p}"',
+                        f'MEI="{mei_dir}"',
                         f'LOCK="{lock_upd}"',
                         f"PIDVIEJO={os.getpid()}",
                         f"ESPERADO={real}",
+                        f"ORIG={tam_orig}",
+                        'lanzar() {',
+                        _lanzar,
+                        '}',
+                        'esperar_marca() {',
+                        '  w=0',
+                        '  while [ "$w" -lt 60 ]; do',
+                        '    if [ -f "$MARCA" ]; then '
+                        'return 0; fi',
+                        '    w=$((w+1)); sleep 1',
+                        '  done',
+                        '  return 1',
+                        '}',
+                        'tam() { stat -c%s "$1" 2>/dev/null '
+                        '|| echo 0; }',
                         'echo "" >> "$LOG"',
-                        'echo "[upd] Actualizando ChipeoClip" '
-                        '>> "$LOG"',
+                        'echo "[upd] Actualizando ChipeoClip '
+                        '(actualizador 1.26)" >> "$LOG"',
                         "espera=0",
                         'while kill -0 "$PIDVIEJO" '
                         '2>/dev/null; do',
@@ -7964,50 +8098,121 @@ class App(tk.Tk):
                         'break; fi',
                         "  sleep 1",
                         "done",
-                        "sleep 2",
+                        'echo "[upd] El programa viejo ya no '
+                        'esta corriendo" >> "$LOG"',
+                        # La carpeta _MEI del proceso viejo
+                        # tiene que desaparecer ANTES de
+                        # relanzar: si el exe nuevo arranca
+                        # mientras el cargador anterior aún
+                        # limpia su temporal, la extracción
+                        # choca y Windows enseña el error
+                        # «Failed to load Python DLL»
+                        # (caso DLL _MEI del dueño).
+                        'if [ -n "$MEI" ]; then',
+                        "  m=0",
+                        '  while [ -d "$MEI" ] && '
+                        '[ "$m" -lt 60 ]; do',
+                        "    m=$((m+1)); sleep 1",
+                        "  done",
+                        '  echo "[upd] Carpeta temporal '
+                        'anterior libre (tras ${m}s)" '
+                        '>> "$LOG"',
+                        "fi",
+                        # Margen de seguridad GENEROSO: el
+                        # dueño comprobó que con tiempo de
+                        # por medio la actualización pasa;
+                        # el relanzamiento inmediato era el
+                        # que chocaba.
+                        "sleep 20",
+                        'echo "[upd] Espera de seguridad '
+                        'completada (20s)" >> "$LOG"',
+                        # Respaldo verificado del exe actual:
+                        # sin respaldo no hay reemplazo.
+                        'cp -f "$DESTINO" "$RESPALDO" '
+                        '2>>"$LOG"',
+                        'if [ "$(tam "$RESPALDO")" != '
+                        '"$ORIG" ]; then',
+                        '  echo "[upd] No se pudo respaldar '
+                        'el exe actual: no se toca nada y '
+                        'se abre el de antes" >> "$LOG"',
+                        '  rm -f "$LOCK"',
+                        "  lanzar",
+                        "  exit 1",
+                        "fi",
                         "intentos=0",
                         "ok=0",
                         'while [ "$intentos" -lt 30 ]; do',
                         "  intentos=$((intentos+1))",
                         '  cp -f "$NUEVO" "$PREP" 2>>"$LOG"',
-                        '  REAL=$(stat -c%s "$PREP" '
-                        '2>/dev/null || echo 0)',
-                        '  if [ "$REAL" = "$ESPERADO" ]; then',
+                        '  if [ "$(tam "$PREP")" = '
+                        '"$ESPERADO" ]; then',
                         '    if mv -f "$PREP" "$DESTINO" '
                         '2>>"$LOG"; then',
-                        '      REAL2=$(stat -c%s "$DESTINO" '
-                        '2>/dev/null || echo 0)',
-                        '      if [ "$REAL2" = "$ESPERADO" ]; '
-                        'then ok=1; break; fi',
+                        '      if [ "$(tam "$DESTINO")" = '
+                        '"$ESPERADO" ]; then ok=1; break; '
+                        'fi',
                         "    fi",
                         "  fi",
                         "  sleep 2",
                         "done",
                         'rm -f "$LOCK"',
-                        'if [ "$ok" = "1" ]; then',
-                        '  echo "[upd] Actualizacion OK: se '
-                        'abre la version nueva" >> "$LOG"',
-                        '  rm -f "$NUEVO"',
-                        "else",
-                        '  echo "[upd] FALLO: se abre el '
-                        'programa de antes" >> "$LOG"',
+                        'if [ "$ok" != "1" ]; then',
+                        '  echo "[upd] FALLO instalando: se '
+                        'abre el programa de antes" '
+                        '>> "$LOG"',
+                        '  rm -f "$PREP"',
+                        "  lanzar",
+                        "  exit 1",
                         "fi",
-                        'chmod +x "$DESTINO" 2>/dev/null',
-                        # El relanzamiento va con el entorno
-                        # LIMPIO: el proceso empaquetado
-                        # hereda variables del cargador
-                        # (LD_LIBRARY_PATH y su carpeta
-                        # temporal), que se borran al salir
-                        # el viejo y romperían el arranque
-                        # del nuevo.
-                        'env -i HOME="$HOME" PATH="$PATH" '
-                        'DISPLAY="${DISPLAY:-}" '
-                        'XAUTHORITY="${XAUTHORITY:-}" '
-                        'TMPDIR="${TMPDIR:-/tmp}" '
-                        'TEMP="${TEMP:-/tmp}" '
-                        'LANG="${LANG:-C.UTF-8}" '
-                        '"$DESTINO" >> "$LOG" 2>&1 &',
-                        "exit 0",
+                        'rm -f "$NUEVO" "$MARCA"',
+                        'echo ok > "$BANDERA"',
+                        'echo "[upd] Version nueva instalada: '
+                        'se abre (arranque 1)" >> "$LOG"',
+                        "lanzar",
+                        "if esperar_marca; then",
+                        '  rm -f "$MARCA" "$BANDERA" '
+                        '"$RESPALDO"',
+                        '  echo "[upd] Actualizacion '
+                        'verificada: la version nueva abrio '
+                        'bien" >> "$LOG"',
+                        "  exit 0",
+                        "fi",
+                        # El primer arranque no levantó (el
+                        # caso del error de DLL): se mata el
+                        # intento colgado, se espera OTRA
+                        # vez y se reintenta UNA vez — el
+                        # error no se le deja en pantalla.
+                        'echo "[upd] La version nueva no '
+                        'confirmo su arranque: reintento '
+                        'tras otra espera" >> "$LOG"',
+                        'pkill -f "$DESTINO" 2>/dev/null',
+                        "sleep 10",
+                        "lanzar",
+                        "if esperar_marca; then",
+                        '  rm -f "$MARCA" "$BANDERA" '
+                        '"$RESPALDO"',
+                        '  echo "[upd] Actualizacion '
+                        'verificada en el reintento" '
+                        '>> "$LOG"',
+                        "  exit 0",
+                        "fi",
+                        # REVERSA: la nueva no levanta ni
+                        # reintentando — se restaura el
+                        # respaldo y la versión anterior
+                        # queda abierta, intacta.
+                        'echo "[upd] REVERSA: la version '
+                        'nueva no abrio; se vuelve a la '
+                        'anterior" >> "$LOG"',
+                        'pkill -f "$DESTINO" 2>/dev/null',
+                        "sleep 2",
+                        'cp -f "$RESPALDO" "$DESTINO" '
+                        '2>>"$LOG"',
+                        'rm -f "$BANDERA" "$MARCA"',
+                        "lanzar",
+                        'rm -f "$RESPALDO"',
+                        'echo "[upd] Version anterior '
+                        'restaurada y abierta" >> "$LOG"',
+                        "exit 1",
                         "",
                     ]
                     with open(sh_p, "w", encoding="utf-8",
@@ -8079,6 +8284,11 @@ class App(tk.Tk):
                                    "chipeo_update.bat")
                 nombre_exe = os.path.basename(actual)
                 prep = actual + ".nuevo"
+                respaldo = actual + ".respaldo"
+                bandera = os.path.join(
+                    carpeta_exe, "actualizacion_en_curso.txt")
+                marca = os.path.join(
+                    carpeta_exe, "actualizacion_ok.txt")
                 lineas = [
                     "@echo off",
                     "setlocal EnableDelayedExpansion",
@@ -8086,43 +8296,58 @@ class App(tk.Tk):
                     f'set "NUEVO={destino_tmp}"',
                     f'set "DESTINO={actual}"',
                     f'set "PREP={prep}"',
+                    f'set "RESPALDO={respaldo}"',
+                    f'set "BANDERA={bandera}"',
+                    f'set "MARCA={marca}"',
+                    f'set "MEI={mei_dir}"',
                     f'set "NOMBRE={nombre_exe}"',
                     f'set "LOCK={lock_upd}"',
                     f'set "PIDVIEJO={os.getpid()}"',
                     f"set ESPERADO={real}",
+                    f"set ORIG={tam_orig}",
                     'echo. >> "%LOG%"',
                     'echo [%date% %time%] Actualizando ChipeoClip '
-                    '(actualizador 1.24) >> "%LOG%"',
+                    '(actualizador 1.26) >> "%LOG%"',
                     "set /a espera=0",
                     ":esperar_cierre",
-                    # Espera por PID (1.24): antes esperaba a
-                    # que desapareciera CUALQUIER proceso con
-                    # el nombre del .exe; si otro .bat (o el
-                    # propio relanzamiento) abría el programa
-                    # mientras tanto, el bucle quedaba mirando
-                    # al proceso equivocado hasta agotar las
-                    # 90 vueltas y luego instalaba y relanzaba
-                    # sobre la marcha: el bucle de ventanas.
-                    # Ahora espera SOLO a que muera el PID
-                    # exacto del programa que lo lanzó.
                     'tasklist /fi "PID eq %PIDVIEJO%" /nh 2>nul '
                     '| find /i "%NOMBRE%" >nul',
-                    "if errorlevel 1 goto copiar",
+                    "if errorlevel 1 goto esperar_mei",
                     "set /a espera+=1",
-                    'echo [%date% %time%] Esperando a que el '
-                    'programa viejo se cierre (!espera!) '
-                    '>> "%LOG%"',
-                    "if !espera! GEQ 90 goto copiar",
+                    "if !espera! GEQ 90 goto esperar_mei",
                     "ping -n 2 127.0.0.1 >nul",
                     "goto esperar_cierre",
-                    ":copiar",
-                    # Un respiro para que el cargador de
-                    # PyInstaller (el proceso padre del .exe)
-                    # suelte el archivo antes de copiar.
-                    "ping -n 3 127.0.0.1 >nul",
+                    ":esperar_mei",
                     'echo [%date% %time%] El programa viejo ya '
-                    'no esta corriendo; copiando el nuevo '
-                    '>> "%LOG%"',
+                    'no esta corriendo >> "%LOG%"',
+                    'if "%MEI%"=="" goto margen',
+                    "set /a m=0",
+                    ":esperar_mei_bucle",
+                    'if not exist "%MEI%" goto mei_libre',
+                    "set /a m+=1",
+                    "if !m! GEQ 60 goto mei_libre",
+                    "ping -n 2 127.0.0.1 >nul",
+                    "goto esperar_mei_bucle",
+                    ":mei_libre",
+                    'echo [%date% %time%] Carpeta temporal '
+                    'anterior libre (tras !m!s) >> "%LOG%"',
+                    ":margen",
+                    # Margen de seguridad GENEROSO (caso DLL
+                    # _MEI): el dueño comprobó que con tiempo
+                    # de por medio la actualización pasa; el
+                    # relanzamiento inmediato era el que
+                    # chocaba con la limpieza del _MEI.
+                    "ping -n 21 127.0.0.1 >nul",
+                    'echo [%date% %time%] Espera de seguridad '
+                    'completada (20s) >> "%LOG%"',
+                    ":respaldo",
+                    'copy /y "%DESTINO%" "%RESPALDO%" '
+                    '>> "%LOG%" 2>&1',
+                    "if errorlevel 1 goto relanzar_viejo",
+                    'for %%A in ("%RESPALDO%") do '
+                    'set "TAMR=%%~zA"',
+                    'if not "!TAMR!"=="%ORIG%" '
+                    'goto relanzar_viejo',
                     "set /a intentos=0",
                     ":reintentar",
                     "set /a intentos+=1",
@@ -8133,7 +8358,6 @@ class App(tk.Tk):
                     'echo [%date% %time%] Intento !intentos!: '
                     'la copia salio incompleta (!REAL! de '
                     '%ESPERADO% bytes) >> "%LOG%"',
-                    "goto copia_mala",
                     ":copia_mala",
                     "if !intentos! GEQ 30 goto relanzar_viejo",
                     "ping -n 3 127.0.0.1 >nul",
@@ -8145,27 +8369,74 @@ class App(tk.Tk):
                     'for %%A in ("%DESTINO%") do '
                     'set "REAL=%%~zA"',
                     'if "!REAL!"=="%ESPERADO%" goto bien',
-                    'echo [%date% %time%] El tamano del '
-                    'destino no coincide (!REAL! de '
-                    '%ESPERADO%) >> "%LOG%"',
-                    "goto instalar_malo",
                     ":instalar_malo",
                     "if !intentos! GEQ 30 goto relanzar_viejo",
                     "set /a intentos+=1",
-                    'echo [%date% %time%] Intento !intentos!: '
-                    'el destino aun no se deja reemplazar '
-                    '>> "%LOG%"',
                     "ping -n 3 127.0.0.1 >nul",
                     "goto instalar",
                     ":bien",
-                    'echo [%date% %time%] Actualizacion OK '
-                    '(intento !intentos!): se abre la version '
-                    'nueva >> "%LOG%"',
                     'del "%NUEVO%" 2>nul',
                     'del "%LOCK%" 2>nul',
+                    'del "%MARCA%" 2>nul',
+                    'echo ok > "%BANDERA%"',
+                    'echo [%date% %time%] Version nueva '
+                    'instalada: se abre (arranque 1) '
+                    '>> "%LOG%"',
                     'start "" "%DESTINO%"',
+                    "set /a v=0",
+                    ":verificar1",
+                    'if exist "%MARCA%" goto confirmado',
+                    "set /a v+=1",
+                    "if !v! GEQ 60 goto reintento",
+                    "ping -n 2 127.0.0.1 >nul",
+                    "goto verificar1",
+                    ":reintento",
+                    # El primer arranque no levantó (el caso
+                    # del error de DLL en pantalla): se mata
+                    # el intento colgado, se espera OTRA vez
+                    # y se reintenta UNA vez — el error no
+                    # se le deja puesto al dueño.
+                    'echo [%date% %time%] La version nueva no '
+                    'confirmo su arranque: reintento tras '
+                    'otra espera >> "%LOG%"',
+                    'taskkill /F /IM "%NOMBRE%" >> "%LOG%" 2>&1',
+                    "ping -n 11 127.0.0.1 >nul",
+                    'start "" "%DESTINO%"',
+                    "set /a v=0",
+                    ":verificar2",
+                    'if exist "%MARCA%" goto confirmado',
+                    "set /a v+=1",
+                    "if !v! GEQ 60 goto reversa",
+                    "ping -n 2 127.0.0.1 >nul",
+                    "goto verificar2",
+                    ":confirmado",
+                    'del "%MARCA%" 2>nul',
+                    'del "%BANDERA%" 2>nul',
+                    'del "%RESPALDO%" 2>nul',
+                    'echo [%date% %time%] Actualizacion '
+                    'verificada: la version nueva abrio bien '
+                    '>> "%LOG%"',
                     'del "%~f0"',
                     "exit /b 0",
+                    ":reversa",
+                    # Ni reintentando levantó: se restaura
+                    # el respaldo y la versión anterior
+                    # queda abierta, intacta.
+                    'echo [%date% %time%] REVERSA: la version '
+                    'nueva no abrio; se vuelve a la anterior '
+                    '>> "%LOG%"',
+                    'taskkill /F /IM "%NOMBRE%" >> "%LOG%" 2>&1',
+                    "ping -n 3 127.0.0.1 >nul",
+                    'copy /y "%RESPALDO%" "%DESTINO%" '
+                    '>> "%LOG%" 2>&1',
+                    'del "%BANDERA%" 2>nul',
+                    'del "%MARCA%" 2>nul',
+                    'start "" "%DESTINO%"',
+                    'del "%RESPALDO%" 2>nul',
+                    'echo [%date% %time%] Version anterior '
+                    'restaurada y abierta >> "%LOG%"',
+                    'del "%~f0"',
+                    "exit /b 1",
                     ":relanzar_viejo",
                     'echo [%date% %time%] FALLO: no se pudo '
                     'instalar tras !intentos! intentos; se '
@@ -8174,6 +8445,7 @@ class App(tk.Tk):
                     '>> "%LOG%"',
                     'del "%PREP%" 2>nul',
                     'del "%LOCK%" 2>nul',
+                    'del "%BANDERA%" 2>nul',
                     'start "" "%DESTINO%"',
                     'del "%~f0"',
                     "exit /b 1",
@@ -8222,11 +8494,14 @@ class App(tk.Tk):
                     pass
                 registrar_evento(
                     "actualizacion",
-                    "Actualizador 1.24 lanzado sin ventana "
+                    "Actualizador 1.26 lanzado sin ventana "
                     f"(PID {proc_upd.pid}); el .bat espera a "
-                    "que muera este PID, reemplaza el .exe y "
-                    "reabre el programa (si algo falla, "
-                    "reabre el de antes y lo deja en "
+                    "que muera este PID y se libere su "
+                    "carpeta temporal, respalda el .exe, lo "
+                    "reemplaza, reabre la versión nueva y "
+                    "verifica que abra bien (si no abre, "
+                    "reintenta y, si tampoco, vuelve solo a "
+                    "la anterior; todo queda en "
                     "actualizacion.log).")
                 # Un respiro para que el texto "Instalando…" se
                 # alcance a ver antes de que el programa se
@@ -9096,6 +9371,35 @@ class App(tk.Tk):
         except Exception:
             pass
 
+    def _confirmar_actualizacion(self):
+        """Marca de arranque tras actualizarse solo
+        (1.26, caso DLL _MEI): la versión nueva YA abrió
+        bien y deja «actualizacion_ok.txt» junto al exe
+        para que el actualizador lo sepa. Si esta marca
+        no aparece, el actualizador reintenta el arranque
+        y, si tampoco, vuelve solo a la versión anterior:
+        el dueño nunca se queda con un error de DLL en
+        pantalla ni sin programa."""
+        try:
+            carpeta = os.path.dirname(
+                os.path.abspath(sys.executable))
+            with open(os.path.join(
+                    carpeta, "actualizacion_ok.txt"),
+                    "w", encoding="utf-8") as f:
+                f.write(VERSION)
+            try:
+                os.remove(os.path.join(
+                    carpeta, "actualizacion_en_curso.txt"))
+            except OSError:
+                pass
+            registrar_evento(
+                "actualizacion",
+                f"La versión {VERSION} abrió bien tras "
+                "actualizarse sola (marca dejada al "
+                "actualizador).")
+        except Exception:
+            pass
+
     def _cerrar_y_destruir(self):
         """La limpieza completa y después destruir la ventana:
         lo usa el cierre normal y el cierre por actualización
@@ -9493,6 +9797,7 @@ class App(tk.Tk):
         """Abre el visor SOBRE ese clip: se ve moviéndose
         ahí mismo, sin salir del programa."""
         v = VisorVideo(self, self.modo, fuente_directa=ruta)
+        self._registrar_dnd(v.win, self.modo)
         self._visores_resultados = getattr(
             self, "_visores_resultados", [])
         self._visores_resultados.append(v)
@@ -10290,6 +10595,22 @@ if __name__ == "__main__":
     if instalarse_si_falta():
         sys.exit(0)
     _app = App()
+    if getattr(sys, "frozen", False):
+        # ¿Este arranque viene de una actualización
+        # automática? El actualizador dejó su bandera
+        # junto al exe: a los 1.5 s de abrir, la app deja
+        # la marca de «abrí bien» (ver
+        # _confirmar_actualizacion).
+        try:
+            _bandera_upd = os.path.join(
+                os.path.dirname(
+                    os.path.abspath(sys.executable)),
+                "actualizacion_en_curso.txt")
+            if os.path.isfile(_bandera_upd):
+                _app.after(1500,
+                           _app._confirmar_actualizacion)
+        except Exception:
+            pass
     if "--actualizar-ahora" in sys.argv:
         # Disparo directo para la PRUEBA del actualizador
         # (1.26): el ciclo completo se demuestra sin

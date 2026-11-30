@@ -10,3 +10,6 @@ faster-whisper
 # Visor Chromium incrustado (1.26): en Windows usa el
 # motor Edge WebView2 del sistema vía pywebview.
 pywebview
+
+# Arrastrar y soltar videos sobre el programa (1.27).
+tkinterdnd2

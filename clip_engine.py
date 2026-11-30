@@ -1339,7 +1339,13 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
             except OSError:
                 pass
     if stop_event is None:
-        import threading
+        # OJO: aquí NO se re-importa threading a propósito:
+        # un «import threading» local convierte el nombre en
+        # variable local de TODA la función, y si el
+        # llamador pasa su propio stop_event el import no
+        # corre y el hilo de los oídos explotaba con
+        # UnboundLocalError (cazado en la prueba del en
+        # vivo largo de la 1.26). Se usa el del módulo.
         stop_event = threading.Event()
     segment_seconds = max(5, int(segment_seconds))
     clip_seconds = max(5, int(clip_seconds))
@@ -1466,6 +1472,19 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
     # (si tiene audio de verdad). Guardar sin cortar no
     # puede volver a pasar.
     SEGMENTOS_GARANTIA = 18
+    # Piso de «hay audio de verdad» en la escala REAL de
+    # _energia_media_segmento, que es POTENCIA media
+    # (media de cuadrados, no RMS): el silencio digital
+    # mide 0.0 y una voz fuerte real mide ~0.0004 (medido
+    # en la prueba del en vivo largo). El piso histórico
+    # de 0.003 estaba calibrado para otra escala y
+    # bloqueaba TODOS los momentos reales: solo salían
+    # clips cuando el texto puntuaba alto... aunque el
+    # segmento fuera SILENCIO (la garantía lo dejaba
+    # pasar por la rama del contenido, sin exigir audio).
+    # Resultado en la prueba: 5 clips de puro silencio y
+    # ningún clip de los momentos fuertes. Piso correcto:
+    PISO_AUDIO = 0.00002
     mejor = {"nombre": None, "energia": -1.0, "puntaje": -1.0}
     # 1.26: el motivo de cada clip creado (ruta -> motivo) y
     # las señales medidas por segmento, para que la app
@@ -1477,6 +1496,11 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
     # cuando una transcripción llega TARDE (ver _hilo_textos).
     ultimo_promedio = [None]
     ultimo_idx_clip = [-1]
+    # 1.26 (corrección en vivo largo): la frontera de
+    # decisión — el segmento más reciente ya procesado.
+    # Los oídos la usan para no quedarse transcribiendo
+    # material viejísimo en sesiones de horas.
+    frontera_idx = [-1]
 
     # 1.26: los OÍDOS del monitor. Queja del dueño con la
     # 1.24: «no está sacando lo más importante de cada clip»
@@ -1505,7 +1529,23 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                 continue
             try:
                 ruta_t = os.path.join(buffer_dir, nombre_t)
-                if os.path.isfile(ruta_t):
+                # 1.26 (corrección en vivo largo): si este
+                # segmento ya quedó MUY atrás de la frontera
+                # de decisión (>24 segmentos), su
+                # transcripción ya no cambia ninguna
+                # decisión pendiente: se marca vacío y los
+                # oídos saltan a lo reciente. En un en vivo
+                # de horas la cola no puede crecer sin fin
+                # ni los oídos quedarse en la primera hora
+                # mientras lo nuevo pasa sin escucharse.
+                try:
+                    _idx_t = int(nombre_t[4:-4])
+                except Exception:
+                    _idx_t = None
+                if _idx_t is not None and frontera_idx[0] >= 0 \
+                        and _idx_t < frontera_idx[0] - 24:
+                    textos[nombre_t] = ""
+                elif os.path.isfile(ruta_t):
                     datos_t = _ia_oidos.transcribir(ruta_t)
                     if datos_t.get("ok"):
                         textos[nombre_t] = " ".join(
@@ -1855,6 +1895,12 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
     def procesar_segmento(nombre):
         ruta = os.path.join(buffer_dir, nombre)
         procesados.add(nombre)
+        try:
+            _idx_f = int(nombre[4:-4])
+            if _idx_f > frontera_idx[0]:
+                frontera_idx[0] = _idx_f
+        except Exception:
+            pass
         _anotar_segmento_pedazo(nombre)
         energia = _energia_media_segmento(
             ruta, os.path.join(buffer_dir, "_energia_tmp.wav"))
@@ -1875,7 +1921,12 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
         # archivo que se vuelca de golpe) la decisión no se
         # queda sin el contenido por la prisa.
         if hay_oidos and nombre in encolados \
-                and nombre not in textos:
+                and nombre not in textos \
+                and cola_textos.qsize() <= 3:
+            # Con la cola de los oídos atrasada (>3), no se
+            # espera: se decide con lo que hay (la energía
+            # manda) y el análisis no se queda atrás del
+            # en vivo en sesiones largas.
             tope_t = time.monotonic() + 4.0
             while nombre not in textos \
                     and time.monotonic() < tope_t \
@@ -1923,10 +1974,10 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
             # + contenido) y un grito extremo sigue valiendo
             # solo; sin oídos, la regla es la de la 1.25 tal
             # cual.
-            umbral = max(promedio * 1.45, promedio + 0.002)
+            umbral = max(promedio * 1.45, promedio + PISO_AUDIO)
             if pc is None:
                 es_momento = energia >= umbral \
-                    and energia >= 0.003
+                    and energia >= PISO_AUDIO
             else:
                 # El atajo por volumen solo vale para un
                 # estallido DE VERDAD (4× la energía media ≈
@@ -1938,7 +1989,7 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                 # ruido rosa fuerte (pc = 0, sin una sola
                 # palabra) se colaba porque el término de
                 # energía solo ya llegaba a 1.0.
-                es_momento = energia >= 0.003 and (
+                es_momento = energia >= PISO_AUDIO and (
                     (pc >= 0.15 and combinado >= 1.0)
                     or energia >= promedio * 4.0)
             _evento("envivo_puntaje",
@@ -1967,14 +2018,27 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
         # umbral, sale el del mejor momento medido en ella.
         # 1.26: el piso también lo pasa un momento de
         # contenido fuerte aunque su volumen sea normal.
+        # CORRECCIÓN (reporte del dueño: en vivo de 1 HORA
+        # que solo sacó clips de los primeros ~5 minutos):
+        # el piso pedía que el mejor de la ventana superara
+        # 1.15× la línea base; en un en vivo de volumen
+        # parejo (música/acción constante) el mejor de la
+        # ventana ES apenas la base, así que tras los
+        # primeros minutos — cuando la base se estabiliza —
+        # la garantía no volvía a pasar NUNCA y el análisis
+        # moría en silencio. Ahora el piso es 1.0×: el mejor
+        # momento de la ventana sale si tiene audio de
+        # verdad; si todo el tramo fue más silencioso que
+        # lo normal, no sale (no pasó nada).
         if desde_ultimo_clip[0] >= SEGMENTOS_GARANTIA \
                 and mejor["nombre"] is not None:
             d_mejor = datos_seg.get(mejor["nombre"], {})
             pasa_piso = (
-                mejor["energia"] >= 0.003
+                mejor["energia"] >= PISO_AUDIO
                 and (promedio is None
-                     or mejor["energia"] >= promedio * 1.15)
-            ) or (d_mejor.get("pc") or 0.0) >= 0.40
+                     or mejor["energia"] >= promedio * 1.0
+                     or (d_mejor.get("pc") or 0.0) >= 0.40)
+            )
             if pasa_piso:
                 nombre_mejor = mejor["nombre"]
                 if sacar_clip(nombre_mejor,
@@ -1996,6 +2060,20 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
         if promedio is None or energia < promedio * 1.15:
             baseline.append(energia)
             del baseline[:-20]  # solo importan los últimos 20
+
+    def _procesar_seguro(nombre):
+        """Armadura del análisis continuo (1.26): UN
+        segmento malo jamás puede tumbar el monitoreo de
+        un en vivo de horas — se anota el fallo en el
+        historial, el segmento se marca y el análisis
+        sigue con el siguiente, toda la sesión."""
+        try:
+            procesar_segmento(nombre)
+        except Exception as e:
+            procesados.add(nombre)
+            _evento("envivo_error_segmento",
+                    f"{nombre}: falló su análisis ({e}); "
+                    f"se salta y el monitoreo sigue.")
 
     es_local = os.path.isfile(url) or url.startswith("file://")
     # Un live de RED se reconecta de forma persistente (1.16);
@@ -2064,7 +2142,7 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                 for nombre in listar_segmentos()[:-1]:
                     if nombre not in procesados:
                         _encolar_texto(nombre)
-                        procesar_segmento(nombre)
+                        _procesar_seguro(nombre)
                 limpiar_buffer()
                 # Control de espacio en disco (1.16).
                 ahora_d = time.monotonic()
@@ -2128,7 +2206,7 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                 stop_event.wait(0.2)
         for nombre in listar_segmentos():
             if nombre not in procesados:
-                procesar_segmento(nombre)
+                _procesar_seguro(nombre)
         # El último pedazo se cierra con lo que haya: el
         # material bajado nunca se queda sin presentar.
         _cerrar_pedazo()
@@ -2161,7 +2239,7 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
     # ese antes de cerrar: «guardé todo y no saqué nada» no
     # puede pasar ni en un en vivo corto.
     if not clips and mejor["nombre"] is not None \
-            and mejor["energia"] >= 0.003:
+            and mejor["energia"] >= PISO_AUDIO:
         sacar_clip(mejor["nombre"],
                    _motivo_trigger(
                        datos_seg.get(mejor["nombre"], {})))
