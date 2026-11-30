@@ -46,7 +46,7 @@ try:
 except Exception:  # sin el módulo, se cae al comportamiento 1.17
     seguridad_pc = None
 
-VERSION = "1.31"
+VERSION = "1.32"
 # Las direcciones de actualización se pueden apuntar a
 # otro servidor con variables de entorno (lo usa la
 # PRUEBA del actualizador, que sirve la versión nueva

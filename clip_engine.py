@@ -1475,8 +1475,14 @@ def _energia_media_segmento(path, tmp_wav):
     risa o un grito dentro del segmento lo sube aunque el
     resto sea conversación normal."""
     try:
+        # 1.32: timeout de 30 s — esta llamada corre dentro
+        # del bucle del monitor por CADA segmento y iba SIN
+        # límite: un ffmpeg pegado con un segmento malo
+        # trababa el análisis (y antes, el cierre de los
+        # pedazos) para siempre.
         _run([FFMPEG, "-y", "-v", "error", "-i", path,
-              "-vn", "-ac", "1", "-ar", "8000", tmp_wav])
+              "-vn", "-ac", "1", "-ar", "8000", tmp_wav],
+             timeout=30)
         import wave
         with wave.open(tmp_wav, "rb") as w:
             frames = w.readframes(w.getnframes())
@@ -1854,10 +1860,15 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
         exceso = len(nombres) - tope
         if exceso <= 0:
             return
+        # 1.32: los segmentos del pedazo ABIERTO tampoco se
+        # borran nunca: el pedazo se arma concatenándolos
+        # desde esta misma carpeta al cerrar.
+        en_pedazo_abierto = set(pedazo_estado["segs"])
         for nombre in nombres[:-1]:  # el último puede estar escribiéndose
             if exceso <= 0:
                 break
-            if nombre in procesados:
+            if nombre in procesados \
+                    and nombre not in en_pedazo_abierto:
                 try:
                     os.remove(os.path.join(buffer_dir, nombre))
                     exceso -= 1
@@ -2171,6 +2182,21 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
     prog_pedazo = {"bytes_sesion": 0, "media_sesion": 0.0,
                    "t0": None, "muestras": [],
                    "calidad_txt": None, "calidad_pedazo": -1}
+    # 1.32 (falla EN VIVO del dueño: «Pedazo 1 · 99% · 195
+    # MB bajados» y no pasaba de ahí): hasta la 1.31 la
+    # membresía del pedazo y su cierre dependían de que el
+    # bucle de ANÁLISIS fuera anotando segmentos — si el
+    # análisis se trababa o iba más lento que el vivo, el
+    # pedazo no cerraba NUNCA aunque el disco estuviera
+    # lleno de segmentos. Desde la 1.32 manda el DISCO: un
+    # hilo vigilante asigna al pedazo los segmentos ya
+    # completos y lo cierra por tiempo cumplido, y si el
+    # avance se detiene con el pedazo casi entero, lo
+    # cierra con lo bajado (ver _revisar_pedazo).
+    pedazo_lock = threading.Lock()
+    pedazo_disco = {"asignados": set(), "bytes": 0,
+                    "ultimo_avance": time.monotonic()}
+    vigia_fin = threading.Event()
 
     def _cerrar_pedazo():
         segs = pedazo_estado["segs"]
@@ -2181,6 +2207,13 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
         dur = pedazo_estado["dur"]
         pedazo_estado["segs"] = []
         pedazo_estado["dur"] = 0.0
+        # 1.32: el pedazo siguiente arranca con su reloj y
+        # su vigilante en cero (antes el reloj lo reiniciaba
+        # la anotación del análisis; ahora manda el disco).
+        prog_pedazo["t0"] = None
+        prog_pedazo["muestras"] = []
+        pedazo_disco["bytes"] = 0
+        pedazo_disco["ultimo_avance"] = time.monotonic()
         try:
             os.makedirs(pedazos_dir, exist_ok=True)
             destino = os.path.join(
@@ -2238,18 +2271,14 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
                     f"El pedazo {n} no se pudo armar: {e}")
 
     def _anotar_segmento_pedazo(nombre):
+        # 1.32: esto ya SOLO alimenta las mediciones del
+        # progreso (el ritmo de la sesión, para estimar
+        # totales y velocidad de la línea de estado). La
+        # membresía del pedazo y su cierre los manda
+        # _revisar_pedazo() desde el disco: si el análisis
+        # se atrasa o se traba, el pedazo cierra igual.
         ruta_seg = os.path.join(buffer_dir, nombre)
         d = _duracion_segmento(ruta_seg)
-        if not pedazo_estado["segs"]:
-            # Primer segmento del pedazo: arranca su reloj
-            # (para el tiempo estimado) y se limpia la
-            # velocidad medida del pedazo anterior.
-            prog_pedazo["t0"] = time.monotonic()
-            prog_pedazo["muestras"] = []
-        pedazo_estado["segs"].append(nombre)
-        pedazo_estado["dur"] += d if d > 0 \
-            else segment_seconds
-        # Ritmo medido de la sesión (para el progreso).
         try:
             prog_pedazo["bytes_sesion"] += \
                 os.path.getsize(ruta_seg)
@@ -2257,8 +2286,91 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
             pass
         prog_pedazo["media_sesion"] += d if d > 0 \
             else segment_seconds
-        if pedazo_estado["dur"] >= pedazo_seg_objetivo:
-            _cerrar_pedazo()
+
+    def _revisar_pedazo(incluir_ultimo=False):
+        """1.32: el cierre del pedazo manda por TIEMPO y
+        segmentos COMPLETOS en disco — nunca por llegar a
+        un total de bytes estimado, y nunca esperando al
+        análisis. Asigna al pedazo en curso cada segmento
+        ya cerrado que aún no tenga (el último de la lista
+        puede estar escribiéndose y no cuenta, salvo que
+        la captura ya haya terminado) y cierra cuando:
+
+        - la duración asignada cumple la elegida, o
+        - VIGILANTE anti-tranque: el avance (bytes del
+          pedazo) lleva más de 25 s detenido y el pedazo
+          ya va por el 90% o más — se cierra con lo
+          descargado y se entrega igual al visor y al
+          análisis. En el borde del vivo el último
+          segmento puede no llegar nunca (la fuente se
+          congela, el total real difiere del estimado) y
+          el pedazo no puede quedarse esperando para
+          siempre en 99%."""
+        with pedazo_lock:
+            nombres = listar_segmentos()
+            completos = nombres if incluir_ultimo \
+                else nombres[:-1]
+            for nombre in completos:
+                if nombre in pedazo_disco["asignados"]:
+                    continue
+                pedazo_disco["asignados"].add(nombre)
+                if not pedazo_estado["segs"]:
+                    # Primer segmento del pedazo: arranca
+                    # su reloj (para el tiempo estimado).
+                    prog_pedazo["t0"] = time.monotonic()
+                    prog_pedazo["muestras"] = []
+                pedazo_estado["segs"].append(nombre)
+                d = _duracion_segmento(
+                    os.path.join(buffer_dir, nombre))
+                pedazo_estado["dur"] += d if d > 0 \
+                    else segment_seconds
+                if pedazo_estado["dur"] >= \
+                        pedazo_seg_objetivo:
+                    # Cierre a mitad de pasada: si los
+                    # segmentos se acumularon (un tranque,
+                    # una reconexión), el pedazo cierra al
+                    # cumplir su tiempo y los que siguen ya
+                    # son del pedazo siguiente.
+                    _cerrar_pedazo()
+            total_bytes = 0
+            for nombre in pedazo_estado["segs"]:
+                try:
+                    total_bytes += os.path.getsize(
+                        os.path.join(buffer_dir, nombre))
+                except OSError:
+                    pass
+            ahora = time.monotonic()
+            if total_bytes > pedazo_disco["bytes"]:
+                pedazo_disco["bytes"] = total_bytes
+                pedazo_disco["ultimo_avance"] = ahora
+            if not pedazo_estado["segs"]:
+                return
+            if pedazo_estado["dur"] >= \
+                    0.90 * pedazo_seg_objetivo \
+                    and ahora - pedazo_disco["ultimo_avance"] \
+                    > 25:
+                _evento(
+                    "envivo_pedazo_vigia",
+                    f"El pedazo {pedazo_estado['n'] + 1} se "
+                    f"quedó sin avance en el borde del vivo: "
+                    f"se cierra con lo descargado "
+                    f"({pedazo_estado['dur'] / 60.0:.1f} de "
+                    f"{pedazo_seg_objetivo / 60.0:.1f} min) "
+                    f"en vez de quedarse esperando.")
+                _cerrar_pedazo()
+
+    def _hilo_pedazos():
+        """El vigilante de pedazos (1.32): corre aparte del
+        análisis a propósito — aunque el análisis se trabe
+        en un segmento, este hilo sigue y los pedazos
+        cierran y llegan al visor."""
+        while not stop_event.is_set() \
+                and not vigia_fin.is_set():
+            try:
+                _revisar_pedazo()
+            except Exception:
+                pass
+            stop_event.wait(2)
 
     def _progreso_pedazo():
         """Progreso de descarga del pedazo en curso, medido
@@ -2683,6 +2795,12 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
     def _espera_reconexion(n):
         return min(60, 5 * (2 ** min(n, 4)))
 
+    # 1.32: el vigilante de pedazos corre desde el
+    # arranque del monitor, en su propio hilo, para que
+    # ningún tranque del análisis detenga los cierres.
+    threading.Thread(target=_hilo_pedazos,
+                     daemon=True).start()
+
     intento = 0
     proxies_hls = {}
     ultimo_chequeo_disco = 0.0
@@ -2827,9 +2945,15 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
         for nombre in listar_segmentos():
             if nombre not in procesados:
                 _procesar_seguro(nombre)
+        # 1.32: con la captura ya muerta, TODOS los
+        # segmentos están completos: la revisión final los
+        # asigna al pedazo (y cierra los llenos que queden
+        # por cerrar).
+        _revisar_pedazo(incluir_ultimo=True)
         # El último pedazo se cierra con lo que haya: el
         # material bajado nunca se queda sin presentar.
-        _cerrar_pedazo()
+        with pedazo_lock:
+            _cerrar_pedazo()
         existentes = listar_segmentos()
         if existentes:
             try:
@@ -2854,6 +2978,7 @@ def monitor_live(url, out_dir, on_status=None, on_clip=None,
         estado(f"El en vivo se cortó; reconectando ({intento}) "
                f"en {espera} s…")
         stop_event.wait(espera)
+    vigia_fin.set()
     # 1.25: si el en vivo terminó y NUNCA salió un clip pero
     # sí hubo un mejor momento con audio de verdad, se corta
     # ese antes de cerrar: «guardé todo y no saqué nada» no
