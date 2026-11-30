@@ -596,10 +596,32 @@ def agregar_patrocinador(nombre, enlace, logo="", ruta_patrocinios=None,
     logo = (logo or "").strip()
     if not nombre:
         raise ValueError("Escribe el nombre del patrocinador.")
-    if not (enlace.startswith("http://") or enlace.startswith("https://")):
-        raise ValueError(
-            "El enlace debe empezar con http:// o https:// "
-            "(ejemplo: https://ejemplo.com).")
+    # 1.27 (falla EN VIVO del dueño): agregar un logo
+    # pedía enlace y NO agregaba nada — él no usa
+    # ningún enlace; al elegir su imagen desde la PC,
+    # la ruta local quedaba en el campo «enlace» y la
+    # validación de URL lo bloqueaba. Ahora el enlace
+    # es OPCIONAL y jamás bloquea agregar la imagen:
+    # si en ese campo hay una RUTA LOCAL, eso es el
+    # logo (se mueve a su sitio y el enlace queda
+    # vacío); la subida de archivo y el enlace son
+    # entradas separadas y una ruta local nunca pasa
+    # por la validación de enlace.
+    def _es_ruta_local(txt):
+        return bool(txt) and (
+            os.path.isfile(txt)
+            or (len(txt) > 2 and txt[1] == ":")
+            or txt.startswith(("\\\\", "/", "~"))
+            or txt.lower().endswith(
+                (".png", ".jpg", ".jpeg", ".webp", ".gif")))
+    if enlace and _es_ruta_local(enlace):
+        if not logo:
+            logo = enlace
+        enlace = ""
+    # Un enlace con texto que no es http(s) tampoco
+    # bloquea: se guarda tal cual (simplemente no
+    # será un enlace navegable) — agregar el logo
+    # manda.
     if animacion not in ANIMACIONES_PATRO:
         animacion = "suave"
     if posicion not in POSICIONES_PATRO:
@@ -6468,7 +6490,8 @@ class App(_BASE_APP):
                               insertbackground=TEXTO, relief="flat",
                               font=("Segoe UI", 10))
         ent_enlace.pack(fill="x", padx=16, ipady=4)
-        tk.Label(win, text="Enlace (debe empezar con https://)", bg=BG,
+        tk.Label(win, text="Enlace (opcional: solo si el patrocinador "
+                           "tiene uno, https://…)", bg=BG,
                  fg=SUAVE, font=("Segoe UI", 9)).pack(anchor="w", padx=16)
         fila_logo = tk.Frame(win, bg=BG)
         fila_logo.pack(fill="x", padx=16)
