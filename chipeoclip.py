@@ -46,7 +46,7 @@ try:
 except Exception:  # sin el módulo, se cae al comportamiento 1.17
     seguridad_pc = None
 
-VERSION = "1.32"
+VERSION = "1.33"
 # Las direcciones de actualización se pueden apuntar a
 # otro servidor con variables de entorno (lo usa la
 # PRUEBA del actualizador, que sirve la versión nueva
@@ -2726,10 +2726,11 @@ class VisorVideo:
                       "tramo bueno.", bg=BG, fg=SUAVE,
             font=("Segoe UI", 9))
         self.lbl_marcas.pack(anchor="w", padx=12)
-        # Visor web (1.26): la ventana Chromium incrustada
-        # (visor_web.py). Si abre, ESTA ventana se esconde
-        # y el video se ve fluido en la web interna; si no
-        # se puede, manda este visor de fotogramas.
+        # Visor web (1.26 → retirado en la 1.33): la ventana
+        # Chromium aparte ya no se abre en ningún camino;
+        # estos campos quedan en su valor neutro porque el
+        # bucle los consulta, y _drenar_web/_web_chequeo
+        # salen al momento con _web_activo en False.
         self._web_vid = None
         self._web_proc = None
         self._web_cola = None
@@ -2879,13 +2880,11 @@ class VisorVideo:
     def _preparar(self):
         app = self.app
         if getattr(self, "fuente_directa", None):
-            # Ver un clip terminado: primero la ventana
-            # Chromium (fluida); si no abre, el visor de
-            # fotogramas de siempre.
-            if self._intentar_visor_web(
-                    False, archivo=self.fuente_directa):
-                self.fuente = self.fuente_directa
-                return
+            # Ver un clip terminado: en el visor de
+            # fotogramas del propio programa. 1.33: la
+            # ventana Chromium aparte ya NO se abre en
+            # ningún camino de ver video o clips (dictado
+            # del dueño: nada fuera del programa).
             self._adoptar_archivo(self.fuente_directa)
             return
         tipo, fuente = app._fuente_para_visor(self.modo)
@@ -2923,11 +2922,12 @@ class VisorVideo:
                     text="Mirando el en vivo. Cuando pase algo "
                          "emocionante, echa para atrás con los "
                          "botones y crea el clip desde ahí.")
-            # 1.26: la ventana Chromium reproduce los
-            # pedazos que el monitor va cerrando. El
-            # análisis (IA, clips, letras) corre por debajo
-            # igual que siempre; esto es solo la ventana.
-            self._intentar_visor_web(True)
+            # 1.33: el en vivo se ve en la VENTANA PRINCIPAL
+            # (vista fija de arriba); este visor ya no se
+            # abre para el en vivo y la ventana Chromium
+            # aparte quedó retirada de todos los caminos.
+            # El análisis (IA, clips, letras) corre por
+            # debajo igual que siempre.
             return
         if tipo == "archivo" and fuente:
             self._adoptar_archivo(fuente)
@@ -4242,6 +4242,12 @@ class App(_BASE_APP):
         # previa (hilo de la ventana) lo pinta: nada de
         # tocar widgets desde los hilos.
         self._avisos_cola = queue.Queue()
+        # Cola general hilo→ventana (1.33): los hilos de
+        # trabajo dejan aquí FUNCIONES que deben correr en
+        # el hilo de la ventana; las drena _vista_tick.
+        # Tkinter no es seguro entre hilos: un after() o un
+        # config() desde un hilo de trabajo puede fallar.
+        self._ui_cola = queue.Queue()
         # «Limpiar» (1.20): base de la dona de la SESIÓN. En
         # None la dona muestra el conteo real del día, como
         # siempre; al limpiar, se anota cuántos videos iban
@@ -4418,7 +4424,6 @@ class App(_BASE_APP):
                           ("🤝 Patrocinios", "patrocinios")]),
             ("MÁS", [("🍓 Fruti Novela", "frutinovela"),
                      ("📜 Historial", "historial"),
-                     ("🧹 Limpiar", "limpiar"),
                      ("🔄 Update", "update"),
                      ("⚙ Configuración", "config")]),
         ]
@@ -4663,8 +4668,16 @@ class App(_BASE_APP):
                    textvariable=self.duracion, width=4,
                    bg=PANEL, fg=TEXTO, relief="flat").pack(
                        side="left")
-        g2 = tk.Frame(fila2, bg=BG)
-        g2.pack(side="left", padx=(14, 0))
+        # 1.33 (dictado del dueño: «mucho reguero de letras
+        # ahí arriba»): Orientación, Calidad, Encuadre y
+        # «Así va a quedar» ya NO viven amontonados en la
+        # fila principal: van en su propio marco, recogidos
+        # bajo el botón «⚙ Opciones avanzadas». Lo esencial
+        # (link, duración, cantidad y el botón grande) queda
+        # siempre visible; ninguna función se quita.
+        self.fila_opciones2 = tk.Frame(main, bg=BG)
+        g2 = tk.Frame(self.fila_opciones2, bg=BG)
+        g2.pack(side="left")
         tk.Label(g2, text="Orientación:", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left")
         self.formato = tk.StringVar(value="vertical")
@@ -4673,7 +4686,7 @@ class App(_BASE_APP):
             [("Vertical · Redes sociales (teléfono)", "vertical"),
              ("Para YouTube (horizontal)", "horizontal")],
             width=34, font=("Segoe UI", 11)).pack(side="left")
-        g3 = tk.Frame(fila2, bg=BG)
+        g3 = tk.Frame(self.fila_opciones2, bg=BG)
         g3.pack(side="left", padx=(14, 0))
         tk.Label(g3, text="Calidad:", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left")
@@ -4687,7 +4700,7 @@ class App(_BASE_APP):
         # la web: zoom al que habla llenando la pantalla, o
         # el fondo borroso elegante. Preferencia de toda la
         # app, guardada en la configuración.
-        g4 = tk.Frame(fila2, bg=BG)
+        g4 = tk.Frame(self.fila_opciones2, bg=BG)
         g4.pack(side="left", padx=(14, 0))
         tk.Label(g4, text="Encuadre:", bg=BG, fg=SUAVE,
                  font=("Segoe UI", 11)).pack(side="left")
@@ -4705,7 +4718,7 @@ class App(_BASE_APP):
         # 1.28: «Así va a quedar» en TODOS los apartados — la
         # previsualización viva de cómo saldrá el clip con las
         # opciones elegidas, como la de Patrocinios.
-        g5 = tk.Frame(fila2, bg=BG)
+        g5 = tk.Frame(self.fila_opciones2, bg=BG)
         g5.pack(side="left", padx=(14, 0))
         tk.Button(g5, text="👁 Así va a quedar", bg=AZUL_OSCURO,
                   fg="white", relief="flat",
@@ -4826,8 +4839,12 @@ class App(_BASE_APP):
              ("La de la derecha", "derecha")],
             width=17, font=("Segoe UI", 11)).pack(side="left", padx=3)
 
-        fila3 = tk.Frame(main, bg=BG)
-        fila3.pack(fill="x", pady=6)
+        # 1.33: la marca de agua y la carpeta de guardado
+        # son opciones avanzadas: el marco se crea pero NO
+        # se empaqueta aquí; lo muestra _repintar_avanzadas
+        # solo cuando el dueño despliega las avanzadas.
+        self.fila_marca = tk.Frame(main, bg=BG)
+        fila3 = self.fila_marca
         # Dos grupos reapilables (responsivo 1.17).
         g_marca1 = tk.Frame(fila3, bg=BG)
         g_marca1.pack(side="left")
@@ -4857,8 +4874,8 @@ class App(_BASE_APP):
         combo_marca.bind("<<ComboboxSelected>>",
                          lambda e: self._marca_tamano_cambio())
 
-        fila_carpeta = tk.Frame(main, bg=BG)
-        fila_carpeta.pack(fill="x", pady=6)
+        self.fila_carpeta = tk.Frame(main, bg=BG)
+        fila_carpeta = self.fila_carpeta
         tk.Label(fila_carpeta, text="¿Dónde se guarda todo en tu computadora?:", bg=BG,
                  fg=SUAVE, font=("Segoe UI", 11)).pack(side="left")
         tk.Button(fila_carpeta, text="Elegir carpeta", bg=PANEL, fg=TEXTO, relief="flat",
@@ -4964,6 +4981,69 @@ class App(_BASE_APP):
         # El estilo guardado se aplica al motor desde ya.
         self._texto_estilo_cambio(guardar=False)
 
+        # ---- Opciones avanzadas recogidas (1.33) ----
+        # El dueño pidió la parte de arriba SIMPLE: lo
+        # esencial siempre visible y lo avanzado recogido
+        # bajo este botón, sin quitar ninguna función.
+        self._avanzadas_visibles = False
+        self.fila_avanzadas = tk.Frame(main, bg=BG)
+        self.btn_avanzadas = tk.Button(
+            self.fila_avanzadas,
+            text="⚙ Opciones avanzadas ▸",
+            bg=PANEL, fg=TEXTO, relief="flat",
+            font=("Segoe UI", 10),
+            command=self._toggle_avanzadas)
+        self.btn_avanzadas.pack(side="left", ipadx=8, ipady=2)
+
+        # ---- Controles del En vivo DENTRO de la ventana
+        # principal (1.33) ----: los botones por número para
+        # sacar el clip de lo que ya pasó y el de detener,
+        # sin abrir ningún visor ni ventana aparte. Antes
+        # vivían SOLO en la ventana del visor: por eso al
+        # darle a ver el en vivo se abría otra ventana.
+        self.fila_vivo_btns = tk.Frame(main, bg=BG)
+        tk.Label(self.fila_vivo_btns,
+                 text="Sacar clip de lo que ya pasó:",
+                 bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 10)).pack(side="left")
+        self._btns_vivo_nums = []
+        for _min_vivo in (1, 2, 3, 4, 5, 10, 30):
+            _b_vivo = tk.Button(
+                self.fila_vivo_btns, text=str(_min_vivo),
+                bg=AZUL, fg=SOBRE_AZUL, relief="flat",
+                font=("Segoe UI", 12, "bold"),
+                command=lambda m=_min_vivo:
+                    self._clip_ultimos_en_vivo(m))
+            _b_vivo.pack(side="left", padx=(4, 0), ipadx=4)
+            self._btns_vivo_nums.append(_b_vivo)
+        tk.Label(self.fila_vivo_btns, text="min para atrás",
+                 bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 9)).pack(side="left",
+                                             padx=(6, 0))
+        tk.Button(self.fila_vivo_btns,
+                  text="⏹ Detener el en vivo",
+                  bg=PANEL, fg=TEXTO, relief="flat",
+                  font=("Segoe UI", 10),
+                  command=self._detener_en_vivo_app).pack(
+                      side="left", padx=(14, 0), ipadx=6, ipady=2)
+
+        # ---- Limpiar ESTE apartado (1.33) ----: cada modo
+        # lleva su propio botón 🧹 que borra SOLO sus clips
+        # y sus descargas (el general vive en Configuración).
+        self.fila_limpiar_modo = tk.Frame(main, bg=BG)
+        tk.Button(self.fila_limpiar_modo,
+                  text="🧹 Limpiar este apartado",
+                  bg=PANEL, fg=TEXTO, relief="flat",
+                  font=("Segoe UI", 10),
+                  command=self._limpiar_apartado_actual).pack(
+                      side="left", ipadx=8, ipady=2)
+        tk.Label(self.fila_limpiar_modo,
+                 text="borra los clips y las descargas de "
+                      "este apartado nada más",
+                 bg=BG, fg=SUAVE,
+                 font=("Segoe UI", 9)).pack(side="left",
+                                             padx=(8, 0))
+
         self.estado = tk.Label(main, text="Analizando en vivo · Buscando momentos buenos",
                                bg=BG, fg=AZUL, font=("Segoe UI", 11, "bold"))
         self.estado.pack(anchor="w", pady=(10, 2))
@@ -5031,15 +5111,19 @@ class App(_BASE_APP):
         # ---- Vista previa INCRUSTADA en el modo (1.17) ----
         # El dueño tuvo que abrir su video en el navegador
         # APARTE para verlo: el visor en ventana no le basta.
-        # Este panel es FIJO en el área del modo activo y
-        # muestra el video FUENTE moviéndose (frames con el
-        # mismo motor del visor: extraer_frame_visor para
-        # archivos y frame_en_buffer para el en vivo),
-        # MIENTRAS el trabajo corre, sin abrir nada. El botón
-        # Agrandar abre el visor completo de siempre. Tarjeta
-        # oscura con título y botón celeste (lenguaje FLOW
-        # del panel de referencia del dueño).
-        self.panel_vista = tk.Frame(main, bg="#12204a")
+        # Este panel muestra el video FUENTE moviéndose
+        # (frames con el mismo motor del visor: extraer_frame_visor
+        # para archivos y frame_en_buffer para el en vivo),
+        # MIENTRAS el trabajo corre, sin abrir nada.
+        # 1.33 (dictado del dueño): el panel vive FUERA del
+        # área con scroll, FIJO en la parte de arriba de la
+        # ventana principal: al bajar a ver los clips, el
+        # video (y el en vivo) NO se mueve ni se tapa. El
+        # botón Agrandar abre el visor completo en los modos
+        # de video; en En vivo NO abre nada: agranda esta
+        # misma vista dentro de la ventana (ver _abrir_visor).
+        self.panel_vista = tk.Frame(self._cont_scroll,
+                                    bg="#12204a")
         fila_vista = tk.Frame(self.panel_vista, bg="#12204a")
         fila_vista.pack(fill="x", padx=10, pady=(8, 4))
         tk.Label(fila_vista, text="👁 Vista previa · tu video aquí",
@@ -5057,8 +5141,8 @@ class App(_BASE_APP):
                  "Se ve aquí mismo, mientras el programa trabaja.",
             font=("Segoe UI", 10), justify="center")
         self._vista_lbl.pack(fill="x", padx=10, pady=(0, 10))
-        self.panel_vista.pack(fill="x", pady=6,
-                              before=self.estado)
+        self.panel_vista.pack(fill="x", pady=(0, 6),
+                              before=self._canvas_main)
         self._vista = {
             "clave": None, "fuente": None, "es_vivo": False,
             "buffer_dir": None, "reloj": 0.0, "duracion": 0.0,
@@ -5094,6 +5178,15 @@ class App(_BASE_APP):
         self._fruti_esclavos = []
         self._fruti_modo_previo = "normal"
         self._construir_panel_fruti()
+
+        # 1.33: el apartado inicial (Cortar) también nace
+        # con el botón de opciones avanzadas (recogidas) y
+        # su 🧹 Limpiar, sin esperar al primer clic del
+        # menú — el arranque no pasa por _cambiar_modo.
+        self._repintar_avanzadas()
+        if self.modo in MODOS_TRABAJO:
+            self.fila_limpiar_modo.pack(fill="x", pady=(2, 0),
+                                        before=self.estado)
 
     # ---------- Vista previa incrustada: el reproductor ----------
     def _vista_tick(self):
@@ -5195,6 +5288,20 @@ class App(_BASE_APP):
                 self._lbl_aviso.config(text=ultimo_aviso)
             except Exception:
                 pass
+        # Cola general hilo→ventana (1.33): se ejecutan
+        # las funciones que los hilos dejaron para la
+        # pantalla, ya en el hilo de la ventana.
+        _cola_ui = getattr(self, "_ui_cola", None)
+        if _cola_ui is not None:
+            while True:
+                try:
+                    _fn_ui = _cola_ui.get_nowait()
+                except Exception:
+                    break
+                try:
+                    _fn_ui()
+                except Exception:
+                    pass
         try:
             if self.panel_vista.winfo_ismapped():
                 self._vista_avanzar()
@@ -5938,51 +6045,53 @@ class App(_BASE_APP):
         if modo == "envivo":
             self.fila_envivo.pack(fill="x", pady=6,
                                   before=self.estado)
+            # 1.33: los controles del en vivo (botones por
+            # número y Detener) van en la ventana principal,
+            # debajo de la vista fija — sin abrir el visor.
+            self.fila_vivo_btns.pack(fill="x", pady=(0, 2),
+                                     before=self.estado)
         else:
             self.fila_envivo.pack_forget()
+            self.fila_vivo_btns.pack_forget()
         if modo == "gamer":
             self.fila_gamer.pack(fill="x", pady=6, before=self.estado)
-            self.fila_gamer2.pack(fill="x", pady=(0, 2),
-                                  before=self.estado)
-            self.cam_info_lbl.pack(fill="x", pady=(0, 4),
-                                   before=self.estado)
             self.estado.config(
                 text="Modo Gamer: el juego grande y tu cámara en un cuadrito, sin estirarse.")
         else:
             self.fila_gamer.pack_forget()
-            self.fila_gamer2.pack_forget()
-            self.cam_info_lbl.pack_forget()
         if modo == "podcast":
             self.fila_podcast.pack(fill="x", pady=6, before=self.estado)
-            self.fila_podcast2.pack(fill="x", pady=(0, 2),
-                                    before=self.estado)
         else:
             self.fila_podcast.pack_forget()
-            self.fila_podcast2.pack_forget()
-        # La sección Texto en pantalla va en TODOS los modos de
-        # trabajo (cada uno con su interruptor y su animación).
+        # 1.33: lo avanzado (Orientación/Calidad/Encuadre,
+        # marca de agua, carpeta, Texto en pantalla y los
+        # ajustes finos de Gamer y Podcast) queda recogido
+        # bajo «⚙ Opciones avanzadas» — _repintar_avanzadas
+        # decide qué se ve según el modo y el despliegue.
+        self._repintar_avanzadas()
+        # 1.33: cada apartado lleva su propio 🧹 Limpiar.
         if modo in MODOS_TRABAJO:
-            self.fila_texto.pack(fill="x", pady=6, before=self.estado)
+            self.fila_limpiar_modo.pack(fill="x", pady=(2, 0),
+                                        before=self.estado)
         else:
-            self.fila_texto.pack_forget()
-        # La vista previa incrustada va en todos los modos de
-        # trabajo (1.17): el video fuente se ve en el área del
-        # modo, no en otra ventana.
+            self.fila_limpiar_modo.pack_forget()
+        # La vista previa va en todos los modos de trabajo
+        # (1.17) y desde la 1.33 vive FIJA arriba, fuera del
+        # scroll: el video se ve en el área del modo, no en
+        # otra ventana, y no se mueve al bajar a los clips.
         if modo in MODOS_TRABAJO:
-            self.panel_vista.pack(fill="x", pady=6,
-                                  before=self.estado)
+            self.panel_vista.pack(fill="x", pady=(0, 6),
+                                  before=self._canvas_main)
         else:
             self.panel_vista.pack_forget()
         if modo not in ("gamer", "podcast"):
             self.preview_label.pack_forget()
         if modo == "envivo":
             self.estado.config(
-                text="Modo En vivo: pega el link de la transmisión y dale VER EN VIVO. "
-                     "El programa baja el en vivo en pedazos de 5 o 10 minutos; "
-                     "cada pedazo cerrado se VE dentro del programa, fluido, y de "
-                     "ese material van saliendo los clips automáticos con sus "
-                     "letras. Con el botón chiquito de al lado creas (o detienes) "
-                     "los clips automáticos sin abrir el visor.")
+                text="Modo En vivo: pega el link de la "
+                     "transmisión y dale VER EN VIVO. Todo se "
+                     "ve aquí mismo: el en vivo queda fijo "
+                     "arriba y los clips van saliendo debajo.")
         elif modo == "podcast":
             # La orientación NO se fuerza: manda la que el usuario
             # eligió (Vertical · Redes sociales / Para YouTube
@@ -6038,20 +6147,23 @@ class App(_BASE_APP):
                         + " · Suelta el video aquí: "
                           "arrástralo desde tu carpeta y "
                           "déjalo caer sobre el programa.")
-        # Etiqueta del botón principal según el modo (1.15). En
-        # En vivo el botón grande ABRE EL VISOR (y el visor
-        # arranca el monitor si no está corriendo); en los demás
-        # modos crea, como siempre.
+        # Etiqueta del botón principal según el modo (1.15).
+        # 1.33: en En vivo el botón grande es VER EN VIVO y
+        # trabaja DENTRO de la ventana principal (arranca el
+        # monitor y el en vivo se ve en la vista fija de
+        # arriba; NO abre ningún visor ni ventana aparte,
+        # como dictó el dueño); en los demás modos crea,
+        # como siempre.
         # Jerarquía visual (1.16): en En vivo, VER EN VIVO va EN
         # GRANDE (es EL botón del modo, protagonista) y el de
         # crear clips automáticos va CHIQUITO al lado; el botón
-        # 👁 VER sobra ahí (el grande ya abre el visor) y se
-        # esconde. En los demás modos todo vuelve a su tamaño
-        # normal y el chiquito se esconde.
+        # 👁 VER sobra ahí y se esconde. En los demás modos
+        # todo vuelve a su tamaño normal y el chiquito se
+        # esconde.
         if hasattr(self, "btn_crear_principal"):
             self.btn_crear_principal.config(
                 text=_ETIQUETA_BOTON_MODO.get(modo, "CREAR MIS CLIPS"),
-                command=self._abrir_visor if modo == "envivo"
+                command=self._ver_en_vivo if modo == "envivo"
                 else self._crear)
             if modo == "envivo":
                 self.btn_crear_principal.config(
@@ -6267,6 +6379,14 @@ class App(_BASE_APP):
                   font=("Segoe UI", 10),
                   command=_abrir_carpeta_windows).pack(
                       side="left", ipadx=8, ipady=3)
+        # 1.33: Mis clips lleva su propio 🧹 — borra todos
+        # los clips guardados y la ventana se reabre limpia.
+        tk.Button(pie, text="🧹 Limpiar",
+                  bg=PANEL, fg=TEXTO, relief="flat",
+                  font=("Segoe UI", 10),
+                  command=lambda: self._limpiar_todos_los_clips(
+                      win)).pack(side="left", padx=(8, 0),
+                                 ipadx=8, ipady=3)
         tk.Button(pie, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL,
                   relief="flat", font=("Segoe UI", 10, "bold"),
                   command=win.destroy).pack(side="right",
@@ -7086,10 +7206,263 @@ class App(_BASE_APP):
         hilo.start()
         return None
 
+    # ---------- 1.33: En vivo dentro de la ventana ----------
+    def _ver_en_vivo(self):
+        """VER EN VIVO (1.33, dictado del dueño): el en vivo
+        se ve DENTRO de la ventana principal, en la vista
+        fija de arriba — NO se abre ningún visor, ninguna
+        ventana aparte y ninguna pestaña. Este botón solo
+        arranca el monitor (si no está corriendo); la vista
+        previa incrustada muestra el en vivo desde el
+        buffer, como siempre hizo. Si el monitor ya está
+        corriendo, el botón agranda/achica la vista dentro
+        de la misma ventana."""
+        self._guardar_estado_modo("envivo")
+        est = self._estado_modo("envivo")
+        hilo = est.get("hilo")
+        if hilo is not None and hilo.is_alive():
+            # Ya se está viendo: Agrandar dentro de la
+            # ventana (la extracción de frames usa este
+            # ancho; la vista crece sin abrir nada).
+            self._vista_grande = not getattr(
+                self, "_vista_grande", False)
+            self._vista_ancho = 860 if self._vista_grande \
+                else 480
+            self.estado.config(
+                text="El en vivo ya se está viendo aquí "
+                     "mismo, arriba (vista "
+                     + ("grande" if self._vista_grande
+                        else "normal") + ").")
+            return
+        tipo, fuente = self._fuente_para_visor("envivo")
+        if not fuente:
+            self.estado.config(
+                text="Primero pega el link de la transmisión "
+                     "en la casilla de arriba y después dale "
+                     "a VER EN VIVO.")
+            return
+        error = self._arrancar_monitor_en_vivo(fuente)
+        if error:
+            self.estado.config(text=error)
+        else:
+            self.estado.config(
+                text="Conectando con el en vivo… se ve aquí "
+                     "mismo, en la vista de arriba, sin "
+                     "abrir nada más.")
+        try:
+            self._canvas_main.yview_moveto(0)
+        except Exception:
+            pass
+
+    def _detener_en_vivo_app(self):
+        """⏹ Detener el en vivo desde la ventana principal
+        (1.33): para el monitor del modo En vivo sin abrir
+        el visor (el mismo stop_event de siempre)."""
+        est = self._estado_modo("envivo")
+        stop = est.get("stop_event")
+        hilo = est.get("hilo")
+        if stop is not None and hilo is not None \
+                and hilo.is_alive():
+            stop.set()
+            self._set_estado_modo(
+                "envivo", "Deteniendo el en vivo…")
+            if self.modo == "envivo":
+                self.estado.config(
+                    text="Deteniendo el en vivo…")
+        else:
+            if self.modo == "envivo":
+                self.estado.config(
+                    text="El en vivo no está corriendo "
+                         "ahora mismo.")
+
+    def _clip_ultimos_en_vivo(self, minutos):
+        """Botones por número del En vivo EN LA VENTANA
+        PRINCIPAL (1.33): la misma lógica que vivía en el
+        visor (la IA elige el mejor sitio dentro de los
+        últimos N minutos del buffer y el clip dura los
+        segundos elegidos en el modo), sin abrir nada."""
+        if getattr(self, "_hilo_clip_vivo", None) is not None \
+                and self._hilo_clip_vivo.is_alive():
+            self.estado.config(
+                text="Ya se está creando un clip; espera a "
+                     "que termine y vuelve a darle.")
+            return
+        puede, info = puede_crear_video_hoy(self.config_datos)
+        if not puede:
+            self.estado.config(
+                text="Llegaste al límite de hoy: la versión "
+                     "gratis deja crear hasta "
+                     f"{info['limite']} videos por día. "
+                     "Vuelve mañana o activa tu licencia.")
+            return
+        est = self._estado_modo("envivo")
+        buffer_dir = os.path.join(
+            self._carpeta_clips(), "envivo",
+            "_buffer_en_vivo")
+        for b in self._btns_vivo_nums:
+            b.config(state="disabled")
+
+        def trabajo():
+            # Todo lo que toca la pantalla va por la cola
+            # general hilo→ventana (1.33): este hilo solo
+            # trabaja con el motor y con archivos.
+            def en_pantalla(fn):
+                try:
+                    self._ui_cola.put(fn)
+                except Exception:
+                    pass
+
+            def reactivar():
+                for b in self._btns_vivo_nums:
+                    try:
+                        b.config(state="normal")
+                    except Exception:
+                        pass
+
+            try:
+                info_buf = clip_engine.info_buffer_en_vivo(
+                    buffer_dir)
+                total = info_buf["total"]
+                if total <= 0:
+                    raise RuntimeError(
+                        "Todavía no hay nada del en vivo en "
+                        "el buffer: espera unos segundos y "
+                        "prueba de nuevo.")
+                salida = os.path.join(
+                    self._carpeta_clips(), "envivo")
+                ventana = min(float(minutos) * 60, total)
+                duracion = max(5, int(est.get("duracion", 30)))
+                if ventana > duracion:
+                    mejor = clip_engine.mejor_posicion_buffer(
+                        buffer_dir, ventana, duracion)
+                    posicion = (total - ventana) + mejor
+                else:
+                    posicion = total
+                    duracion = max(
+                        5, int(min(duracion, ventana)))
+                ruta = clip_engine.clip_desde_buffer(
+                    buffer_dir, posicion,
+                    clip_seconds=duracion, out_dir=salida,
+                    vertical=True,
+                    watermark_image=est["marca"],
+                    watermark_frac=est.get("marca_frac", 0.20),
+                    calidad=est["calidad"],
+                    patrocinio=patrocinio_activo_para_clips(),
+                    encuadre=est.get("encuadre", "zoom"))
+            except Exception as e:
+                mensaje = (f"No se pudo crear el clip: "
+                           f"{error_amable(e)}")
+
+                def avisar_error(m=mensaje):
+                    self._set_estado_modo("envivo", m)
+                    if self.modo == "envivo":
+                        self.estado.config(text=m)
+                    reactivar()
+
+                en_pantalla(avisar_error)
+            else:
+                registrar_evento("clip_creado", ruta)
+                avisar_clip_listo(ruta, "envivo")
+                registrar_video_creado_hoy()
+                try:
+                    self._registrar_resultados_modo(
+                        "envivo", [ruta], anexar=True)
+                except Exception:
+                    pass
+                reales = ventana
+                if reales < minutos * 60 - 1:
+                    aviso = (
+                        f"✅ Clip creado con lo que había "
+                        f"({int(reales)} s de en vivo; todavía "
+                        f"no van {minutos} min): "
+                        + os.path.basename(ruta))
+                else:
+                    aviso = (
+                        f"✅ Clip de los últimos {minutos} "
+                        f"min creado: "
+                        + os.path.basename(ruta))
+
+                def avisar_ok(a=aviso):
+                    self._set_resultado_modo("envivo", a)
+                    self._set_estado_modo("envivo", a)
+                    if self.modo == "envivo":
+                        self.estado.config(text=a)
+                    reactivar()
+
+                en_pantalla(avisar_ok)
+
+        self._hilo_clip_vivo = threading.Thread(
+            target=trabajo, daemon=True)
+        self._hilo_clip_vivo.start()
+        self.estado.config(
+            text=f"Creando el clip de los últimos {minutos} "
+                 "min…")
+
+    # ---------- 1.33: opciones avanzadas recogidas ----------
+    def _toggle_avanzadas(self):
+        self._avanzadas_visibles = not getattr(
+            self, "_avanzadas_visibles", False)
+        self._repintar_avanzadas()
+
+    def _repintar_avanzadas(self):
+        """Muestra u oculta las opciones avanzadas del modo
+        actual (1.33): el botón «⚙ Opciones avanzadas» va en
+        todos los modos de trabajo; las filas avanzadas
+        (Orientación/Calidad/Encuadre/«Así va a quedar»,
+        marca de agua, carpeta de guardado, Texto en
+        pantalla y los ajustes finos de Gamer/Podcast) solo
+        se ven cuando el dueño las despliega. Ninguna
+        función se quita: todo queda a un clic."""
+        trabajo = self.modo in MODOS_TRABAJO
+        visibles = trabajo and getattr(
+            self, "_avanzadas_visibles", False)
+        try:
+            self.btn_avanzadas.config(
+                text="⚙ Opciones avanzadas ▾" if visibles
+                else "⚙ Opciones avanzadas ▸")
+        except Exception:
+            pass
+        if trabajo:
+            self.fila_avanzadas.pack(fill="x", pady=(2, 0),
+                                     before=self.estado)
+        else:
+            self.fila_avanzadas.pack_forget()
+        filas = [self.fila_opciones2, self.fila_marca,
+                 self.fila_carpeta]
+        if self.modo == "gamer":
+            filas += [self.fila_gamer2, self.cam_info_lbl]
+        if self.modo == "podcast":
+            filas += [self.fila_podcast2]
+        if trabajo:
+            filas.append(self.fila_texto)
+        for f in filas:
+            try:
+                if visibles:
+                    f.pack(fill="x", pady=3,
+                           before=self.estado)
+                else:
+                    f.pack_forget()
+            except Exception:
+                pass
+        # Las filas avanzadas de OTROS modos nunca quedan
+        # visibles al cambiar de apartado.
+        for f in (self.fila_gamer2, self.cam_info_lbl,
+                  self.fila_podcast2):
+            if f not in filas:
+                try:
+                    f.pack_forget()
+                except Exception:
+                    pass
+
     def _abrir_visor(self):
         """Botón VER: abre el visor del modo actual (cada modo
-        tiene el suyo; si ya está abierto, se trae al frente)."""
+        tiene el suyo; si ya está abierto, se trae al frente).
+        1.33: en En vivo NO abre nada — el en vivo se ve en
+        la ventana principal (ver _ver_en_vivo)."""
         modo = self.modo
+        if modo == "envivo":
+            self._ver_en_vivo()
+            return
         if modo not in MODOS_TRABAJO:
             messagebox.showinfo(
                 "Ver",
@@ -7902,6 +8275,31 @@ class App(_BASE_APP):
             bg=PANEL, fg=TEXTO, relief="flat",
             font=("Segoe UI", 10), command=reanalizar_pc)
         btn_reanalizar.pack(anchor="w", padx=16, pady=(6, 0))
+
+        # Limpiar todo (1.33): el LIMPIAR general vive
+        # aquí — detiene todo y borra TODOS los clips y
+        # TODAS las descargas, sin tocar la licencia ni la
+        # configuración. Cada apartado tiene además su
+        # propio 🧹 en su pantalla.
+        tk.Label(cuerpo_cfg, text="Limpieza:", bg=BG,
+                 fg=TEXTO,
+                 font=("Segoe UI", 11, "bold")).pack(
+                     anchor="w", padx=16, pady=(16, 2))
+        tk.Label(cuerpo_cfg,
+                 text="Detiene todo lo que esté corriendo "
+                      "y borra todos los clips y todas las "
+                      "descargas guardadas. Tu licencia y "
+                      "tu configuración no se tocan.",
+                 bg=BG, fg=SUAVE, font=("Segoe UI", 10),
+                 wraplength=400, justify="left").pack(
+                     anchor="w", padx=16)
+        tk.Button(cuerpo_cfg, text="🧹 Limpiar todo",
+                  bg=PANEL, fg=TEXTO, relief="flat",
+                  font=("Segoe UI", 11, "bold"),
+                  command=lambda: self._limpiar_todo(
+                      borrar_archivos=True)).pack(
+                          anchor="w", padx=16, pady=(6, 0),
+                          ipadx=10, ipady=3)
         tk.Button(cuerpo_cfg, text="Cerrar", bg=AZUL, fg=SOBRE_AZUL, relief="flat",
                   font=("Segoe UI", 10, "bold"),
                   command=win.destroy).pack(pady=16, ipadx=20)
@@ -9779,6 +10177,16 @@ class App(_BASE_APP):
         tk.Label(panel, text="🍓 Fruti Novela", bg=BG, fg=TEXTO,
                  font=("Segoe UI", 16, "bold")).pack(
                      anchor="w", padx=16, pady=(14, 2))
+        # 1.33: Fruti Novela lleva su propio 🧹, como cada
+        # apartado: borra solo sus capítulos y descargas.
+        tk.Button(panel, text="🧹 Limpiar", bg=PANEL,
+                  fg=TEXTO, relief="flat",
+                  font=("Segoe UI", 10),
+                  command=lambda: self._limpiar_apartado(
+                      "fotonovela", "Fruti Novela",
+                      ["fotonovela", "frutinovela"])).pack(
+                          anchor="w", padx=16, pady=(0, 4),
+                          ipadx=8, ipady=2)
 
         # --- Vista de activación (sin llave todavía) ---
         vista_clave = tk.Frame(panel, bg=BG)
@@ -10200,6 +10608,14 @@ class App(_BASE_APP):
         panel de Fruti Novela."""
         if getattr(self, "_fruti_visible", False):
             return
+        # 1.33: la vista previa vive fuera del área con
+        # scroll (fija arriba); al entrar a Fruti se esconde
+        # a mano y _cambiar_modo la repone al volver a un
+        # modo de trabajo.
+        try:
+            self.panel_vista.pack_forget()
+        except Exception:
+            pass
         try:
             self._guardar_estado_modo(self.modo)
         except Exception:
@@ -10438,8 +10854,163 @@ class App(_BASE_APP):
         except Exception:
             self._progreso_caminando = False
 
-    def _limpiar_todo(self):
-        """Botón «🧹 Limpiar» (1.20, pedido del dueño):
+    # ---------- 1.33: Limpiar por apartado ----------
+    def _vaciar_carpeta(self, carpeta):
+        """Borra TODO lo que haya dentro de una carpeta
+        (archivos y subcarpetas) sin borrar la carpeta
+        misma. Devuelve cuántas entradas se borraron.
+        Solo se llama con las carpetas del programa
+        (clips y descargas de un apartado, o las dos
+        raíces en el Limpiar todo)."""
+        n = 0
+        try:
+            if not carpeta or not os.path.isdir(carpeta):
+                return 0
+            for nombre in os.listdir(carpeta):
+                ruta = os.path.join(carpeta, nombre)
+                try:
+                    if os.path.isdir(ruta) and \
+                            not os.path.islink(ruta):
+                        shutil.rmtree(ruta,
+                                      ignore_errors=True)
+                    else:
+                        os.remove(ruta)
+                    n += 1
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        return n
+
+    def _limpiar_apartado(self, modo, nombre=None,
+                          carpetas_modos=None):
+        """🧹 Limpiar de UN apartado (1.33): confirmación
+        corta y se borran SOLO los clips y las descargas
+        de ese apartado; su trabajo se detiene y su
+        pantalla queda como recién abierta. La licencia,
+        la configuración y los demás apartados NO se
+        tocan."""
+        nombre = nombre or VisorVideo._NOMBRES.get(
+            modo, modo)
+        carpetas_modos = carpetas_modos or [modo]
+        if not messagebox.askyesno(
+                "Limpiar " + nombre,
+                f"¿Seguro? Se borran los clips y las "
+                f"descargas del apartado {nombre} y se "
+                f"detiene su trabajo.\n\n"
+                "Los demás apartados, tu licencia y tu "
+                "configuración NO se tocan."):
+            return
+        est = self._estado_modo(modo)
+        stop = est.get("stop_event")
+        if stop is not None:
+            try:
+                stop.set()
+            except Exception:
+                pass
+        for m in carpetas_modos:
+            self._vaciar_carpeta(os.path.join(
+                self._carpeta_clips(), m))
+            self._vaciar_carpeta(os.path.join(
+                self._carpeta_descargas(), m))
+        # Las fichas de Mis clips de este apartado salen
+        # del registro (sus archivos ya no existen).
+        try:
+            fichas = cargar_mis_clips()
+            base_c = os.path.abspath(self._carpeta_clips())
+            quedan = []
+            for e in fichas:
+                ruta_e = os.path.abspath(e.get("ruta", ""))
+                dentro = any(
+                    ruta_e.startswith(os.path.join(
+                        base_c, m) + os.sep)
+                    for m in carpetas_modos)
+                if not dentro:
+                    quedan.append(e)
+            if len(quedan) != len(fichas):
+                _guardar_mis_clips(quedan)
+        except Exception:
+            pass
+        # El apartado queda como recién abierto.
+        try:
+            self.modos_estado[modo] = _estado_modo_nuevo()
+        except Exception:
+            pass
+        if self.modo == modo:
+            try:
+                self._aplicar_estado_modo_ui(modo)
+                self._pintar_resultados()
+                self.estado.config(
+                    text=f"Apartado {nombre} limpio: sin "
+                         "clips ni descargas, como recién "
+                         "abierto.")
+            except Exception:
+                pass
+        registrar_evento(
+            "limpieza_apartado",
+            f"Se limpió el apartado {nombre}.")
+        self._notificar(
+            "limpieza",
+            f"Apartado {nombre} limpio.")
+
+    def _limpiar_apartado_actual(self):
+        """El botón «🧹 Limpiar este apartado» de la
+        ventana principal: limpia el modo que se está
+        viendo."""
+        modo = self.modo
+        if modo not in MODOS_TRABAJO:
+            return
+        self._limpiar_apartado(modo)
+
+    def _limpiar_todos_los_clips(self, win_mc=None):
+        """El 🧹 de la ventana Mis clips (1.33): borra
+        TODOS los clips terminados de todos los apartados
+        y vacía el registro. El material del en vivo en
+        curso (buffer y pedazos) NO se toca aquí: eso lo
+        limpia el apartado En vivo o el Limpiar todo de
+        Configuración. Si se pasa la ventana, se cierra y
+        se reabre ya limpia."""
+        if not messagebox.askyesno(
+                "Limpiar Mis clips",
+                "¿Seguro? Se borran TODOS tus clips "
+                "guardados, de todos los apartados.\n\n"
+                "Tu licencia y tu configuración NO se "
+                "tocan."):
+            return
+        for m in MODOS_TRABAJO:
+            carpeta_m = os.path.join(
+                self._carpeta_clips(), m)
+            try:
+                if os.path.isdir(carpeta_m):
+                    for nombre_f in os.listdir(carpeta_m):
+                        if nombre_f.startswith("_"):
+                            continue
+                        ruta_f = os.path.join(
+                            carpeta_m, nombre_f)
+                        try:
+                            if os.path.isfile(ruta_f):
+                                os.remove(ruta_f)
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+        try:
+            _guardar_mis_clips([])
+        except Exception:
+            pass
+        registrar_evento(
+            "limpieza_mis_clips",
+            "Se borraron todos los clips desde Mis clips.")
+        if win_mc is not None:
+            try:
+                win_mc.destroy()
+            except Exception:
+                pass
+            self._abrir_carpeta_clips()
+
+    def _limpiar_todo(self, borrar_archivos=False):
+        """«🧹 Limpiar todo» (1.20; en la 1.33 vive en
+        Configuración y borra también los archivos):
         empezar de cero sin cerrar el programa. Pide
         confirmación en español simple y, si acepta:
         1) para TODO lo que esté corriendo (monitor de en
@@ -10455,16 +11026,29 @@ class App(_BASE_APP):
         que limita la versión gratis queda intacto, es la
         seguridad anti-abuso del dueño);
         5) repinta el modo actual limpio.
+        Con borrar_archivos=True (el botón de
+        Configuración, 1.33) además se borran TODOS los
+        clips y TODAS las descargas de la computadora y el
+        registro de Mis clips queda vacío.
         NO toca la licencia ni la configuración guardada:
         eso es del usuario y queda como estaba."""
-        if not messagebox.askyesno(
-                "Limpiar",
+        if borrar_archivos:
+            _pregunta = (
+                "¿Seguro? Se detiene todo y se BORRAN "
+                "todos los clips y todas las descargas "
+                "que el programa guardó en esta "
+                "computadora.\n\n"
+                "Tu licencia y tu configuración NO se "
+                "borran.")
+        else:
+            _pregunta = (
                 "¿Seguro? Se detiene todo y se empieza de "
                 "cero.\n\n"
                 "Se paran el en vivo, las descargas y los "
                 "trabajos que estén corriendo, y se limpian "
                 "las listas y los contadores de la sesión.\n\n"
-                "Tu licencia y tu configuración NO se borran."):
+                "Tu licencia y tu configuración NO se borran.")
+        if not messagebox.askyesno("Limpiar todo", _pregunta):
             return
         # 1) Parada completa (la misma del cierre limpio).
         self._cerrar_todo()
@@ -10477,6 +11061,16 @@ class App(_BASE_APP):
             shutil.rmtree(buffer, ignore_errors=True)
         except Exception:
             pass
+        if borrar_archivos:
+            # 2b) TODOS los clips y TODAS las descargas
+            # fuera (1.33): se vacían las dos carpetas raíz
+            # del programa y el registro de Mis clips.
+            self._vaciar_carpeta(self._carpeta_clips())
+            self._vaciar_carpeta(self._carpeta_descargas())
+            try:
+                _guardar_mis_clips([])
+            except Exception:
+                pass
         # 3) Estados por modo como recién abiertos.
         for modo in list(self.modos_estado.keys()):
             self.modos_estado[modo] = _estado_modo_nuevo()
