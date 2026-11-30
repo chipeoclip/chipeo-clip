@@ -169,6 +169,27 @@
   .mc-item p{margin:0;font-size:14px;color:var(--muted);line-height:1.55}
   .mc-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .mc-actions .btn{width:auto;padding:9px 14px;font-size:14px}
+  /* Sin anclaje de scroll: al abrir el clip en su tarjeta la
+     página no debe moverse ni un píxel (regla del dueño). */
+  body{overflow-anchor:none}
+  /* Clip dentro de su tarjeta: previsualización con play y,
+     al darle play, el clip suena AHÍ MISMO en formato
+     teléfono (vertical 9:16, paradito, estrecho) — la página
+     no salta al visor principal (regla del dueño). */
+  .clip-prev{margin-top:12px}
+  .clip-poster{position:relative;border-radius:12px;overflow:hidden;background:#050a1c;border:1px solid #27407c;aspect-ratio:16/9;display:grid;place-items:center}
+  .clip-poster img,.clip-poster video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+  .clip-play{position:relative;z-index:2;width:64px;height:64px;border-radius:50%;border:0;background:#fff;color:#0a1230;font-size:24px;display:grid;place-items:center;box-shadow:0 8px 20px rgba(0,0,0,.35);cursor:pointer}
+  .clip-dur{position:absolute;right:8px;bottom:8px;z-index:2;background:rgba(0,0,0,.72);color:#fff;font-size:12px;font-weight:700;padding:4px 7px;border-radius:999px}
+  .clip-live-tag{font-weight:900;font-size:20px;color:#f87171;letter-spacing:.5px}
+  .clip-stage{position:relative;width:min(230px,72vw);aspect-ratio:9/16;margin:0 auto;border-radius:14px;overflow:hidden;background:#000;border:1px solid #27407c}
+  /* Letras karaoke: la palabra que va sonando se pinta del
+     color de resaltado elegido; el resto va en blanco. */
+  .letras-overlay{position:absolute;left:4%;right:4%;bottom:7%;z-index:6;text-align:center;font-weight:800;color:#fff;text-shadow:0 2px 10px rgba(0,0,0,.9),0 0 3px rgba(0,0,0,.9);pointer-events:none;line-height:1.3}
+  .clip-nota{margin-top:8px;font-size:13.5px;line-height:1.5;color:#fbbf24;text-align:center}
+  .chips .p2-num{min-width:60px;text-align:center;font-size:19px;font-weight:900;padding:12px 16px}
+  .clip-stage iframe,.clip-stage video{width:100%;height:100%;display:block;border:0;object-fit:contain;background:#000}
+  .clip-cerrar{display:block;margin:10px auto 0;width:auto;padding:9px 14px;font-size:14px}
   .pill{display:inline-block;font-size:12px;font-weight:800;border-radius:999px;padding:3px 9px;background:#1e3468;color:#bfdbfe;margin-left:6px;vertical-align:2px}
   .pill.job{background:#713f12;color:#fef9c3}
   /* Previsualizaciones de modos */
@@ -320,6 +341,7 @@
       <input class="link" id="lk-input" type="text" placeholder="pega tu link aquí...">
       <button type="button" class="btn-file" id="lk-go" style="cursor:pointer;font-weight:800">▶ Ver el video aquí</button>
       <label class="btn-file" style="cursor:pointer">📁 Subir archivo<input id="lk-file" type="file" accept="video/*" style="display:none"></label>
+      <label class="btn-file" style="cursor:pointer">💬 Subir subtítulos (.srt/.vtt)<input id="lk-subs" type="file" accept=".srt,.vtt" style="display:none"></label>
     </div>
     <div class="tnote" id="lk-note">El video se ve <b>aquí dentro</b>, en grande y con su sonido, sin abrir otra pestaña. Si el link es de Kick, TikTok u otra plataforma que no deja embeber su reproductor, la página te lo dice claro y te pasa el trabajo al programa de Windows, que sí lo descarga.</div>
 
@@ -516,6 +538,7 @@
       <input class="link" id="lv-input" type="text" placeholder="pega el link del en vivo aquí...">
       <button type="button" class="btn-file" id="lv-go" style="cursor:pointer;font-weight:800">▶ Ver el en vivo aquí</button>
       <label class="btn-file" style="cursor:pointer">📁 Subir grabación<input id="lv-file" type="file" accept="video/*" style="display:none"></label>
+      <label class="btn-file" style="cursor:pointer">💬 Subir subtítulos (.srt/.vtt)<input id="lv-subs" type="file" accept=".srt,.vtt" style="display:none"></label>
     </div>
 
     <!-- ÁREA DE ESTADO: qué está haciendo la página, en vivo -->
@@ -537,11 +560,15 @@
           <span class="ttime" id="p2-time">Sin video</span>
           <button type="button" class="cbtn" id="p2-live" disabled>🔴 Volver al en vivo</button>
         </div>
-        <div class="tnote">Y viendo el en vivo, marcas el clip de lo que ya pasó sin dejar de mirar:</div>
+        <div class="tnote">Y viendo el en vivo, marcas el clip de lo que ya pasó sin dejar de mirar: <b>toca un número y el clip coge exactamente esos minutos para atrás</b>. En cualquier tramo, la inteligencia lo analiza y busca su mejor sitio —donde haya más personas o más movimiento— para que el clip no salga como un corte a ciegas; en los tramos largos (10 y 30) el clip es el mejor minuto de todo el tramo:</div>
         <div class="chips">
-          <button type="button" class="chip chip-on" id="p2-clip1" disabled>🎬 Clip último 1 min</button>
-          <button type="button" class="chip chip-on" id="p2-clip2" disabled>🎬 Clip últimos 2 min</button>
-          <button type="button" class="chip chip-on" id="p2-clip5" disabled>🎬 Clip últimos 5 min</button>
+          <button type="button" class="chip chip-on p2-num" data-min="1" disabled>1 ↩</button>
+          <button type="button" class="chip chip-on p2-num" data-min="2" disabled>2 ↩</button>
+          <button type="button" class="chip chip-on p2-num" data-min="3" disabled>3 ↩</button>
+          <button type="button" class="chip chip-on p2-num" data-min="4" disabled>4 ↩</button>
+          <button type="button" class="chip chip-on p2-num" data-min="5" disabled>5 ↩</button>
+          <button type="button" class="chip chip-on p2-num" data-min="10" disabled>10 ↩</button>
+          <button type="button" class="chip chip-on p2-num" data-min="30" disabled>30 ↩</button>
         </div>
         <div class="selrow">
           <label>Formato de los clips
@@ -858,8 +885,30 @@
           </select>
         </label>
       </div>
+      <div class="selrow">
+        <label>Color del resaltado (karaoke)
+          <select class="sel" id="sb-resalte">
+            <option value="#3b82f6" selected>Azul</option>
+            <option value="#facc15">Amarillo</option>
+            <option value="#ef4444">Rojo</option>
+            <option value="#4cc9ff">Celeste</option>
+            <option value="#a3e635">Verde manzana</option>
+            <option value="#f472b6">Rosado</option>
+          </select>
+        </label>
+        <label>Fuente de las letras
+          <select class="sel" id="sb-fuente">
+            <option value="Arial, sans-serif" selected>Arial · normal</option>
+            <option value="Impact, 'Arial Black', sans-serif">Impact · gruesa de redes</option>
+            <option value="Georgia, serif">Georgia · elegante</option>
+            <option value="Verdana, sans-serif">Verdana · clara</option>
+            <option value="'Trebuchet MS', sans-serif">Trebuchet · redonda</option>
+            <option value="'Courier New', monospace">Courier · máquina</option>
+          </select>
+        </label>
+      </div>
       <div class="sub-prev" id="sb-prev">¡Eso no se queda así, oíste!</div>
-      <div class="tnote">Tu ajuste queda guardado en este navegador y es el mismo estilo que usa el programa al subtitular.</div>
+      <div class="tnote">En el karaoke las palabras salen en blanco y la que va sonando se pinta del <b>color del resaltado</b>, con la <b>fuente</b> que elijas. Tu ajuste queda guardado en este navegador y se aplica a las letras de los clips y del visor; es el mismo estilo que usa el programa al subtitular. En la web, las letras salen de la pista de subtítulos que traiga el video; si el origen no deja oírlo (YouTube), las letras completas las pone el programa (Whisper).</div>
     </div>
     </section>
 
@@ -1039,6 +1088,8 @@
       <h3>🔄 Update · cambios de esta página</h3>
       <div class="opts">Registro de lo que se le ha hecho a la página web de ChipeoClip. Solo tú lo ves, como dueño.</div>
       <div style="margin-top:8px">
+        <div class="up-item"><b>El clip se ve en su tarjeta, sin saltos</b> — las tarjetas de clip (las de este directo y las de Mis clips) ahora traen su previsualización con play, y al darle play el clip suena AHÍ MISMO, dentro de su tarjeta, en formato teléfono: vertical, paradito y estrecho. La página ya no salta arriba al visor. El en vivo se queda viéndose todo el tiempo: mientras el clip suena solo se le baja el sonido a tus oídos (la IA lo sigue escuchando) y el sonido vuelve solo cuando el clip termina, se pausa o lo cierras.</div>
+        <div class="up-item"><b>Botones por número, mejor sitio y letras karaoke</b> — en En vivo los clips rápidos ahora son solo números con flecha (1, 2, 3, 4, 5, 10, 30 minutos para atrás, exactos). En cualquier tramo, corto o largo, la inteligencia lo analiza y elige su mejor sitio —donde haya más personas en escena (con seguimiento de personas) o más movimiento, junto con la energía del audio— para que el clip no salga como un corte a ciegas; en los tramos largos el clip es el mejor minuto del tramo. En la web ese análisis usa lo que el navegador deja ver y oír del video (en YouTube no deja, y la página lo dice claro). Y las letras de lo que se habla salen estilo karaoke en los clips y en el visor: en blanco, pintándose del color de resaltado que elijas (azul, amarillo, rojo…) y con la fuente que elijas, desde el apartado Subtítulos. En la web las letras salen del archivo de subtítulos (.srt/.vtt) que subas junto al video —el mismo que el programa genera— o de la pista incrustada cuando el navegador la deja leer; si el origen no deja oírlo (YouTube), la tarjeta lo dice claro y las letras completas las pone el programa (Whisper).</div>
         <div class="up-item"><b>Panel del dueño</b> — apartado nuevo, visible solo con tu licencia de dueño: la página ahora anota su actividad (apartados abiertos, clips creados con su motivo y su tramo, videos y en vivos cargados, licencias activadas con su tipo — nunca la llave completa) en el registro de cada navegador, y el panel la muestra en orden con su hora y sus contadores. Hoy se ve la actividad de cada navegador en su aparato; el panel ya está listo para leer también el cuaderno central de todos los usuarios en cuanto se conecte con tu cuenta.</div>
         <div class="up-item"><b>Tope de Mis clips según tu licencia</b> — los clips guardados en cada aparato ahora dependen del tipo de licencia activa en ese navegador: usuario (o sin licencia) 10, administrador 50, dueño 100. Al activar una licencia mayor el tope crece al momento; si el tope baja y sobran fichas, se recortan las más viejas con el aviso de siempre. El contador de Mis clips muestra el número que te toca.</div>
         <div class="up-item"><b>Menú completo a la vista, insignia discreta, estado en vivo y motivos</b> — en el teléfono el menú completo (los 17 apartados y la Licencia) se despliega con el botón de tres punticos ⋯ de arriba, sin deslizar para los lados; fuera los clips de ejemplo: una tarjeta de clip aparece solo cuando se saca un clip de verdad; la insignia «EN VIVO» quedó pequeña en la esquina y se esconde sola al reproducir; el área de estado sobre cada visor dice qué está haciendo la página (analizando, buscando momentos, momento detectado, clip creado); cada clip lleva su motivo con las categorías del dueño (tono de voz alto, discusión, momento alegre, momento muy triste, momento interesante), detectadas con la energía del audio y lo que se habla; y Mis clips ahora guarda las fichas en el aparato: tope de 100 (sin tope por hora; al pasar, se borra el más viejo con aviso) y duración de 30 días con limpieza automática.</div>
@@ -1648,22 +1699,158 @@ var REGISTRO_URL = "";
     if (ytApiListo && window.YT && YT.Player) fn();
     else ytPendientes.push(fn);
   }
+  // ---------- Letras de lo que se habla (karaoke) ----------
+  // Las palabras salen en blanco y, según van sonando, se van
+  // pintando del COLOR DE RESALTADO que el dueño elige, con la
+  // FUENTE que el dueño elige (ajustes guardados en Subtítulos).
+  // Fuentes REALES de letras en la web: (1) el archivo de
+  // subtítulos (.srt/.vtt) que el usuario suba junto al video
+  // — el mismo .srt que el programa genera con Whisper —, que
+  // la página lee y pinta con sus tiempos; y (2) la pista de
+  // subtítulos incrustada en el archivo, cuando el navegador
+  // la expone como textTrack (Chrome no expone las incrustadas
+  // de WebM; Firefox/Safari sí). El reconocimiento de voz del
+  // navegador escucha el MICRÓFONO, no el audio de un video,
+  // así que no puede transcribir el video; y el embed de
+  // YouTube no deja oír su audio desde la página. Donde no hay
+  // subtítulos, NO se inventan letras: se dice claro que las
+  // letras completas las pone el programa de Windows (Whisper).
+  function escaparHtml(s){
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function letrasPrefs(){
+    var d = { on: true, size: 26, resalte: '#3b82f6', fuente: 'Arial, sans-serif' };
+    try {
+      var s = JSON.parse(localStorage.getItem('cc_sb') || 'null');
+      if (s) {
+        if (s.on !== undefined) d.on = !!s.on;
+        if (s.size) d.size = parseInt(s.size, 10) || 26;
+        if (s.resalte) d.resalte = s.resalte;
+        if (s.fuente) d.fuente = s.fuente;
+      }
+    } catch (e) {}
+    return d;
+  }
+  function pistaDeSubs(video){
+    if (!video || !video.textTracks) return null;
+    for (var i = 0; i < video.textTracks.length; i++) {
+      var tr = video.textTracks[i];
+      if (tr.kind === 'subtitles' || tr.kind === 'captions') {
+        try { tr.mode = 'hidden'; } catch (e) {}
+        return tr;
+      }
+    }
+    return null;
+  }
+  function snapshotCues(track){
+    var out = [];
+    if (!track || !track.cues) return out;
+    for (var i = 0; i < track.cues.length; i++) {
+      var cu = track.cues[i];
+      out.push({ start: cu.startTime, end: cu.endTime, text: cu.text || '' });
+    }
+    return out;
+  }
+  function cueEnLista(cues, t){
+    if (!cues) return null;
+    for (var i = 0; i < cues.length; i++) {
+      if (t >= cues[i].start && t <= cues[i].end) return cues[i];
+    }
+    return null;
+  }
+  // Lee un .srt o .vtt y lo convierte en frases con tiempos.
+  function parsearSubs(texto){
+    var cues = [];
+    if (!texto) return cues;
+    var norm = String(texto).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    var bloques = norm.split(/\n\n+/);
+    var re = /(\d{1,2}):(\d{2}):(\d{2})[.,](\d{1,3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[.,](\d{1,3})/;
+    var reCorto = /(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->\s*(\d{1,2}):(\d{2})[.,](\d{1,3})/;
+    function ms(v){ return parseInt((v + '00').slice(0, 3), 10) / 1000; }
+    bloques.forEach(function(b){
+      var lineas = b.split('\n').filter(function(l){ return l.trim().length; });
+      var idxT = -1, m = null, corto = false, i;
+      for (i = 0; i < lineas.length; i++) {
+        m = lineas[i].match(re);
+        if (m) { idxT = i; break; }
+        m = lineas[i].match(reCorto);
+        if (m) { idxT = i; corto = true; break; }
+      }
+      if (idxT < 0 || !m) return;
+      var start, end;
+      if (corto) {
+        start = (+m[1]) * 60 + (+m[2]) + ms(m[3]);
+        end = (+m[4]) * 60 + (+m[5]) + ms(m[6]);
+      } else {
+        start = (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) + ms(m[4]);
+        end = (+m[5]) * 3600 + (+m[6]) * 60 + (+m[7]) + ms(m[8]);
+      }
+      var txt = lineas.slice(idxT + 1).join(' ').replace(/<[^>]+>/g, '').trim();
+      if (txt && end > start) cues.push({ start: start, end: end, text: txt });
+    });
+    cues.sort(function(a, b){ return a.start - b.start; });
+    return cues;
+  }
+  // Pinta la frase actual: las palabras ya sonadas van del
+  // color de resaltado; el resto, en blanco. El tiempo de cada
+  // palabra se reparte dentro de su frase (la pista trae los
+  // tiempos por frase, no por palabra).
+  function pintarKaraokeEn(overlay, cues, t, prefs, escala){
+    var cue = cueEnLista(cues, t);
+    if (!cue) { overlay.style.display = 'none'; overlay.innerHTML = ''; return; }
+    var words = (cue.text || '').replace(/<[^>]+>/g, '').split(/\s+/).filter(function(w){ return w.length; });
+    if (!words.length) { overlay.style.display = 'none'; return; }
+    var durCue = Math.max(0.1, cue.end - cue.start);
+    var pos = Math.min(1, Math.max(0, (t - cue.start) / durCue));
+    var pintadas = Math.min(words.length, Math.floor(pos * words.length) + 1);
+    overlay.style.fontFamily = prefs.fuente;
+    overlay.style.fontSize = Math.max(14, Math.round(prefs.size * (escala || 1))) + 'px';
+    overlay.innerHTML = words.map(function(w, i){
+      return i < pintadas
+        ? '<span style="color:' + prefs.resalte + '">' + escaparHtml(w) + '</span>'
+        : '<span>' + escaparHtml(w) + '</span>';
+    }).join(' ');
+    overlay.style.display = '';
+  }
   // ---------- Reproductores (visor de Cortar y visor de En vivo) ----------
   function crearPlayer(pref, nombreVista){
     var P = {
       pref: pref, vista: nombreVista, tipo: 'none', parsed: null, label: '',
-      video: null, iframe: null, yt: null, ytListo: false, playing: false, pendingSeek: null
+      video: null, iframe: null, yt: null, ytListo: false, playing: false, pendingSeek: null,
+      histEnergia: [], histMov: [], histCaras: [], pistaSubs: null, cuesSubs: null, subsEl: null
     };
     P.media = el(pref + '-media'); P.empty = el(pref + '-empty');
+    // Capa de letras sobre el visor (karaoke con la pista de
+    // subtítulos del archivo, si el video trae una).
+    P.subsEl = document.createElement('div');
+    P.subsEl.className = 'letras-overlay';
+    P.subsEl.style.display = 'none';
+    if (P.media && P.media.parentElement) P.media.parentElement.appendChild(P.subsEl);
+    P.pintarLetras = function(){
+      if (!P.subsEl) return;
+      var prefs = letrasPrefs();
+      if (!prefs.on || P.tipo !== 'file' || !P.video || !P.playing) {
+        P.subsEl.style.display = 'none';
+        return;
+      }
+      // Las frases salen del .srt/.vtt subido, o de la pista
+      // incrustada si el navegador la expone.
+      if (!P.cuesSubs && P.pistaSubs && P.pistaSubs.cues && P.pistaSubs.cues.length) {
+        P.cuesSubs = snapshotCues(P.pistaSubs);
+      }
+      if (!P.cuesSubs) { P.subsEl.style.display = 'none'; return; }
+      pintarKaraokeEn(P.subsEl, P.cuesSubs, P.video.currentTime, prefs, 1);
+    };
     P.playBtn = el(pref + '-play'); P.b30 = el(pref + '-b30'); P.b5m = el(pref + '-b5m');
     P.time = el(pref + '-time'); P.status = el(pref + '-status');
     P.progWrap = el(pref + '-progwrap'); P.prog = el(pref + '-prog');
     function setControls(on){
       [P.playBtn, P.b30, P.b5m].forEach(function(b){ if (b) b.disabled = !on; });
       var clip = el(pref + '-clip'); if (clip) clip.disabled = !on;
-      ['p2-clip1','p2-clip2','p2-clip5','p2-live'].forEach(function(id){
-        if (pref === 'p2'){ var b = el(id); if (b) b.disabled = !on; }
-      });
+      if (pref === 'p2') {
+        var bl = el('p2-live'); if (bl) bl.disabled = !on;
+        document.querySelectorAll('.p2-num').forEach(function(b){ b.disabled = !on; });
+      }
     }
     P.setControls = setControls;
     function syncPlayBtn(){
@@ -1705,8 +1892,14 @@ var REGISTRO_URL = "";
         var srcNode = ctx.createMediaElementSource(P.video);
         var an = ctx.createAnalyser();
         an.fftSize = 512;
-        srcNode.connect(an); an.connect(ctx.destination);
-        P.audioCtx = ctx; P.analyser = an;
+        var gn = ctx.createGain();
+        // La IA escucha la señal cruda desde el nodo fuente; lo
+        // que oye el usuario pasa por la ganancia, para poder
+        // bajarle el sonido (cuando suena un clip en su tarjeta)
+        // sin pausar el video ni dejar de analizar.
+        srcNode.connect(an);
+        srcNode.connect(gn); gn.connect(ctx.destination);
+        P.audioCtx = ctx; P.analyser = an; P.gainNode = gn;
       } catch (e) { /* sin análisis de audio en este navegador */ }
     };
     P.medirAudio = function(){
@@ -1716,6 +1909,13 @@ var REGISTRO_URL = "";
       var suma = 0, i, d;
       for (i = 0; i < datos.length; i++) { d = (datos[i] - 128) / 128; suma += d * d; }
       var rms = Math.sqrt(suma / datos.length);
+      // Historial de energía: con esto la IA puede buscar el
+      // MEJOR momento dentro de un tramo largo (10/30 min).
+      var tMuestra = P.getTime();
+      if (tMuestra !== null) {
+        P.histEnergia.push({ t: tMuestra, e: rms });
+        if (P.histEnergia.length > 4000) P.histEnergia.shift();
+      }
       if (P.nivelBase === 0) P.nivelBase = rms;
       else P.nivelBase = P.nivelBase * 0.96 + rms * 0.04;
       var ahora = Date.now();
@@ -1727,6 +1927,56 @@ var REGISTRO_URL = "";
           P.setEstado('🔥 Se detectó un momento: tono de voz alto · minuto ' + fmt(t) + '. Si te gustó, marca el clip de los últimos minutos.', true);
           logHist('Momento detectado en ' + nombreVista + ': tono de voz alto en el minuto ' + fmt(t));
           if (pref === 'p2') agregarEventoPasando('🔊 <b>Tono de voz alto</b> detectado en el directo.', t);
+        }
+      }
+    };
+    // ---------- Análisis visual: movimiento y personas ----------
+    // SOLO para archivos (el <video> es accesible): el
+    // movimiento se mide comparando cada cuadro con el
+    // anterior en un lienzo pequeño, y las personas se cuentan
+    // con el detector de caras del navegador (el mismo de la
+    // prueba de la IA), muestreando cada ~2.5 s — eso es el
+    // seguimiento de personas posible en la web. En embeds de
+    // YouTube el navegador no deja ver los cuadros: aquí no se
+    // mide nada y no se inventa seguimiento.
+    P.medirVisual = function(){
+      if (P.tipo !== 'file' || !P.video || !P.playing) return;
+      var v = P.video;
+      if (v.readyState < 2 || !v.videoWidth) return;
+      var t = P.getTime();
+      if (t === null) return;
+      try {
+        if (!P.movCanvas) {
+          P.movCanvas = document.createElement('canvas');
+          P.movCanvas.width = 64; P.movCanvas.height = 36;
+          P.movCtx = P.movCanvas.getContext('2d', { willReadFrequently: true });
+        }
+        var ctx = P.movCtx;
+        ctx.drawImage(v, 0, 0, 64, 36);
+        var data = ctx.getImageData(0, 0, 64, 36).data;
+        if (P.movPrev) {
+          var suma = 0, n = 0, i;
+          for (i = 0; i < data.length; i += 16) { suma += Math.abs(data[i] - P.movPrev[i]); n++; }
+          P.histMov.push({ t: t, m: (suma / n) / 255 });
+          if (P.histMov.length > 4000) P.histMov.shift();
+        }
+        P.movPrev = data;
+      } catch (e) { /* lienzo no disponible en este navegador */ }
+      if (window.FaceDetector && P.faceOk !== false && !P.caraOcupada) {
+        var ahora = Date.now();
+        if (ahora - (P.ultCara || 0) > 2500) {
+          P.caraOcupada = true; P.ultCara = ahora;
+          var tFoto = t;
+          createImageBitmap(v).then(function(bmp){
+            var det = new FaceDetector({ fastMode: true, maxDetectedFaces: 5 });
+            return det.detect(bmp).then(function(caras){
+              P.faceOk = true;
+              P.histCaras.push({ t: tFoto, n: caras.length });
+              if (P.histCaras.length > 800) P.histCaras.shift();
+              if (bmp.close) bmp.close();
+            });
+          }).catch(function(){ P.faceOk = false; })
+            .then(function(){ P.caraOcupada = false; });
         }
       }
     };
@@ -1764,7 +2014,9 @@ var REGISTRO_URL = "";
     P.cargar = function(parsed, label){
       P.parsed = parsed; P.label = label; P.yt = null; P.ytListo = false; P.playing = false; P.video = null; P.iframe = null;
       if (P.audioCtx) { try { P.audioCtx.close(); } catch (e) {} }
-      P.audioCtx = null; P.analyser = null; P.nivelBase = 0; P.ultimoAviso = 0; P.momentos = [];
+      P.audioCtx = null; P.analyser = null; P.gainNode = null; P.nivelBase = 0; P.ultimoAviso = 0; P.momentos = [];
+      P.histEnergia = []; P.histMov = []; P.histCaras = []; P.movPrev = null; P.caraOcupada = false;
+      P.pistaSubs = null;
       P.media.innerHTML = '';
       P.setEstado('Cargando el video…', true);
       if (parsed.kind === 'yt' || parsed.kind === 'ytlive') {
@@ -1804,6 +2056,15 @@ var REGISTRO_URL = "";
         v.addEventListener('pause', function(){ P.playing = false; syncPlayBtn(); P.syncBadge(); P.setEstado('En pausa · Cuando sigas viendo, sigo buscando momentos.', false); });
         v.addEventListener('loadedmetadata', function(){
           if (P.pendingSeek !== null) { try { v.currentTime = P.pendingSeek; } catch (e) {} P.pendingSeek = null; }
+          // ¿El archivo trae pista de subtítulos que el
+          // navegador deje leer? Si la trae, las letras karaoke
+          // salen de ahí (o del .srt/.vtt subido). Si no, se
+          // dice claro cómo conseguir las letras.
+          P.pistaSubs = pistaDeSubs(v);
+          if (!P.pistaSubs && !P.cuesSubs) {
+            showToast('Este archivo no trae pista de subtítulos que el navegador deje leer. Si tienes su .srt o .vtt, súbelo con «💬 Subir subtítulos» y salen las letras aquí; si no, las pone el programa (Whisper).', 4600);
+            logHist('Archivo sin pista de subtítulos legible en ' + nombreVista + '.');
+          }
         });
         P.media.appendChild(v);
         P.video = v;
@@ -1811,7 +2072,10 @@ var REGISTRO_URL = "";
       if (P.empty) P.empty.style.display = 'none';
       setControls(true);
       syncPlayBtn();
-      if (P.status) P.status.innerHTML = 'Video cargado: <b>' + label + '</b> — se ve aquí dentro, con su sonido.';
+      if (P.status) P.status.innerHTML = 'Video cargado: <b>' + label + '</b> — se ve aquí dentro, con su sonido.' +
+        ((parsed.kind === 'yt' || parsed.kind === 'ytlive')
+          ? ' Este origen (YouTube) no deja oír su audio desde la página: las letras de sus clips salen del programa de Windows.'
+          : '');
       P.syncBadge();
       P.setEstado('✅ Video listo · Analizando… dale play y voy buscando momentos buenos mientras lo ves.', true);
       fuenteActual = { parsed: parsed, label: label };
@@ -1842,7 +2106,8 @@ var REGISTRO_URL = "";
   }
   var P1 = crearPlayer('p1', 'Cortar');
   var P2 = crearPlayer('p2', 'En vivo');
-  setInterval(function(){ P1.tick(); P2.tick(); P1.medirAudio(); P2.medirAudio(); }, 500);
+  setInterval(function(){ P1.tick(); P2.tick(); P1.medirAudio(); P2.medirAudio(); P1.medirVisual(); P2.medirVisual(); }, 500);
+  setInterval(function(){ P1.pintarLetras(); P2.pintarLetras(); pintarLetrasClip(); }, 150);
   // ---------- Cargar por link o por archivo ----------
   function cargarDesdeLink(P, texto, inputEl){
     var parsed = parseUrl(texto);
@@ -1864,6 +2129,23 @@ var REGISTRO_URL = "";
   }
   el('lk-go').addEventListener('click', function(){ cargarDesdeLink(P1, el('lk-input').value, el('lk-input')); });
   el('lk-input').addEventListener('keydown', function(e){ if (e.key === 'Enter') cargarDesdeLink(P1, el('lk-input').value); });
+  function cargarSubsEn(P, archivo){
+    if (!archivo) return;
+    var lector = new FileReader();
+    lector.onload = function(){
+      var cues = parsearSubs(String(lector.result || ''));
+      if (cues.length) {
+        P.cuesSubs = cues;
+        showToast('Subtítulos cargados 💬 ' + cues.length + ' frases: las letras salen en el visor y en los clips de este video.', 4000);
+        logHist('Subtítulos cargados en el visor de ' + P.vista + ': ' + cues.length + ' frases.');
+      } else {
+        showToast('Ese archivo no se pudo leer como subtítulos (.srt o .vtt).', 3400);
+      }
+    };
+    lector.readAsText(archivo);
+  }
+  el('lk-subs').addEventListener('change', function(){ cargarSubsEn(P1, this.files && this.files[0]); this.value = ''; });
+  el('lv-subs').addEventListener('change', function(){ cargarSubsEn(P2, this.files && this.files[0]); this.value = ''; });
   el('lk-file').addEventListener('change', function(){ cargarDesdeArchivo(P1, this.files && this.files[0]); this.value = ''; });
   el('lv-go').addEventListener('click', function(){ cargarDesdeLink(P2, el('lv-input').value); });
   el('lv-input').addEventListener('keydown', function(e){ if (e.key === 'Enter') cargarDesdeLink(P2, el('lv-input').value); });
@@ -1968,6 +2250,10 @@ var REGISTRO_URL = "";
     el('p1-dur-custom-wrap').style.display = this.value === 'custom' ? '' : 'none';
   });
   function renderMisClips(){
+    // Si había un clip sonando en una tarjeta, la lista se va
+    // a reconstruir: se cierra sin tocar el DOM viejo y el
+    // sonido de los visores vuelve a como estaba.
+    cerrarClipActivo(false);
     var lista = el('mc-lista');
     el('mc-vacio').style.display = misClips.length ? 'none' : 'block';
     var conteo = el('mc-conteo');
@@ -1987,12 +2273,15 @@ var REGISTRO_URL = "";
       var acts = document.createElement('div');
       acts.className = 'mc-actions';
       var html = '';
-      if (c.tipo === 'clip' && c.parsed) html += '<button type="button" class="btn btn-blue" data-ver="' + c.id + '">▶ Ver momento</button>';
+      if (c.tipo === 'clip' && c.parsed) html += '<button type="button" class="btn btn-blue" data-verclip="' + c.id + '">▶ Ver aquí mismo</button>';
       html += '<button type="button" class="btn btn-blue" data-send>📱 Enviar a mi teléfono</button>';
       html += '<button type="button" class="btn btn-ghost" data-wa>WhatsApp gratis</button>';
       html += '<button type="button" class="btn btn-ghost" data-del="' + c.id + '">✖ Quitar</button>';
       acts.innerHTML = html;
-      d.appendChild(titulo); d.appendChild(p); d.appendChild(acts);
+      d.appendChild(titulo); d.appendChild(p);
+      // Previsualización con play dentro de la propia tarjeta.
+      if (c.tipo === 'clip' && c.parsed) d.appendChild(previewDeClip(c));
+      d.appendChild(acts);
       lista.appendChild(d);
     });
   }
@@ -2060,6 +2349,64 @@ var REGISTRO_URL = "";
     if (porTexto) return porTexto;
     return { etiqueta: '💥 Momento interesante', detalle: 'lo marcaste tú mientras veías el video' };
   }
+  // El MEJOR SITIO dentro de un tramo, con las señales reales
+  // medidas por la página (solo archivos; en YouTube no hay
+  // ninguna y se devuelve null sin inventar): personas en
+  // escena (seguimiento con el detector de caras), movimiento
+  // (diferencia entre cuadros) y energía del audio. Se puntúa
+  // cada segundo del tramo combinando las señales que haya
+  // (personas 45% · movimiento 35% · energía 20%, renormalizado
+  // con las disponibles) y gana el mejor segundo; el motivo
+  // del clip dice cuál señal mandó ahí.
+  function mejorMomentoEn(P, vIni, vFin){
+    var porSeg = {};
+    function acum(hist, clave){
+      (hist || []).forEach(function(s){
+        if (s.t < vIni || s.t > vFin) return;
+        var k = Math.floor(s.t);
+        var b = porSeg[k] || (porSeg[k] = {});
+        var val = clave === 'n' ? s.n : (clave === 'm' ? s.m : s.e);
+        if (b[clave] === undefined || val > b[clave]) b[clave] = val;
+      });
+    }
+    acum(P.histCaras, 'n');
+    acum(P.histMov, 'm');
+    acum(P.histEnergia, 'e');
+    var claves = Object.keys(porSeg);
+    if (!claves.length) {
+      var cand = null;
+      (P.momentos || []).forEach(function(mm){ if (mm.t >= vIni && mm.t <= vFin) cand = mm.t; });
+      if (cand !== null) return { t: cand, senal: 'energia', etiqueta: '🔊 Tono de voz alto', detalle: 'la IA detectó un momento fuerte en el minuto ' + fmt(cand) };
+      return null;
+    }
+    var maxE = 0, maxM = 0, maxN = 0;
+    claves.forEach(function(k){
+      var b = porSeg[k];
+      if (b.e !== undefined && b.e > maxE) maxE = b.e;
+      if (b.m !== undefined && b.m > maxM) maxM = b.m;
+      if (b.n !== undefined && b.n > maxN) maxN = b.n;
+    });
+    var W = { n: 0.45, m: 0.35, e: 0.20 };
+    var mejorK = null, mejorScore = -1, mejorPartes = null, mejorBucket = null;
+    claves.forEach(function(k){
+      var b = porSeg[k], partes = [], sumaW = 0;
+      if (b.n !== undefined && maxN > 0) { partes.push(['n', W.n * (b.n / maxN)]); sumaW += W.n; }
+      if (b.m !== undefined && maxM > 0) { partes.push(['m', W.m * (b.m / maxM)]); sumaW += W.m; }
+      if (b.e !== undefined && maxE > 0) { partes.push(['e', W.e * (b.e / maxE)]); sumaW += W.e; }
+      if (!sumaW) return;
+      var sc = 0;
+      partes.forEach(function(p){ sc += p[1]; });
+      sc = sc / sumaW;
+      if (sc > mejorScore) { mejorScore = sc; mejorK = k; mejorPartes = partes; mejorBucket = b; }
+    });
+    if (mejorK === null) return null;
+    var t = parseInt(mejorK, 10) + 0.5;
+    var dom = null, domV = -1;
+    mejorPartes.forEach(function(p){ if (p[1] > domV) { domV = p[1]; dom = p[0]; } });
+    if (dom === 'n') return { t: t, senal: 'personas', etiqueta: '👥 Más personas en escena', detalle: 'el seguimiento de personas contó ' + (mejorBucket.n || 0) + ' en escena en el minuto ' + fmt(t) };
+    if (dom === 'm') return { t: t, senal: 'movimiento', etiqueta: '🏃 Más movimiento', detalle: 'es donde más movimiento hay en la escena, minuto ' + fmt(t) };
+    return { t: t, senal: 'energia', etiqueta: '🔊 Tono de voz alto', detalle: 'la energía del audio subió más fuerte en el minuto ' + fmt(t) };
+  }
   function crearClipDesde(P, modo, segundosAtras){
     var t = P.getTime();
     if (t === null) {
@@ -2068,24 +2415,69 @@ var REGISTRO_URL = "";
     }
     var dur = segundosAtras || durSeleccionada();
     var inicio = segundosAtras ? Math.max(0, t - segundosAtras) : t;
+    // CUALQUIER tramo para atrás (corto o largo): la IA analiza
+    // el tramo y elige el mejor sitio —donde haya más personas
+    // o más movimiento, con la energía del audio— para que el
+    // clip no salga como un corte a ciegas.
+    var esLargo = !!(segundosAtras && segundosAtras > 300);
+    var notaLargo = '', mejorT = null, mejorInfo = null;
+    var minTramo = segundosAtras ? Math.round(segundosAtras / 60) : 0;
+    if (segundosAtras) {
+      var vIni = inicio, vFin = t;
+      mejorInfo = mejorMomentoEn(P, vIni, vFin);
+      if (esLargo) {
+        // Tramo largo: el clip es 1 minuto puesto en el mejor
+        // sitio del tramo, no el tramo entero a ciegas.
+        dur = Math.max(5, Math.min(60, vFin - vIni));
+        if (mejorInfo) {
+          mejorT = mejorInfo.t;
+          inicio = Math.min(Math.max(mejorInfo.t - 10, vIni), Math.max(vIni, vFin - dur));
+          notaLargo = 'Tramo pedido: ' + minTramo + ' min (' + fmt(vIni) + ' → ' + fmt(vFin) + '). La IA buscó lo mejor de ese tramo —donde hay más personas y más movimiento— y eligió el minuto ' + fmt(mejorInfo.t) + ': ' + mejorInfo.detalle + '. ';
+        } else {
+          inicio = Math.max(vIni, vFin - dur);
+          notaLargo = 'Tramo pedido: ' + minTramo + ' min (' + fmt(vIni) + ' → ' + fmt(vFin) + '). En este origen la web no puede ver los cuadros ni oír el audio para puntuar el tramo, así que el clip es el minuto más reciente del tramo; el programa de Windows sí analiza el tramo completo. ';
+        }
+      } else if (mejorInfo) {
+        // Tramo corto: el clip dura exactamente lo pedido, pero
+        // su inicio se acomoda (hasta 30 s antes del tramo) para
+        // que el mejor momento no quede cortado en el borde.
+        mejorT = mejorInfo.t;
+        inicio = Math.min(Math.max(mejorInfo.t - 10, Math.max(0, vIni - 30)), vIni);
+        notaLargo = 'La IA analizó estos ' + minTramo + ' min y acomodó el clip en su mejor sitio: ' + mejorInfo.detalle + '. ';
+      } else if (P.tipo === 'yt' || P.tipo === 'ytlive') {
+        notaLargo = 'En este origen la web no puede ver los cuadros ni oír el audio: el clip es el tramo exacto; el análisis de personas y movimiento lo hace completo el programa. ';
+      }
+    }
     var fmtSel = modo === 'En vivo' ? el('p2-fmt').value : el('p1-fmt').value;
     var calSel = modo === 'En vivo' ? el('p2-cal').value : el('p1-cal').value;
-    var mot = motivoParaClip(P, inicio, dur);
+    var mot = mejorInfo
+      ? { etiqueta: mejorInfo.etiqueta, detalle: mejorInfo.detalle }
+      : motivoParaClip(P, inicio, dur);
     var c = {
       tipo: 'clip', player: P.pref, parsed: P.parsed, motivo: mot.etiqueta,
+      cues: P.cuesSubs || null, // frases para las letras del clip (solo en esta sesión)
       titulo: 'Clip de ' + modo + ' · ' + fmt(inicio) + ' → ' + fmt(inicio + dur),
-      detalle: 'Motivo de la IA: ' + mot.etiqueta + ' — ' + mot.detalle + '. ' +
+      detalle: notaLargo + 'Motivo de la IA: ' + mot.etiqueta + ' — ' + mot.detalle + '. ' +
                'Duración ' + dur + ' s · ' + fmtSel + ' · Calidad ' + calSel + ' · Fuente: ' + P.label +
                '. Marcado aquí en la web; el corte final (con marca de agua y subtítulos) lo procesa el programa en tu computadora.'
     };
-    P.setEstado('Sacando tu clip de ' + dur + ' s desde el minuto ' + fmt(inicio) + '…', true);
+    P.setEstado(segundosAtras
+      ? (esLargo
+        ? 'Buscando lo mejor de estos ' + minTramo + ' minutos: donde hay más movimiento y personas…'
+        : 'Buscando donde hay más movimiento y personas en estos ' + minTramo + ' minutos…')
+      : 'Sacando tu clip de ' + dur + ' s desde el minuto ' + fmt(inicio) + '…', true);
     // Progreso visible: % de 1 en 1 + tiempo estimado; al llegar a
     // 100% el clip se registra y suma a las métricas del día.
     var panelId = modo === 'En vivo' ? 'proc-p2' : 'proc-p1';
     var baseMs = Math.min(12000, Math.max(1800, dur * 60));
-    mostrarProgreso(panelId, 'Sacando tu clip de ' + modo + ' (' + dur + ' s)…', baseMs, function(){
+    mostrarProgreso(panelId, esLargo
+      ? 'Buscando lo mejor de estos ' + minTramo + ' minutos y sacando tu clip…'
+      : (segundosAtras
+        ? 'Buscando el mejor sitio de estos ' + minTramo + ' minutos y sacando tu clip…'
+        : 'Sacando tu clip de ' + modo + ' (' + dur + ' s)…'), baseMs, function(){
       addClip(c);
-      P.setEstado('✅ Clip creado y guardado en Mis clips · ' + fmt(inicio) + ' → ' + fmt(inicio + dur) + ' · Motivo: ' + mot.etiqueta, false);
+      P.setEstado('✅ Clip creado y guardado en Mis clips · ' + fmt(inicio) + ' → ' + fmt(inicio + dur) + ' · Motivo: ' + mot.etiqueta +
+        (mejorT !== null ? ' · Mejor sitio del tramo: minuto ' + fmt(mejorT) : ''), false);
       if (modo === 'En vivo') {
         agregarEventoPasando('🎬 <b>Clip creado</b> · Motivo: ' + mot.etiqueta + '.', inicio);
         var vacioS = el('clips-sesion-vacio'); if (vacioS) vacioS.style.display = 'none';
@@ -2093,33 +2485,272 @@ var REGISTRO_URL = "";
         var d = document.createElement('div');
         d.className = 'mc-item';
         d.innerHTML = '<h4>' + c.titulo + '<span class="pill">DE ESTA SESIÓN</span></h4><p>' + c.detalle + '</p>' +
-          '<div class="mc-actions"><button type="button" class="btn btn-blue" data-ver="' + c.id + '">▶ Ver momento</button></div>';
+          '<div class="clip-slot"></div>' +
+          '<div class="mc-actions"><button type="button" class="btn btn-blue" data-verclip="' + c.id + '">▶ Ver aquí mismo</button></div>';
         cont.insertBefore(d, cont.firstChild);
+        // Previsualización con play dentro de la propia tarjeta:
+        // el clip se ve ahí mismo, sin saltar al visor.
+        var slot = d.querySelector('.clip-slot');
+        if (slot && c.parsed) slot.appendChild(previewDeClip(c));
       }
       showToast('Clip marcado en Mis clips 🎬 (' + fmt(inicio) + ' → ' + fmt(inicio + dur) + ')', 3200);
       avisarEspacioSi();
     });
   }
   el('p1-clip').addEventListener('click', function(){ crearClipDesde(P1, 'Cortar', 0); });
-  el('p2-clip1').addEventListener('click', function(){ crearClipDesde(P2, 'En vivo', 60); });
-  el('p2-clip2').addEventListener('click', function(){ crearClipDesde(P2, 'En vivo', 120); });
-  el('p2-clip5').addEventListener('click', function(){ crearClipDesde(P2, 'En vivo', 300); });
-  function verMomento(id){
-    var c = null;
-    misClips.forEach(function(x){ if (x.id === id) c = x; });
-    if (!c || !c.parsed) return;
-    var P = c.player === 'p2' ? P2 : P1;
-    goto(c.player === 'p2' ? 'envivo' : 'cortar');
-    var m = c.titulo.match(/· (\d+):(\d+) →/);
-    var t0 = m ? (parseInt(m[1], 10) * 60 + parseInt(m[2], 10)) : 0;
-    if (!P.parsed || JSON.stringify(P.parsed) !== JSON.stringify(c.parsed)) {
-      P.pendingSeek = t0;
-      P.cargar(c.parsed, c.detalle.split('Fuente: ')[1] || 'tu video');
-    } else {
-      P.seekTo(t0);
+  // Botones SOLO POR NÚMERO (pedido del dueño): el número son
+  // los minutos exactos para atrás que coge el clip.
+  document.querySelectorAll('.p2-num').forEach(function(b){
+    b.addEventListener('click', function(){
+      crearClipDesde(P2, 'En vivo', parseInt(b.getAttribute('data-min'), 10) * 60);
+    });
+  });
+  // ---------- El clip se ve AHÍ MISMO, en su tarjeta (regla del dueño) ----------
+  // Antes, «Ver momento» saltaba al visor principal (goto hacía
+  // scroll hasta arriba y el en vivo se movía de sitio). Ahora:
+  // el en vivo se queda viéndose TODO el tiempo — nunca se
+  // pausa, nunca se recarga — y cada tarjeta de clip lleva su
+  // previsualización con play; al darle play, el clip suena
+  // DENTRO de su tarjeta, en formato teléfono (vertical 9:16,
+  // paradito, más estrecho, no ancho), sin mover la página.
+  // Mientras el clip suena, a los visores principales solo se
+  // les baja el sonido para los oídos del usuario (siguen
+  // corriendo, y la IA sigue escuchando la señal); al terminar
+  // o pausar el clip, el sonido de los visores vuelve solo.
+  function tramoDeClip(c){
+    var m = (c.titulo || '').match(/· (\d+):(\d+) → (\d+):(\d+)/);
+    if (!m) return { t0: 0, t1: 30 };
+    return { t0: parseInt(m[1], 10) * 60 + parseInt(m[2], 10),
+             t1: parseInt(m[3], 10) * 60 + parseInt(m[4], 10) };
+  }
+  function clipPorId(id){
+    var f = null;
+    misClips.forEach(function(x){ if (x.id === id) f = x; });
+    return f;
+  }
+  var clipActivo = null; // { id, wrap, btn }
+  var clipLetras = null; // { video, track, overlay } del clip que suena en su tarjeta
+  var silencioPrevio = null;
+  function pintarLetrasClip(){
+    if (!clipLetras) return;
+    if (!clipActivo) { clipLetras = null; return; }
+    var prefs = letrasPrefs();
+    if (!prefs.on) { clipLetras.overlay.style.display = 'none'; return; }
+    pintarKaraokeEn(clipLetras.overlay, clipLetras.cues, clipLetras.video.currentTime, prefs, 0.8);
+  }
+  function silenciarVisores(){
+    if (silencioPrevio) return;
+    silencioPrevio = {};
+    [P1, P2].forEach(function(P){
+      var st = {};
+      try {
+        if (P.tipo === 'file' && P.video) {
+          if (P.gainNode) { st.gain = P.gainNode.gain.value; P.gainNode.gain.value = 0; }
+          st.muted = P.video.muted; st.vol = P.video.volume;
+          P.video.muted = true; P.video.volume = 0;
+        } else if (P.tipo === 'yt' || P.tipo === 'ytlive') {
+          if (P.ytListo && P.yt && P.yt.mute) { st.ytMuted = P.yt.isMuted(); P.yt.mute(); }
+          else if (P.iframe && P.iframe.contentWindow) {
+            P.iframe.contentWindow.postMessage('{"event":"command","func":"mute","args":""}', '*');
+            st.post = true;
+          }
+        }
+      } catch (e) {}
+      silencioPrevio[P.pref] = st;
+    });
+    var note = document.querySelector('[data-muted-note]');
+    if (note && vistaActual === 'envivo') note.classList.add('show');
+  }
+  function restaurarVisores(){
+    if (!silencioPrevio) return;
+    var previo = silencioPrevio;
+    silencioPrevio = null;
+    [P1, P2].forEach(function(P){
+      var st = previo[P.pref]; if (!st) return;
+      try {
+        if (P.tipo === 'file' && P.video) {
+          if (P.gainNode && st.gain !== undefined) P.gainNode.gain.value = st.gain;
+          if (st.muted !== undefined) P.video.muted = st.muted;
+          if (st.vol !== undefined) P.video.volume = st.vol;
+        } else if (P.tipo === 'yt' || P.tipo === 'ytlive') {
+          if (P.ytListo && P.yt && P.yt.unMute) { if (!st.ytMuted) P.yt.unMute(); }
+          else if (P.iframe && P.iframe.contentWindow) {
+            P.iframe.contentWindow.postMessage('{"event":"command","func":"unMute","args":""}', '*');
+          }
+        }
+      } catch (e) {}
+    });
+    var note = document.querySelector('[data-muted-note]');
+    if (note) note.classList.remove('show');
+  }
+  function cerrarClipActivo(reponerPoster){
+    if (!clipActivo) return;
+    var sy = window.scrollY;
+    var a = clipActivo;
+    clipActivo = null;
+    clipLetras = null;
+    restaurarVisores();
+    if (a.btn && a.btn.isConnected) a.btn.textContent = '▶ Ver aquí mismo';
+    if (reponerPoster && a.wrap && a.wrap.isConnected) {
+      var c = clipPorId(a.id);
+      a.wrap.innerHTML = '';
+      if (c && c.parsed) a.wrap.appendChild(posterDeClip(c));
     }
-    P.play();
-    showToast('Viendo el momento ' + fmt(t0) + ' ▶');
+    // La página NO se mueve de donde está: si el navegador
+    // ajustó el scroll al cambiar el tamaño de la tarjeta,
+    // se deja exactamente como estaba.
+    if (window.scrollY !== sy) window.scrollTo(0, sy);
+    requestAnimationFrame(function(){ window.scrollTo(0, sy); });
+  }
+  function posterDeClip(c){
+    var tr = tramoDeClip(c);
+    var box = document.createElement('div');
+    box.className = 'clip-poster';
+    var p = c.parsed || {};
+    if (p.kind === 'yt') {
+      var img = document.createElement('img');
+      img.src = 'https://i.ytimg.com/vi/' + p.id + '/hqdefault.jpg';
+      img.alt = 'Previsualización del clip';
+      img.loading = 'lazy';
+      img.addEventListener('error', function(){ img.style.display = 'none'; });
+      box.appendChild(img);
+    } else if (p.kind === 'blob' || p.kind === 'file') {
+      var v = document.createElement('video');
+      v.muted = true; v.playsInline = true; v.preload = 'auto';
+      v.src = p.url + '#t=' + tr.t0;
+      v.addEventListener('canplay', function(){ try { v.pause(); } catch (e) {} });
+      box.appendChild(v);
+    } else if (p.kind === 'ytlive') {
+      var lv = document.createElement('div');
+      lv.className = 'clip-live-tag';
+      lv.textContent = '🔴 DEL EN VIVO';
+      box.appendChild(lv);
+    }
+    var play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'clip-play';
+    play.setAttribute('aria-label', 'Ver el clip aquí mismo');
+    play.textContent = '▶';
+    play.addEventListener('click', function(){
+      var wrap = box.parentElement;
+      if (wrap) abrirClipEnTarjeta(c, wrap);
+    });
+    box.appendChild(play);
+    var dur = document.createElement('span');
+    dur.className = 'clip-dur';
+    dur.textContent = fmt(tr.t0) + ' → ' + fmt(tr.t1);
+    box.appendChild(dur);
+    return box;
+  }
+  function previewDeClip(c){
+    var wrap = document.createElement('div');
+    wrap.className = 'clip-prev';
+    wrap.appendChild(posterDeClip(c));
+    return wrap;
+  }
+  function abrirClipEnTarjeta(c, wrap){
+    if (!wrap || !c.parsed) return;
+    var sy = window.scrollY;
+    cerrarClipActivo(true);
+    var tr = tramoDeClip(c);
+    var p = c.parsed;
+    wrap.innerHTML = '';
+    var stage = document.createElement('div');
+    stage.className = 'clip-stage';
+    var nota = document.createElement('div');
+    nota.className = 'clip-nota';
+    if (p.kind === 'yt' || p.kind === 'ytlive') {
+      // Honesto: el embed de YouTube no deja oír su audio en
+      // la web — aquí no se inventan letras.
+      nota.textContent = 'Este origen (YouTube) no deja oír su audio en la web: aquí no salen las letras. Las letras completas de este clip las pone el programa de Windows (Whisper).';
+      var fid = 'clipframe-' + c.id + '-' + Date.now();
+      var ifr = document.createElement('iframe');
+      ifr.id = fid;
+      ifr.src = p.kind === 'yt'
+        ? 'https://www.youtube-nocookie.com/embed/' + p.id + '?start=' + tr.t0 + '&end=' + tr.t1 + '&autoplay=1&enablejsapi=1&rel=0&playsinline=1'
+        : 'https://www.youtube-nocookie.com/embed/live_stream?channel=' + p.channel + '&autoplay=1&enablejsapi=1&rel=0&playsinline=1';
+      ifr.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
+      ifr.setAttribute('allowfullscreen', '');
+      ifr.title = 'Clip';
+      stage.appendChild(ifr);
+      silenciarVisores();
+      conYtApi(function(){
+        try {
+          new YT.Player(fid, { events: {
+            onStateChange: function(ev){
+              if (!clipActivo || clipActivo.id !== c.id) return;
+              if (ev.data === 1) silenciarVisores();
+              else if (ev.data === 2) restaurarVisores();
+              else if (ev.data === 0) cerrarClipActivo(true);
+            }
+          }});
+        } catch (e) {}
+      });
+    } else if (p.kind === 'blob' || p.kind === 'file') {
+      var v = document.createElement('video');
+      v.src = p.url;
+      v.controls = true; v.autoplay = true; v.playsInline = true;
+      // Letras karaoke del clip: salen de la pista de
+      // subtítulos del propio archivo, si la trae.
+      var overlay = document.createElement('div');
+      overlay.className = 'letras-overlay';
+      overlay.style.display = 'none';
+      stage.appendChild(overlay);
+      v.addEventListener('loadedmetadata', function(){
+        try { v.currentTime = tr.t0; } catch (e) {}
+        // Frases para las letras: las del clip (del .srt/.vtt
+        // subido), las del visor de origen, o la pista
+        // incrustada si el navegador la expone.
+        var srcP = c.player === 'p2' ? P2 : P1;
+        var cues = c.cues || (srcP ? srcP.cuesSubs : null);
+        if (!cues && srcP && srcP.pistaSubs && srcP.pistaSubs.cues && srcP.pistaSubs.cues.length) cues = snapshotCues(srcP.pistaSubs);
+        if (!cues) {
+          var trk = pistaDeSubs(v);
+          if (trk && trk.cues && trk.cues.length) cues = snapshotCues(trk);
+        }
+        if (cues && cues.length) {
+          clipLetras = { video: v, cues: cues, overlay: overlay };
+        } else {
+          nota.textContent = 'Este clip no tiene letras en la web: el video no trae pista que el navegador deje leer ni se subió su .srt/.vtt. Las letras completas las pone el programa de Windows (Whisper).';
+        }
+      });
+      v.addEventListener('timeupdate', function(){
+        if (v.currentTime >= tr.t1) { try { v.pause(); } catch (e) {} cerrarClipActivo(true); }
+      });
+      v.addEventListener('play', function(){ silenciarVisores(); });
+      v.addEventListener('pause', function(){ if (clipActivo && clipActivo.id === c.id) restaurarVisores(); });
+      v.addEventListener('ended', function(){ cerrarClipActivo(true); });
+      stage.appendChild(v);
+    } else {
+      return;
+    }
+    wrap.appendChild(stage);
+    wrap.appendChild(nota);
+    var cerrar = document.createElement('button');
+    cerrar.type = 'button';
+    cerrar.className = 'btn btn-ghost clip-cerrar';
+    cerrar.textContent = '✖ Cerrar el clip';
+    cerrar.addEventListener('click', function(){ cerrarClipActivo(true); });
+    wrap.appendChild(cerrar);
+    var card = wrap.closest ? wrap.closest('.mc-item') : null;
+    var btn = card ? card.querySelector('[data-verclip]') : null;
+    clipActivo = { id: c.id, wrap: wrap, btn: btn };
+    if (btn) btn.textContent = '✖ Cerrar el clip';
+    showToast('Viendo el clip aquí mismo 📱 El en vivo sigue corriendo.', 3000);
+    // La página NO salta: se deja el scroll exactamente donde
+    // estaba antes de abrir el clip en su tarjeta.
+    if (window.scrollY !== sy) window.scrollTo(0, sy);
+    requestAnimationFrame(function(){ window.scrollTo(0, sy); });
+    setTimeout(function(){ window.scrollTo(0, sy); }, 90);
+  }
+  function toggleClipTarjeta(btn){
+    var id = parseInt(btn.getAttribute('data-verclip'), 10);
+    var c = clipPorId(id);
+    var card = btn.closest ? btn.closest('.mc-item') : null;
+    var wrap = card ? card.querySelector('.clip-prev') : null;
+    if (!c || !wrap) return;
+    if (clipActivo && clipActivo.id === id && clipActivo.wrap === wrap) { cerrarClipActivo(true); return; }
+    abrirClipEnTarjeta(c, wrap);
   }
   // ---------- Previsualizaciones de Gamer / Podcast / Caricatura ----------
   function mediaParaPreview(contenedor, conFiltro){
@@ -2345,6 +2976,7 @@ var REGISTRO_URL = "";
   function sbPintar(){
     var prev = el('sb-prev');
     prev.style.fontSize = el('sb-size').value + 'px';
+    prev.style.fontFamily = el('sb-fuente').value;
     if (!el('sb-on').checked) {
       prev.style.color = '#5f74a8';
       prev.textContent = 'Subtítulos desactivados';
@@ -2352,9 +2984,11 @@ var REGISTRO_URL = "";
     }
     var anim = el('sb-anim').value;
     if (anim === 'palabra') {
+      // Karaoke: la palabra que va sonando se pinta del
+      // color de resaltado elegido por el dueño.
       prev.style.color = el('sb-color').value;
       prev.innerHTML = SB_FRASE.map(function(w, i){
-        return i === sbIdx ? '<b>' + w + '</b>' : w;
+        return i === sbIdx ? '<b style="color:' + el('sb-resalte').value + '">' + w + '</b>' : w;
       }).join(' ');
     } else if (anim === 'color') {
       prev.style.color = SB_COLORES[sbIdx % SB_COLORES.length];
@@ -2370,15 +3004,19 @@ var REGISTRO_URL = "";
     if (el('sb-on').checked && anim !== 'completo') {
       sbTimer = setInterval(function(){ sbIdx = (sbIdx + 1) % SB_FRASE.length; sbPintar(); }, 650);
     }
-    try { localStorage.setItem('cc_sb', JSON.stringify({ on: el('sb-on').checked, anim: anim, size: el('sb-size').value, color: el('sb-color').value })); } catch (e) {}
+    try { localStorage.setItem('cc_sb', JSON.stringify({ on: el('sb-on').checked, anim: anim, size: el('sb-size').value, color: el('sb-color').value, resalte: el('sb-resalte').value, fuente: el('sb-fuente').value })); } catch (e) {}
   }
-  ['sb-on', 'sb-anim', 'sb-size', 'sb-color'].forEach(function(id){
+  ['sb-on', 'sb-anim', 'sb-size', 'sb-color', 'sb-resalte', 'sb-fuente'].forEach(function(id){
     el(id).addEventListener('change', sbStart);
   });
   (function(){
     try {
       var s = JSON.parse(localStorage.getItem('cc_sb') || 'null');
-      if (s) { el('sb-on').checked = !!s.on; el('sb-anim').value = s.anim; el('sb-size').value = s.size; el('sb-color').value = s.color; }
+      if (s) {
+        el('sb-on').checked = !!s.on; el('sb-anim').value = s.anim; el('sb-size').value = s.size; el('sb-color').value = s.color;
+        if (s.resalte) el('sb-resalte').value = s.resalte;
+        if (s.fuente) el('sb-fuente').value = s.fuente;
+      }
     } catch (e) {}
     sbPintar();
   })();
@@ -2629,8 +3267,8 @@ var REGISTRO_URL = "";
     if (!t.closest) return;
     var g = t.closest('[data-goto]');
     if (g) { goto(g.getAttribute('data-goto')); return; }
-    var ver = t.closest('[data-ver]');
-    if (ver) { verMomento(parseInt(ver.getAttribute('data-ver'), 10)); return; }
+    var ver = t.closest('[data-verclip]');
+    if (ver) { toggleClipTarjeta(ver); return; }
     var del = t.closest('[data-del]');
     if (del) {
       var id = parseInt(del.getAttribute('data-del'), 10);
