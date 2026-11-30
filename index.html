@@ -214,6 +214,11 @@
   .hs-item{padding:10px 0;border-top:1px solid var(--line);font-size:15px;line-height:1.5}
   .hs-item:first-of-type{border-top:0}
   .hs-item small{color:#7f8fb8;font-weight:700}
+  /* Panel del dueño: filas del registro de actividad */
+  .pn-item{padding:10px 0;border-top:1px solid var(--line);font-size:15px;line-height:1.5}
+  .pn-item:first-of-type{border-top:0}
+  .pn-item small{color:#7f8fb8;font-weight:700}
+  .pn-item .pn-quien{color:var(--celeste2);font-weight:800}
   /* Update: registro de cambios */
   .up-item{padding:11px 0;border-top:1px solid var(--line);font-size:15.5px;line-height:1.6}
   .up-item:first-of-type{border-top:0}
@@ -291,6 +296,7 @@
       <button type="button" class="ni" data-view="patrocinios">🤝 Patrocinios</button>
       <button type="button" class="ni" data-view="config">⚙ Configuración</button>
       <button type="button" class="ni" data-view="update" id="nav-update" style="display:none">🔄 Update</button>
+      <button type="button" class="ni" data-view="panel" id="nav-panel" style="display:none">👑 Panel del dueño</button>
     </nav>
     <div class="license"><b>LICENCIA</b><br><span id="lic-estado">Sin activar</span><br><small id="lic-clave">Clave: ______</small><div class="bar"><i></i></div></div>
   </aside>
@@ -1033,6 +1039,7 @@
       <h3>🔄 Update · cambios de esta página</h3>
       <div class="opts">Registro de lo que se le ha hecho a la página web de ChipeoClip. Solo tú lo ves, como dueño.</div>
       <div style="margin-top:8px">
+        <div class="up-item"><b>Panel del dueño</b> — apartado nuevo, visible solo con tu licencia de dueño: la página ahora anota su actividad (apartados abiertos, clips creados con su motivo y su tramo, videos y en vivos cargados, licencias activadas con su tipo — nunca la llave completa) en el registro de cada navegador, y el panel la muestra en orden con su hora y sus contadores. Hoy se ve la actividad de cada navegador en su aparato; el panel ya está listo para leer también el cuaderno central de todos los usuarios en cuanto se conecte con tu cuenta.</div>
         <div class="up-item"><b>Tope de Mis clips según tu licencia</b> — los clips guardados en cada aparato ahora dependen del tipo de licencia activa en ese navegador: usuario (o sin licencia) 10, administrador 50, dueño 100. Al activar una licencia mayor el tope crece al momento; si el tope baja y sobran fichas, se recortan las más viejas con el aviso de siempre. El contador de Mis clips muestra el número que te toca.</div>
         <div class="up-item"><b>Menú completo a la vista, insignia discreta, estado en vivo y motivos</b> — en el teléfono el menú completo (los 17 apartados y la Licencia) se despliega con el botón de tres punticos ⋯ de arriba, sin deslizar para los lados; fuera los clips de ejemplo: una tarjeta de clip aparece solo cuando se saca un clip de verdad; la insignia «EN VIVO» quedó pequeña en la esquina y se esconde sola al reproducir; el área de estado sobre cada visor dice qué está haciendo la página (analizando, buscando momentos, momento detectado, clip creado); cada clip lleva su motivo con las categorías del dueño (tono de voz alto, discusión, momento alegre, momento muy triste, momento interesante), detectadas con la energía del audio y lo que se habla; y Mis clips ahora guarda las fichas en el aparato: tope de 100 (sin tope por hora; al pasar, se borra el más viejo con aviso) y duración de 30 días con limpieza automática.</div>
         <div class="up-item"><b>Menú arriba y métricas reales</b> — en el teléfono el menú va arriba y fijo; la gráfica de actividad y la dona de Carga del día cuentan los clips reales de cada día (arrancan en cero, el pico es el total del día) y los procesos muestran su porcentaje de 1 en 1 con el tiempo estimado que falta.</div>
@@ -1049,6 +1056,31 @@
     <div class="card" id="update-bloqueado">
       <h3>🔒 Apartado solo para el dueño</h3>
       <div class="opts">El registro de cambios de la página lo ve únicamente el dueño, con su licencia de dueño activa en esta página (apartado ⚙ Configuración). Una licencia de cliente no incluye este apartado.</div>
+    </div>
+    </section>
+
+    <!-- ================= VISTA: PANEL DEL DUEÑO (SOLO EL DUEÑO) =================
+         Este apartado NO es público: solo aparece en el menú cuando
+         la licencia activa en la página es la de dueño. Muestra el
+         registro de actividad de la página: qué apartados se abren,
+         qué clips se sacan, qué licencia se activa y cuándo. -->
+    <section class="view" id="view-panel">
+    <div class="card" id="panel-dueno" style="display:none">
+      <h3>👑 Panel del dueño · actividad de la página</h3>
+      <div class="opts">Aquí ves lo que se hace en la página, en orden, lo más nuevo primero: quién (el tipo de licencia de ese navegador), qué hizo, en qué apartado y cuándo.</div>
+      <div class="tnote" style="margin-top:10px">👀 <b>Lo que se ve hoy:</b> la actividad de <b>ESTE navegador</b> en este aparato — su registro propio, que guarda hasta 200 acciones. Para ver la de <b>TODOS</b> los usuarios en un solo panel falta conectar el <b>cuaderno central</b> (un paso con tu cuenta, gratis), y este panel ya está listo para leerlo en cuanto se conecte.</div>
+      <div class="stats" style="margin-top:14px">
+        <div class="stat"><div class="k">ACCIONES REGISTRADAS</div><div class="n" id="pn-total">0</div><div class="d">En este navegador</div></div>
+        <div class="stat"><div class="k">CLIPS CREADOS</div><div class="n" id="pn-clips">0</div><div class="d">Marcados en la página</div></div>
+        <div class="stat"><div class="k">APARTADOS MÁS USADOS</div><div class="n" id="pn-top" style="font-size:19px;line-height:1.35">—</div><div class="d">Según el registro</div></div>
+      </div>
+      <button type="button" class="bigbtn" id="pn-actualizar">🔄 Actualizar el panel</button>
+      <div id="pn-vacio" class="opts" style="margin-top:12px">Todavía no hay actividad registrada en este navegador. Abre apartados, carga un video o saca un clip, y aquí sale anotado con su hora.</div>
+      <div id="pn-lista" style="margin-top:6px"></div>
+    </div>
+    <div class="card" id="panel-bloqueado">
+      <h3>🔒 Apartado solo para el dueño</h3>
+      <div class="opts">El Panel del dueño lo ve únicamente el dueño, con su licencia de dueño activa en esta página (apartado ⚙ Configuración). Ahí se ve la actividad que la página registra: apartados abiertos, clips creados con su motivo, videos cargados y licencias activadas, todo con su hora.</div>
     </div>
     </section>
   </main>
@@ -1427,6 +1459,18 @@ var REGISTRO_PAGOS = {
 // burbujita avisa que falta configurarlo; NO se inventa número.
 var NUMERO_WHATSAPP_SOPORTE = "";
 
+// >>> CUADERNO CENTRAL DE ACTIVIDAD (Panel del dueño) <<<
+// REGISTRO_URL queda VACÍA por ahora, a propósito: la actividad
+// de la página se guarda en el registro propio de cada
+// navegador (localStorage) y el Panel del dueño la muestra
+// desde ahí. Cuando el dueño conecte su cuaderno central (un
+// servicio con SU cuenta, gratis), aquí se pega su URL: desde
+// ese momento la página envía cada acción también a esa URL
+// (POST) y el Panel del dueño la lee de ahí (GET), para ver la
+// actividad de TODOS los usuarios en un solo sitio. NO se
+// inventa ninguna URL: sin URL, todo sigue local.
+var REGISTRO_URL = "";
+
 (function(){
   'use strict';
   function el(id){ return document.getElementById(id); }
@@ -1535,7 +1579,8 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     clientes: ['👥 Clientes', 'Solo para el dueño.'],
     patrocinios: ['🤝 Patrocinios', 'Los espacios de tus patrocinadores, con su animación.'],
     config: ['⚙ Configuración', 'Tus valores por defecto y tu licencia.'],
-    update: ['🔄 Update', 'Los cambios de esta página. Solo para el dueño.']
+    update: ['🔄 Update', 'Los cambios de esta página. Solo para el dueño.'],
+    panel: ['👑 Panel del dueño', 'La actividad que registra esta página. Solo para el dueño.']
   };
   var vistaActual = 'cortar';
   function goto(view){
@@ -1555,6 +1600,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     if (asC) asC.classList.remove('menu-abierto');
     var bp = el('btn-puntos'); if (bp) bp.setAttribute('aria-expanded', 'false');
     if (view === 'subtitulos') sbStart(); else sbStop();
+    regActividad('apartado', 'Apartado abierto: ' + (TITLES[view] ? TITLES[view][0] : view), view);
   }
   // ---------- Botón ⋯ (tres punticos): despliega todo el menú ----------
   var btnPuntos = el('btn-puntos');
@@ -1771,6 +1817,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
       fuenteActual = { parsed: parsed, label: label };
       refrescarPreviews();
       logHist('Video cargado en el visor de ' + nombreVista + ': ' + label);
+      regActividad('video', (nombreVista === 'En vivo' ? 'En vivo cargado' : 'Video cargado') + ' en ' + nombreVista + ': ' + label, nombreVista === 'En vivo' ? 'envivo' : 'cortar');
     };
     if (P.playBtn) P.playBtn.addEventListener('click', function(){ P.playing ? P.pause() : P.play(); });
     if (P.b30) P.b30.addEventListener('click', function(){ var t = P.getTime(); if (t !== null) P.seekTo(Math.max(0, t - 30)); });
@@ -1969,6 +2016,11 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     mcGuardar();
     renderMisClips();
     logHist(c.titulo + ' — ' + c.detalle);
+    if (c.tipo === 'clip') {
+      regActividad('clip', c.titulo + (c.motivo ? ' · Motivo: ' + c.motivo : ''), c.player === 'p2' ? 'envivo' : 'cortar');
+    } else {
+      regActividad('trabajo', 'Trabajo registrado: ' + c.titulo + ' — ' + c.detalle, vistaActual);
+    }
     // Métricas reales del día: cada clip creado en la página suma
     // al conteo de hoy (gráfica, pico y dona se actualizan solos).
     if (c.tipo === 'clip' && window.CC_METRICAS) CC_METRICAS.registrarClip();
@@ -2389,6 +2441,116 @@ var NUMERO_WHATSAPP_SOPORTE = "";
       showToast('Valores por defecto guardados ✅');
     });
   });
+  // ---------- Registro de actividad y Panel del dueño ----------
+  // Cada acción importante de la página deja una anotación con
+  // fecha y hora: apartado abierto, clip creado (apartado,
+  // motivo y tramo), licencia activada (SOLO el tipo y los
+  // últimos 4 caracteres de la llave — la llave completa nunca
+  // se guarda en el registro) y video/en vivo cargado.
+  // Las anotaciones viven en localStorage de ESTE navegador
+  // (cc_registro_v1, tope 200, lo más nuevo primero): es el
+  // registro propio de este aparato. Y si la constante
+  // REGISTRO_URL (arriba, junto a la configuración) tiene una
+  // URL, cada anotación se envía también ahí con un POST
+  // sencillo — sin bloquear la página si falla — y el Panel
+  // del dueño intenta leer también de ahí (GET), para cuando
+  // el cuaderno central de todos los usuarios esté conectado.
+  var REG_KEY = 'cc_registro_v1', REG_MAX = 200;
+  function regLeer(){
+    var ev = [];
+    try { ev = JSON.parse(localStorage.getItem(REG_KEY) || '[]'); } catch (e) { ev = []; }
+    return Array.isArray(ev) ? ev : [];
+  }
+  function regQuien(){
+    var t = mcTipoLicencia();
+    if (t === 'dueno') return 'dueño';
+    if (t === 'admin') return 'administrador';
+    if (t === 'usuario') return 'usuario';
+    return 'sin licencia';
+  }
+  function regActividad(tipo, detalle, apartado){
+    var ev = { ts: Date.now(), quien: regQuien(), tipo: tipo,
+               detalle: detalle || '', apartado: apartado || vistaActual || '' };
+    try {
+      var lista = regLeer();
+      lista.unshift(ev);
+      if (lista.length > REG_MAX) lista.length = REG_MAX;
+      localStorage.setItem(REG_KEY, JSON.stringify(lista));
+    } catch (e) {}
+    if (REGISTRO_URL) {
+      try {
+        fetch(REGISTRO_URL, { method: 'POST', keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(ev) }).catch(function(){});
+      } catch (e) { /* el envío al cuaderno central nunca bloquea la página */ }
+    }
+    if (vistaActual === 'panel') renderPanel();
+  }
+  function regFechaTxt(ts){
+    var d = new Date(ts);
+    return d.toLocaleDateString() + ' · ' + d.toLocaleTimeString();
+  }
+  var pnRemotos = null, pnRemotosCargando = false;
+  function pnCargarRemotos(){
+    if (!REGISTRO_URL || pnRemotos !== null || pnRemotosCargando) return;
+    pnRemotosCargando = true;
+    try {
+      fetch(REGISTRO_URL, { method: 'GET' }).then(function(r){
+        return r.ok ? r.json() : null;
+      }).then(function(datos){
+        pnRemotosCargando = false;
+        pnRemotos = Array.isArray(datos) ? datos : [];
+        if (vistaActual === 'panel') renderPanel();
+      }).catch(function(){ pnRemotosCargando = false; pnRemotos = []; });
+    } catch (e) { pnRemotosCargando = false; pnRemotos = []; }
+  }
+  function renderPanel(){
+    var lista = el('pn-lista'); if (!lista) return;
+    pnCargarRemotos();
+    var eventos = regLeer().slice();
+    if (pnRemotos && pnRemotos.length) {
+      var vistos = {};
+      eventos.forEach(function(ev){ vistos[ev.ts + '|' + ev.tipo + '|' + ev.detalle] = true; });
+      pnRemotos.forEach(function(ev){
+        if (ev && ev.ts && !vistos[ev.ts + '|' + ev.tipo + '|' + ev.detalle]) eventos.push(ev);
+      });
+      eventos.sort(function(a, b){ return b.ts - a.ts; });
+    }
+    var nClips = 0, porApartado = {};
+    eventos.forEach(function(ev){
+      if (ev.tipo === 'clip') nClips++;
+      if (ev.tipo === 'apartado' && ev.apartado) porApartado[ev.apartado] = (porApartado[ev.apartado] || 0) + 1;
+    });
+    var tot = el('pn-total'); if (tot) tot.textContent = eventos.length;
+    var nc = el('pn-clips'); if (nc) nc.textContent = nClips;
+    var top = Object.keys(porApartado).sort(function(a, b){ return porApartado[b] - porApartado[a]; }).slice(0, 3)
+      .map(function(k){ return (TITLES[k] ? TITLES[k][0] : k) + ' (' + porApartado[k] + ')'; });
+    var topEl = el('pn-top'); if (topEl) topEl.textContent = top.length ? top.join(' · ') : '—';
+    var vacio = el('pn-vacio'); if (vacio) vacio.style.display = eventos.length ? 'none' : 'block';
+    var ICONOS = { apartado: '🧭', clip: '🎬', licencia: '🔑', video: '📺', pagina: '👋', trabajo: '🛠' };
+    lista.innerHTML = '';
+    eventos.forEach(function(ev){
+      var d = document.createElement('div');
+      d.className = 'pn-item';
+      var cab = document.createElement('div');
+      var q = document.createElement('span');
+      q.className = 'pn-quien';
+      q.textContent = (ICONOS[ev.tipo] || '•') + ' ' + (ev.quien || 'sin licencia');
+      var f = document.createElement('small');
+      f.textContent = ' · ' + regFechaTxt(ev.ts);
+      cab.appendChild(q); cab.appendChild(f);
+      var det = document.createElement('div');
+      det.textContent = ev.detalle || '';
+      d.appendChild(cab); d.appendChild(det);
+      lista.appendChild(d);
+    });
+  }
+  var pnBtnAct = el('pn-actualizar');
+  if (pnBtnAct) pnBtnAct.addEventListener('click', function(){
+    pnRemotos = null; // si hay cuaderno central, se vuelve a leer
+    renderPanel();
+    showToast('Panel actualizado 👑');
+  });
   // ---------- Licencia activa en la página y Update del dueño ----------
   function licenciaGuardada(){ try { return (localStorage.getItem('cc_lic') || '').toUpperCase(); } catch (e) { return ''; } }
   function esDueno(){
@@ -2416,6 +2578,10 @@ var NUMERO_WHATSAPP_SOPORTE = "";
     el('update-dueno').style.display = esDueno() ? '' : 'none';
     el('update-bloqueado').style.display = esDueno() ? 'none' : '';
     if (vistaActual === 'update' && !esDueno()) { /* la vista muestra el candado */ }
+    el('nav-panel').style.display = esDueno() ? '' : 'none';
+    el('panel-dueno').style.display = esDueno() ? '' : 'none';
+    el('panel-bloqueado').style.display = esDueno() ? 'none' : '';
+    if (esDueno()) renderPanel();
     mcAplicarTope(); // el tope de Mis clips sigue a la licencia activa
     if (window.CC_METRICAS) CC_METRICAS.render();
   }
@@ -2427,6 +2593,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
       return;
     }
     try { localStorage.setItem('cc_lic', k); } catch (e) {}
+    regActividad('licencia', 'Licencia activada: tipo ' + (p[1].indexOf('DUENO') === 0 ? 'dueño' : (p[1].indexOf('ADMIN') === 0 ? 'administrador' : 'usuario')) + ' · la llave termina en ••' + k.slice(-4), 'config');
     var n = el('cf-lic-estado');
     if (esDueno()) {
       n.textContent = '👑 Licencia de DUEÑO activa en esta página. El apartado 🔄 Update ya está desbloqueado en el menú.';
@@ -2489,6 +2656,7 @@ var NUMERO_WHATSAPP_SOPORTE = "";
   mcCargarGuardados();
   renderMisClips();
   logHist('Página abierta. Licencia en esta página: ' + (esDueno() ? 'dueño activa' : (licenciaGuardada() ? 'activa' : 'sin activar')) + '.');
+  regActividad('pagina', 'Página abierta', 'cortar');
 })();
 </script>
 </body>
