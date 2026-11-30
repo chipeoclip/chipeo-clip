@@ -203,6 +203,23 @@
   .clip-cerrar{display:block;margin:10px auto 0;width:auto;padding:9px 14px;font-size:14px}
   .pill{display:inline-block;font-size:12px;font-weight:800;border-radius:999px;padding:3px 9px;background:#1e3468;color:#bfdbfe;margin-left:6px;vertical-align:2px}
   .pill.job{background:#713f12;color:#fef9c3}
+  .pill.redes{background:#14532d;color:#bbf7d0}
+  /* MODO REDES de verdad (corrección del dueño: «ni la web lo
+     pone en modo para redes ni subiendolo»): con el formato
+     «Vertical · Redes sociales», el encuadre LLENA el cuadro
+     9:16 recortando los lados (object-fit: cover), como los
+     clips reales de redes. Antes el <video> iba con contain:
+     el cuadro horizontal quedaba flotando en la caja alta con
+     barras negras — eso NO era modo redes. El centro del
+     recorte sigue a la persona si el detector de caras de la
+     página tiene una posición reciente (--cara-x / --cara-y);
+     si no, va al centro del cuadro. En «Horizontal · YouTube»
+     no se aplica nada de esto: se ve el cuadro completo. */
+  .clip-stage.redes video{object-fit:cover;object-position:var(--cara-x,50%) var(--cara-y,38%)}
+  .clip-poster.redes{aspect-ratio:9/16;width:min(230px,72vw);margin:0 auto}
+  .clip-poster.redes img,.clip-poster.redes video{object-position:var(--cara-x,50%) var(--cara-y,38%)}
+  .screen.redes{aspect-ratio:9/16;max-width:min(330px,84vw);margin:0 auto}
+  .screen.redes .screen-media video{object-fit:cover;object-position:var(--cara-x,50%) var(--cara-y,38%)}
   /* Previsualizaciones de modos */
   .frame-prev{position:relative;border-radius:14px;overflow:hidden;background:#050a1c;aspect-ratio:16/9;margin-top:12px;border:1px solid #27407c}
   .frame-prev video,.frame-prev iframe{width:100%;height:100%;display:block;border:0;object-fit:cover}
@@ -1118,6 +1135,7 @@
       <h3>🔄 Update · cambios de esta página</h3>
       <div class="opts">Registro de lo que se le ha hecho a la página web de ChipeoClip. Solo tú lo ves, como dueño.</div>
       <div style="margin-top:8px">
+        <div class="up-item"><b>Modo redes de verdad en los archivos</b> — corrección pedida por el dueño: al subir un archivo y sacar un clip, la web NO lo ponía en modo redes: el video horizontal se veía completo flotando dentro de una caja alta, con barras. Ahora, con el formato «Vertical · Redes sociales», el encuadre LLENA el cuadro 9:16 recortando los lados — en la previsualización de la tarjeta, en el clip sonando en su tarjeta y en el visor del archivo — centrado en la persona si el detector de caras de la página tiene su posición; la tarjeta del clip lo dice con su etiqueta «📱 MODO REDES · VERTICAL». Con «Horizontal · YouTube» se sigue viendo el cuadro completo, y al cambiar el formato el visor cambia al momento y el estado lo anuncia. Ojo, como siempre: la web muestra el ENCUADRE en modo redes; el archivo final renderizado en vertical lo produce el programa en tu computadora.</div>
         <div class="up-item"><b>Logo arriba, subtítulos automáticos, clips automáticos y duración en segundos</b> — el logo oficial de ChipeoClip ya se ve en la cabecera de la página (en el teléfono, junto a los tres punticos; en la computadora, arriba del panel), incrustado en la propia página para que nunca salga roto. Fuera el botón «Subir subtítulos»: las letras ahora salen AUTOMÁTICAS — la página escucha el audio de los archivos y grabaciones que subas con un Whisper que corre en tu navegador y las escribe sola, con tu color y tu fuente de Subtítulos (el modelo se descarga una sola vez; con links de YouTube el navegador no puede oír el video y esas letras las sigue poniendo el programa). En En vivo: rótulo «minutos» en chiquito bajo los botones por número; fuera los botones ⏪ 30 s y ⏪ 5 min; selector de «Duración del clip» en segundos (15, 30, 60, 90 o los que escribas) que manda en los clips de los números y en «Crear clip desde aquí»; y el modo «🤖 Clips automáticos», activado al cargar un en vivo, que busca los momentos fuertes y saca los clips SOLO, con su estado y su contador «Clips automáticos hoy» (con YouTube el automático no puede ver el video en la web y la página lo dice claro, sin fingir).</div>
         <div class="up-item"><b>El clip se ve en su tarjeta, sin saltos</b> — las tarjetas de clip (las de este directo y las de Mis clips) ahora traen su previsualización con play, y al darle play el clip suena AHÍ MISMO, dentro de su tarjeta, en formato teléfono: vertical, paradito y estrecho. La página ya no salta arriba al visor. El en vivo se queda viéndose todo el tiempo: mientras el clip suena solo se le baja el sonido a tus oídos (la IA lo sigue escuchando) y el sonido vuelve solo cuando el clip termina, se pausa o lo cierras.</div>
         <div class="up-item"><b>Botones por número, mejor sitio y letras karaoke</b> — en En vivo los clips rápidos ahora son solo números con flecha (1, 2, 3, 4, 5, 10, 30 minutos para atrás, exactos). En cualquier tramo, corto o largo, la inteligencia lo analiza y elige su mejor sitio —donde haya más personas en escena (con seguimiento de personas) o más movimiento, junto con la energía del audio— para que el clip no salga como un corte a ciegas; en los tramos largos el clip es el mejor minuto del tramo. En la web ese análisis usa lo que el navegador deja ver y oír del video (en YouTube no deja, y la página lo dice claro). Y las letras de lo que se habla salen estilo karaoke en los clips y en el visor: en blanco, pintándose del color de resaltado que elijas (azul, amarillo, rojo…) y con la fuente que elijas, desde el apartado Subtítulos. En la web las letras salen de la pista incrustada cuando el navegador la deja leer o de la transcripción automática que la propia página hace del audio (ver la ronda de subtítulos automáticos); si el origen no deja oírlo (YouTube), la tarjeta lo dice claro y las letras completas las pone el programa (Whisper).</div>
@@ -2156,6 +2174,18 @@ var REGISTRO_URL = "";
               P.faceOk = true;
               P.histCaras.push({ t: tFoto, n: caras.length });
               if (P.histCaras.length > 800) P.histCaras.shift();
+              // Posición de la persona (centro de la cara más
+              // grande, en fracciones del cuadro): es el centro
+              // que usa el encuadre de MODO REDES para recortar
+              // el vertical sobre la persona y no a ciegas.
+              if (caras.length && bmp.width && bmp.height) {
+                var mayor = null, areaM = -1;
+                caras.forEach(function(c){
+                  var b = c.boundingBox;
+                  if (b) { var a = b.width * b.height; if (a > areaM) { areaM = a; mayor = b; } }
+                });
+                if (mayor) P.caraPos = { x: (mayor.x + mayor.width / 2) / bmp.width, y: (mayor.y + mayor.height / 2) / bmp.height, t: tFoto };
+              }
               if (bmp.close) bmp.close();
             });
           }).catch(function(){ P.faceOk = false; })
@@ -2204,7 +2234,7 @@ var REGISTRO_URL = "";
       P.parsed = parsed; P.label = label; P.yt = null; P.ytListo = false; P.playing = false; P.video = null; P.iframe = null;
       if (P.audioCtx) { try { P.audioCtx.close(); } catch (e) {} }
       P.audioCtx = null; P.analyser = null; P.gainNode = null; P.nivelBase = 0; P.ultimoAviso = 0; P.momentos = [];
-      P.histEnergia = []; P.histMov = []; P.histCaras = []; P.movPrev = null; P.caraOcupada = false;
+      P.histEnergia = []; P.histMov = []; P.histCaras = []; P.movPrev = null; P.caraOcupada = false; P.caraPos = null;
       P.pistaSubs = null;
       // Estado de la transcripción automática: cada video
       // nuevo empieza de cero (frases, avance, cola y audio).
@@ -2280,6 +2310,7 @@ var REGISTRO_URL = "";
       P.syncBadge();
       P.setEstado('✅ Video listo · Analizando… dale play y voy buscando momentos buenos mientras lo ves.', true);
       fuenteActual = { parsed: parsed, label: label };
+      aplicarModoVisor(P, false);
       refrescarPreviews();
       logHist('Video cargado en el visor de ' + nombreVista + ': ' + label);
       regActividad('video', (nombreVista === 'En vivo' ? 'En vivo cargado' : 'Video cargado') + ' en ' + nombreVista + ': ' + label, nombreVista === 'En vivo' ? 'envivo' : 'cortar');
@@ -2287,6 +2318,11 @@ var REGISTRO_URL = "";
     if (P.playBtn) P.playBtn.addEventListener('click', function(){ P.playing ? P.pause() : P.play(); });
     if (P.b30) P.b30.addEventListener('click', function(){ var t = P.getTime(); if (t !== null) P.seekTo(Math.max(0, t - 30)); });
     if (P.b5m) P.b5m.addEventListener('click', function(){ var t = P.getTime(); if (t !== null) P.seekTo(Math.max(0, t - 300)); });
+    // Al cambiar el formato, el visor cambia de encuadre al
+    // momento (vertical lleno vs. cuadro completo) y el estado
+    // lo dice: que se NOTE el cambio, no que parezca lo mismo.
+    var fmtSelVisor = el(pref + '-fmt');
+    if (fmtSelVisor) fmtSelVisor.addEventListener('change', function(){ aplicarModoVisor(P, true); });
     if (P.progWrap) P.progWrap.addEventListener('click', function(e){
       var d = P.getDur(), t = P.getTime();
       if (d === null || t === null) return;
@@ -2474,6 +2510,12 @@ var REGISTRO_URL = "";
       pill.className = 'pill' + (c.tipo === 'trabajo' ? ' job' : '');
       pill.textContent = c.tipo === 'trabajo' ? 'LO PROCESA EL PROGRAMA' : 'MARCADO EN LA WEB';
       titulo.appendChild(pill);
+      if (c.tipo === 'clip' && clipEsRedes(c)) {
+        var pillR = document.createElement('span');
+        pillR.className = 'pill redes';
+        pillR.textContent = '📱 MODO REDES · VERTICAL';
+        titulo.appendChild(pillR);
+      }
       var p = document.createElement('p');
       p.textContent = c.detalle;
       var acts = document.createElement('div');
@@ -2622,7 +2664,8 @@ var REGISTRO_URL = "";
     if (!cont) return;
     var d = document.createElement('div');
     d.className = 'mc-item';
-    d.innerHTML = '<h4>' + c.titulo + '<span class="pill">DE ESTA SESIÓN</span></h4><p>' + c.detalle + '</p>' +
+    d.innerHTML = '<h4>' + c.titulo + '<span class="pill">DE ESTA SESIÓN</span>' +
+      (clipEsRedes(c) ? '<span class="pill redes">📱 MODO REDES · VERTICAL</span>' : '') + '</h4><p>' + c.detalle + '</p>' +
       '<div class="clip-slot"></div>' +
       '<div class="mc-actions"><button type="button" class="btn btn-blue" data-verclip="' + c.id + '">▶ Ver aquí mismo</button></div>';
     cont.insertBefore(d, cont.firstChild);
@@ -2671,7 +2714,7 @@ var REGISTRO_URL = "";
       ? { etiqueta: mejorInfo.etiqueta, detalle: mejorInfo.detalle }
       : motivoParaClip(P, inicio, dur);
     var c = {
-      tipo: 'clip', player: P.pref, parsed: P.parsed, motivo: mot.etiqueta,
+      tipo: 'clip', player: P.pref, parsed: P.parsed, fmt: fmtSel, motivo: mot.etiqueta,
       cues: cuesDelPlayer(P), // frases para las letras del clip (solo en esta sesión)
       titulo: 'Clip de ' + modo + ' · ' + fmt(inicio) + ' → ' + fmt(inicio + dur),
       detalle: notaLargo + 'Motivo de la IA: ' + mot.etiqueta + ' — ' + mot.detalle + '. ' +
@@ -2768,7 +2811,7 @@ var REGISTRO_URL = "";
     autoSetEstado('Momento detectado · sacando clip…');
     P2.setEstado('🤖 Momento detectado · sacando clip automático…', true);
     var c = {
-      tipo: 'clip', player: 'p2', parsed: P2.parsed, motivo: mot.etiqueta,
+      tipo: 'clip', player: 'p2', parsed: P2.parsed, fmt: el('p2-fmt').value, motivo: mot.etiqueta,
       cues: cuesDelPlayer(P2),
       titulo: 'Clip automático de En vivo · ' + fmt(inicio) + ' → ' + fmt(inicio + dur),
       detalle: 'Lo sacó SOLO el modo automático, sin que tocaras nada. Motivo de la IA: ' + mot.etiqueta + ' — ' + mot.detalle + '. ' +
@@ -2921,10 +2964,53 @@ var REGISTRO_URL = "";
     if (window.scrollY !== sy) window.scrollTo(0, sy);
     requestAnimationFrame(function(){ window.scrollTo(0, sy); });
   }
+  // ---------- MODO REDES: encuadre vertical que LLENA el 9:16 ----------
+  // El formato elegido manda: «Vertical · Redes sociales» =
+  // encuadre vertical lleno (cover, recortando los lados);
+  // «Horizontal · YouTube» = cuadro completo, como siempre.
+  function esVerticalFmt(f){ return !f || f.indexOf('Vertical') === 0; }
+  function clipEsRedes(c){
+    if (c.fmt) return esVerticalFmt(c.fmt);
+    // Clips guardados de antes de guardar el formato: se lee
+    // del propio detalle, que siempre lo ha llevado escrito.
+    return !/Horizontal/.test(c.detalle || '');
+  }
+  // Centro del recorte: la última posición de la persona que
+  // vio el detector de caras de ESE reproductor; sin posición
+  // reciente no se toca nada y el CSS centra solo (50%).
+  function aplicarCara(elm, P){
+    if (P && P.caraPos) {
+      elm.style.setProperty('--cara-x', Math.round(P.caraPos.x * 100) + '%');
+      elm.style.setProperty('--cara-y', Math.round(P.caraPos.y * 100) + '%');
+    }
+  }
+  // El visor de un ARCHIVO se pone en modo redes (cuadro 9:16
+  // estrecho y lleno) solo si el formato elegido es el
+  // vertical; con link de YouTube o formato horizontal el
+  // visor se queda con su cuadro completo de siempre.
+  function aplicarModoVisor(P, avisar){
+    if (!P.media) return;
+    var scr = P.media.closest ? P.media.closest('.screen') : P.media.parentElement;
+    if (!scr) return;
+    var fmtEl = el(P.pref + '-fmt');
+    var vertical = esVerticalFmt(fmtEl ? fmtEl.value : '');
+    var redes = P.tipo === 'file' && vertical;
+    scr.classList.toggle('redes', redes);
+    if (redes) aplicarCara(scr, P);
+    if (avisar && P.tipo === 'file') {
+      P.setEstado(vertical
+        ? '📱 Modo redes · vertical: el encuadre llena el cuadro 9:16, recortando los lados — así se ve el clip que marques.'
+        : '🖥️ Modo horizontal · YouTube: se ve el cuadro completo, sin recorte.', false);
+    }
+  }
   function posterDeClip(c){
     var tr = tramoDeClip(c);
     var box = document.createElement('div');
     box.className = 'clip-poster';
+    // En modo redes la previsualización de la tarjeta ya nace
+    // con el encuadre vertical lleno (caja 9:16), no con la
+    // franja horizontal de antes.
+    if (clipEsRedes(c)) { box.classList.add('redes'); aplicarCara(box, c.player === 'p2' ? P2 : P1); }
     var p = c.parsed || {};
     if (p.kind === 'yt') {
       var img = document.createElement('img');
@@ -2976,6 +3062,10 @@ var REGISTRO_URL = "";
     wrap.innerHTML = '';
     var stage = document.createElement('div');
     stage.className = 'clip-stage';
+    // MODO REDES: el video LLENA el vertical (cover) centrado
+    // en la persona si el detector tiene su posición; en
+    // horizontal el video se ve completo, como siempre.
+    if (clipEsRedes(c)) { stage.classList.add('redes'); aplicarCara(stage, c.player === 'p2' ? P2 : P1); }
     var nota = document.createElement('div');
     nota.className = 'clip-nota';
     if (p.kind === 'yt' || p.kind === 'ytlive') {
