@@ -130,6 +130,8 @@
   .btn{border-radius:999px;border:1px solid var(--line);padding:11px 14px;font-weight:700;font-size:14.5px;background:#fff;color:#0a1230;width:100%}
   .btn-ghost{background:transparent;color:var(--text)}
   .btn-blue{background:var(--celeste);color:#082f49;border-color:transparent}
+  .btn-wa{background:#25d366;color:#04240f;border-color:transparent}
+  .clip-dlnote{font-size:13px;color:var(--muted2);line-height:1.5;margin-top:8px}
   .preview{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
   .pv{flex:1;min-width:200px;background:#0d1a3f;border:1px solid #27407c;border-radius:12px;padding:12px;font-size:14.5px;line-height:1.65;color:#dbe6fb}
   .pv b{color:var(--celeste2)}
@@ -1135,6 +1137,7 @@
       <h3>🔄 Update · cambios de esta página</h3>
       <div class="opts">Registro de lo que se le ha hecho a la página web de ChipeoClip. Solo tú lo ves, como dueño.</div>
       <div style="margin-top:8px">
+        <div class="up-item"><b>Botones de acción en cada clip: Descargar, Enviar y WhatsApp</b> — corrección pedida por el dueño: en las tarjetas de clip no se veía ningún botón de Descargar, Enviar o Subir. La tarjeta de «Clips de este directo» solo llevaba «Ver aquí mismo», en Mis clips faltaba Descargar, y Enviar/WhatsApp solo mostraban un aviso sin hacer nada. Ahora TODA tarjeta de clip lleva su fila de acciones visible —⬇ Descargar, 📲 Enviar a mi teléfono y 💬 WhatsApp— y cada botón hace algo real: Descargar baja el video del que salió el clip cuando es un archivo subido (el corte exacto, en archivo, lo procesa el programa) y con links de YouTube la tarjeta lo dice en una línea —«El archivo de este clip lo baja el programa de Windows»— sin fingir descargas; Enviar abre el compartir de tu teléfono con los datos del clip; WhatsApp abre su compartir con el enlace y los datos del clip listos para enviar.</div>
         <div class="up-item"><b>Modo redes de verdad en los archivos</b> — corrección pedida por el dueño: al subir un archivo y sacar un clip, la web NO lo ponía en modo redes: el video horizontal se veía completo flotando dentro de una caja alta, con barras. Ahora, con el formato «Vertical · Redes sociales», el encuadre LLENA el cuadro 9:16 recortando los lados — en la previsualización de la tarjeta, en el clip sonando en su tarjeta y en el visor del archivo — centrado en la persona si el detector de caras de la página tiene su posición; la tarjeta del clip lo dice con su etiqueta «📱 MODO REDES · VERTICAL». Con «Horizontal · YouTube» se sigue viendo el cuadro completo, y al cambiar el formato el visor cambia al momento y el estado lo anuncia. Ojo, como siempre: la web muestra el ENCUADRE en modo redes; el archivo final renderizado en vertical lo produce el programa en tu computadora.</div>
         <div class="up-item"><b>Logo arriba, subtítulos automáticos, clips automáticos y duración en segundos</b> — el logo oficial de ChipeoClip ya se ve en la cabecera de la página (en el teléfono, junto a los tres punticos; en la computadora, arriba del panel), incrustado en la propia página para que nunca salga roto. Fuera el botón «Subir subtítulos»: las letras ahora salen AUTOMÁTICAS — la página escucha el audio de los archivos y grabaciones que subas con un Whisper que corre en tu navegador y las escribe sola, con tu color y tu fuente de Subtítulos (el modelo se descarga una sola vez; con links de YouTube el navegador no puede oír el video y esas letras las sigue poniendo el programa). En En vivo: rótulo «minutos» en chiquito bajo los botones por número; fuera los botones ⏪ 30 s y ⏪ 5 min; selector de «Duración del clip» en segundos (15, 30, 60, 90 o los que escribas) que manda en los clips de los números y en «Crear clip desde aquí»; y el modo «🤖 Clips automáticos», activado al cargar un en vivo, que busca los momentos fuertes y saca los clips SOLO, con su estado y su contador «Clips automáticos hoy» (con YouTube el automático no puede ver el video en la web y la página lo dice claro, sin fingir).</div>
         <div class="up-item"><b>El clip se ve en su tarjeta, sin saltos</b> — las tarjetas de clip (las de este directo y las de Mis clips) ahora traen su previsualización con play, y al darle play el clip suena AHÍ MISMO, dentro de su tarjeta, en formato teléfono: vertical, paradito y estrecho. La página ya no salta arriba al visor. El en vivo se queda viéndose todo el tiempo: mientras el clip suena solo se le baja el sonido a tus oídos (la IA lo sigue escuchando) y el sonido vuelve solo cuando el clip termina, se pausa o lo cierras.</div>
@@ -2491,6 +2494,102 @@ var REGISTRO_URL = "";
   el('p2-dur').addEventListener('change', function(){
     el('p2-dur-custom-wrap').style.display = this.value === 'custom' ? '' : 'none';
   });
+  // ---------- Acciones de cada tarjeta de clip (pedido del dueño) ----------
+  // Queja del dueño: «no veo ningún botón de Descargar,
+  // Enviar o Subir en los clips». Causa: la tarjeta de
+  // «Clips de este directo» solo llevaba «Ver aquí mismo» y
+  // en Mis clips faltaba Descargar; además, Enviar y WhatsApp
+  // solo mostraban un aviso sin hacer nada. Ahora TODA tarjeta
+  // de clip lleva su fila de acciones VISIBLE —⬇ Descargar,
+  // 📲 Enviar a mi teléfono y 💬 WhatsApp— y cada botón hace
+  // algo REAL según el origen del clip, sin fingir:
+  // · Descargar: con un archivo subido baja el video que la
+  //   página sí tiene (el de origen; el corte exacto lo hace
+  //   el programa). Con link de YouTube la web no puede bajar
+  //   ese video: la tarjeta lo dice en una línea y el botón
+  //   lo repite al tocarlo, sin fingir una descarga.
+  // · Enviar a mi teléfono: abre el compartir del teléfono
+  //   (navigator.share) con los datos del clip; sin esa
+  //   función, copia los datos y lo dice claro.
+  // · WhatsApp: abre el compartir de WhatsApp (wa.me) con el
+  //   enlace y los datos del clip listos para enviar.
+  function textoClipParaCompartir(c){
+    var txt = '🎬 ' + (c.titulo || 'Clip de ChipeoClip');
+    if (c.motivo) txt += '\nMotivo de la IA: ' + c.motivo;
+    if (c.parsed && c.parsed.kind === 'yt') txt += '\nVideo: https://www.youtube.com/watch?v=' + c.parsed.id;
+    if (c.parsed && c.parsed.kind === 'file') txt += '\nVideo: ' + c.parsed.url;
+    return txt;
+  }
+  function accionesDeClipHTML(c, conQuitar){
+    var h = '<div class="mc-actions">';
+    if (c.tipo === 'clip' && c.parsed) h += '<button type="button" class="btn btn-blue" data-verclip="' + c.id + '">▶ Ver aquí mismo</button>';
+    if (c.tipo === 'clip') h += '<button type="button" class="btn btn-blue" data-dl="' + c.id + '">⬇ Descargar</button>';
+    h += '<button type="button" class="btn btn-blue" data-send="' + c.id + '">📲 Enviar a mi teléfono</button>';
+    h += '<button type="button" class="btn btn-wa" data-wa="' + c.id + '">💬 WhatsApp</button>';
+    if (conQuitar) h += '<button type="button" class="btn btn-ghost" data-del="' + c.id + '">✖ Quitar</button>';
+    h += '</div>';
+    if (c.tipo === 'clip' && c.parsed && (c.parsed.kind === 'yt' || c.parsed.kind === 'ytlive')) {
+      h += '<div class="clip-dlnote">⬇ El archivo de este clip lo baja el programa de Windows — la web no puede bajar videos de YouTube.</div>';
+    }
+    return h;
+  }
+  function descargarClip(c){
+    if (!c || c.tipo !== 'clip') return;
+    var p = c.parsed;
+    if (p && (p.kind === 'yt' || p.kind === 'ytlive')) {
+      showToast('El archivo de este clip lo baja el programa de Windows: la web no puede bajar videos de YouTube.', 4200);
+      return;
+    }
+    if (p && p.kind === 'file' && p.url) {
+      var aF = document.createElement('a');
+      aF.href = p.url; aF.setAttribute('download', ''); aF.target = '_blank'; aF.rel = 'noopener';
+      document.body.appendChild(aF); aF.click(); aF.remove();
+      showToast('Bajando el video de este clip ⬇ Si el navegador lo abre en vez de bajarlo, el corte en archivo lo hace el programa.', 4200);
+      return;
+    }
+    if (p && p.kind === 'blob') {
+      var f = c.fileObj || null;
+      if (!f) {
+        var P = c.player === 'p2' ? P2 : P1;
+        if (P && P.fileObj && P.parsed && P.parsed.url === p.url) f = P.fileObj;
+      }
+      if (f) {
+        var ext = (f.name && f.name.indexOf('.') > -1) ? f.name.slice(f.name.lastIndexOf('.')) : '.mp4';
+        var nombre = (c.titulo || 'clip').replace(/[\\/:*?"<>|·]/g, ' ').replace(/\s+/g, ' ').trim() + ext;
+        var aB = document.createElement('a');
+        aB.href = URL.createObjectURL(f); aB.download = nombre;
+        document.body.appendChild(aB); aB.click();
+        setTimeout(function(){ URL.revokeObjectURL(aB.href); aB.remove(); }, 4000);
+        showToast('⬇ Bajando el video del que salió este clip. El corte exacto, en archivo, lo procesa el programa.', 4200);
+        return;
+      }
+      showToast('El video de este clip ya no está en este navegador (se marcó en otra sesión o se cargó otro video). El corte en archivo lo tiene el programa.', 4600);
+      return;
+    }
+    showToast('Este clip quedó marcado sin su video en este navegador. El archivo del corte lo procesa el programa de Windows.', 4200);
+  }
+  function enviarClip(c){
+    if (!c) return;
+    var txt = textoClipParaCompartir(c);
+    if (navigator.share) {
+      navigator.share({ title: 'ChipeoClip', text: txt }).catch(function(err){
+        if (err && err.name === 'AbortError') return; // él mismo cerró el panel
+        copiarTextoClip(txt);
+      });
+      showToast('Se abrió el compartir de tu teléfono: elige dónde enviártelo (WhatsApp, Mensajes…).', 3600);
+    } else {
+      copiarTextoClip(txt);
+    }
+  }
+  function copiarTextoClip(txt){
+    function ok(){ showToast('Tu navegador no trae el compartir del teléfono: copié los datos del clip para que los pegues donde quieras.', 4400); }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, ok);
+    else ok();
+  }
+  function compartirWhatsAppClip(c){
+    if (!c) return;
+    window.open('https://wa.me/?text=' + encodeURIComponent(textoClipParaCompartir(c)), '_blank');
+  }
   function renderMisClips(){
     // Si había un clip sonando en una tarjeta, la lista se va
     // a reconstruir: se cierra sin tocar el DOM viejo y el
@@ -2518,18 +2617,12 @@ var REGISTRO_URL = "";
       }
       var p = document.createElement('p');
       p.textContent = c.detalle;
-      var acts = document.createElement('div');
-      acts.className = 'mc-actions';
-      var html = '';
-      if (c.tipo === 'clip' && c.parsed) html += '<button type="button" class="btn btn-blue" data-verclip="' + c.id + '">▶ Ver aquí mismo</button>';
-      html += '<button type="button" class="btn btn-blue" data-send>📱 Enviar a mi teléfono</button>';
-      html += '<button type="button" class="btn btn-ghost" data-wa>WhatsApp gratis</button>';
-      html += '<button type="button" class="btn btn-ghost" data-del="' + c.id + '">✖ Quitar</button>';
-      acts.innerHTML = html;
+      var frag = document.createElement('div');
+      frag.innerHTML = accionesDeClipHTML(c, true);
       d.appendChild(titulo); d.appendChild(p);
       // Previsualización con play dentro de la propia tarjeta.
       if (c.tipo === 'clip' && c.parsed) d.appendChild(previewDeClip(c));
-      d.appendChild(acts);
+      while (frag.firstChild) d.appendChild(frag.firstChild);
       lista.appendChild(d);
     });
   }
@@ -2667,7 +2760,7 @@ var REGISTRO_URL = "";
     d.innerHTML = '<h4>' + c.titulo + '<span class="pill">DE ESTA SESIÓN</span>' +
       (clipEsRedes(c) ? '<span class="pill redes">📱 MODO REDES · VERTICAL</span>' : '') + '</h4><p>' + c.detalle + '</p>' +
       '<div class="clip-slot"></div>' +
-      '<div class="mc-actions"><button type="button" class="btn btn-blue" data-verclip="' + c.id + '">▶ Ver aquí mismo</button></div>';
+      accionesDeClipHTML(c, false);
     cont.insertBefore(d, cont.firstChild);
     var slot = d.querySelector('.clip-slot');
     if (slot && c.parsed) slot.appendChild(previewDeClip(c));
@@ -2715,6 +2808,7 @@ var REGISTRO_URL = "";
       : motivoParaClip(P, inicio, dur);
     var c = {
       tipo: 'clip', player: P.pref, parsed: P.parsed, fmt: fmtSel, motivo: mot.etiqueta,
+      fileObj: P.fileObj || null, // el archivo subido, para el botón ⬇ Descargar de su tarjeta (solo en esta sesión)
       cues: cuesDelPlayer(P), // frases para las letras del clip (solo en esta sesión)
       titulo: 'Clip de ' + modo + ' · ' + fmt(inicio) + ' → ' + fmt(inicio + dur),
       detalle: notaLargo + 'Motivo de la IA: ' + mot.etiqueta + ' — ' + mot.detalle + '. ' +
@@ -2812,6 +2906,7 @@ var REGISTRO_URL = "";
     P2.setEstado('🤖 Momento detectado · sacando clip automático…', true);
     var c = {
       tipo: 'clip', player: 'p2', parsed: P2.parsed, fmt: el('p2-fmt').value, motivo: mot.etiqueta,
+      fileObj: P2.fileObj || null, // el archivo subido, para el botón ⬇ Descargar de su tarjeta (solo en esta sesión)
       cues: cuesDelPlayer(P2),
       titulo: 'Clip automático de En vivo · ' + fmt(inicio) + ' → ' + fmt(inicio + dur),
       detalle: 'Lo sacó SOLO el modo automático, sin que tocaras nada. Motivo de la IA: ' + mot.etiqueta + ' — ' + mot.detalle + '. ' +
@@ -3708,8 +3803,12 @@ var REGISTRO_URL = "";
       showToast(isPlaying ? 'Viendo el clip aquí — el en vivo sigue trabajando en silencio' : 'Clip en pausa — el en vivo sigue corriendo');
       return;
     }
-    if (t.closest('[data-send]')) { showToast('Listo: el clip va camino a tu teléfono 📱'); return; }
-    if (t.closest('[data-wa]')) { showToast('Se abre tu WhatsApp con el clip listo para enviar — gratis'); return; }
+    var dlB = t.closest('[data-dl]');
+    if (dlB) { descargarClip(clipPorId(parseInt(dlB.getAttribute('data-dl'), 10))); return; }
+    var sendB = t.closest('[data-send]');
+    if (sendB) { enviarClip(clipPorId(parseInt(sendB.getAttribute('data-send'), 10))); return; }
+    var waB = t.closest('[data-wa]');
+    if (waB) { compartirWhatsAppClip(clipPorId(parseInt(waB.getAttribute('data-wa'), 10))); return; }
   });
   mcCargarGuardados();
   renderMisClips();
