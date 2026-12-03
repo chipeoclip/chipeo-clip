@@ -4244,20 +4244,58 @@ var REGISTRO_URL = "";
     var wrap=el('vc-playerwrap');
     var ifr=document.getElementById('vc-embed');
     if(!ifr){ ifr=document.createElement('iframe'); ifr.id='vc-embed'; ifr.style.cssText='width:100%;aspect-ratio:16/9;border:0;border-radius:12px;background:#000'; ifr.setAttribute('allowfullscreen',''); wrap.insertBefore(ifr, wrap.children[1]); }
-    ifr.src='https://www.youtube.com/embed/'+yt[1]+'?enablejsapi=1&playsinline=1&rel=0';
+    ifr.src='https://www.youtube.com/embed/'+yt[1]+'?enablejsapi=1&playsinline=1&rel=0&autoplay=1&mute=1';
     video.style.display='none'; ifr.style.display='block';
     fetch('https://noembed.com/embed?url='+encodeURIComponent(url)).then(function(r){ return r.json(); }).then(function(j){ if(j && j.title) scanEstado('Video: «'+j.title+'»'+(j.author_name ? ' · '+j.author_name : '')); }).catch(function(){});
     return true;
   }
-  var ytPlayer=null, ytTicker=null, procSeg=0, cicloProc=1;
+  var ytPlayer=null, ytTicker=null, procSeg=0, cicloProc=1, ytIdActual='', siguienteCorte=60;
+  function crearTarjetaYt(c){
+    el('vc-galeria-vacio').style.display='none';
+    var card=document.createElement('div'); card.className='vc360-clip';
+    card.innerHTML='<div class="foto"><img src="https://i.ytimg.com/vi/'+ytIdActual+'/hqdefault.jpg" alt=""><span class="punt">'+c.punt+'</span></div>'+
+      '<div class="cuerpo"><h5>Clip manual · '+fmt(c.inicio)+'</h5>'+
+      '<div class="meta">'+(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+'</div>'+
+      '<span class="vc360-chip">'+leerCfg()['vc-cat']+'</span><span class="vc360-chip" data-estado-chip>Manual</span>'+
+      '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-guardar="1">💾 Guardar</button><button type="button" data-quitar="1">✖</button></div></div>';
+    card.querySelector('[data-ver]').addEventListener('click', function(){
+      if(ytPlayer && ytPlayer.seekTo){ ytPlayer.seekTo(c.inicio, true); ytPlayer.playVideo(); }
+    });
+    card.querySelector('[data-aprobar]').addEventListener('click', function(){
+      var chip=card.querySelector('[data-estado-chip]');
+      var ap=chip.textContent!=='Aprobado';
+      chip.textContent=ap?'Aprobado':'Manual';
+      this.textContent=ap?'✓ Aprobado':'✓ Aprobar';
+    });
+    card.querySelector('[data-guardar]').addEventListener('click', function(){
+      var detalle=(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+' · clip manual del panel Nuevo live (link de YouTube)';
+      try{
+        var ficha={ tipo:'En vivo IA', titulo:'Clip manual · '+fmt(c.inicio), detalle:detalle, motivo:'✂️ Clip manual (link)', player:'', ts:Date.now(), parsed:{ kind:'yt', id:ytIdActual } };
+        if(window.misClips && typeof window.mcGuardar==='function'){
+          window.misClips.unshift({ id:Date.now(), tipo:ficha.tipo, titulo:ficha.titulo, detalle:ficha.detalle, motivo:ficha.motivo, player:'', parsed:ficha.parsed, ts:ficha.ts });
+          window.mcGuardar(); if(typeof window.renderMisClips==='function') window.renderMisClips();
+        } else {
+          var arr=JSON.parse(localStorage.getItem('cc_misclips_v1')||'[]'); arr.unshift(ficha);
+          localStorage.setItem('cc_misclips_v1', JSON.stringify(arr.slice(0,100)));
+        }
+        estado('💾 Clip guardado en «Mis clips» con su link y su rango ('+fmt(c.inicio)+'–'+fmt(c.fin)+'): el motor lo corta exacto de ahí.');
+      }catch(e){ estado('No pude guardarlo en Mis clips en este navegador.'); }
+    });
+    card.querySelector('[data-quitar]').addEventListener('click', function(){ card.remove(); });
+    el('vc-galeria').appendChild(card);
+  }
   function logLinea(t){
     var l=el('vc-log'); if(!l) return;
     var d=document.createElement('div'); d.textContent=t;
     if(l.firstChild) l.insertBefore(d, l.firstChild); else l.appendChild(d);
   }
   function procesarYoutube(){
-    estado('▶ El proceso está corriendo AQUÍ: dale play al video y mira los contadores subir — tiempo procesado, contenido capturado y los ciclos cerrándose abajo. El corte de cada ciclo lo hace el motor del programa en tu PC (el pedido ya quedó guardado con tus ajustes); con el programa abierto, los clips salen en esta misma galería.');
-    scanEstado('Toca play en el video para que el proceso empiece a contar.');
+    var m=(el('vc-link').value||'').match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/live\/)([A-Za-z0-9_-]{6,})/);
+    ytIdActual=m ? m[1] : '';
+    procSeg=0; cicloProc=1; siguienteCorte=60;
+    el('vc-manual').style.display='block';
+    estado('▶ El proceso está corriendo AQUÍ y el video arranca solo: mira los contadores subir — tiempo procesado, contenido capturado — y los ciclos cerrándose abajo (el primero cierra al minuto). Cuando quieras un clip AL MOMENTO, usa «Crear clip manual · Últimos» aquí arriba: sale en la galería enseguida. El corte automático de cada ciclo lo hace el motor del programa (pedido ya guardado); con el programa abierto, salen solos en esta galería.');
+    scanEstado('El video está arrancando solo…');
     var intentos=0;
     var espera=setInterval(function(){
       intentos++;
@@ -4265,7 +4303,9 @@ var REGISTRO_URL = "";
       if(window.YT && YT.Player && ifr){
         clearInterval(espera);
         try{
-          ytPlayer=new YT.Player(ifr, { events: { onStateChange: function(ev){
+          ytPlayer=new YT.Player(ifr, { events: {
+            onReady: function(){ try{ ytPlayer.mute(); ytPlayer.playVideo(); }catch(e){} },
+            onStateChange: function(ev){
             if(ev.data===1){
               if(ytTicker) return;
               ytTicker=setInterval(function(){
@@ -4273,12 +4313,12 @@ var REGISTRO_URL = "";
                 el('vc-stat-tiempo').textContent=fmt(procSeg);
                 el('vc-stat-capturado').textContent=fmt(procSeg);
                 var iv=(parseInt(el('vc-intervalo').value,10)||5)*60;
-                var c=Math.floor(procSeg/iv)+1;
-                if(c>cicloProc){
-                  logLinea('✅ Ciclo '+cicloProc+' cerrado: '+fmt(iv)+' capturados · corte pendiente del motor (pedido anotado).');
-                  cicloProc=c;
+                if(procSeg>=siguienteCorte){
+                  logLinea('✅ Ciclo '+cicloProc+' cerrado: '+fmt(siguienteCorte)+' capturados · corte pendiente del motor (pedido anotado).');
+                  cicloProc++;
+                  siguienteCorte+=iv;
                 }
-                scanEstado('Procesando… tiempo '+fmt(procSeg)+' · ciclo '+cicloProc+' de '+fmt(iv)+' · capturado '+fmt(procSeg));
+                scanEstado('Procesando… tiempo '+fmt(procSeg)+' · ciclo '+cicloProc+' (cierra a los '+fmt(siguienteCorte)+') · capturado '+fmt(procSeg));
               }, 1000);
             } else if(ev.data===2 || ev.data===0){
               if(ytTicker){ clearInterval(ytTicker); ytTicker=null; }
@@ -4351,6 +4391,13 @@ var REGISTRO_URL = "";
     });
     var marcar=el('vc-marcar');
     if(marcar) marcar.addEventListener('click', function(){
+      if(ytPlayer && ytPlayer.getCurrentTime && ytIdActual){
+        var t2=ytPlayer.getCurrentTime(), ini2=Math.max(0, t2-durManual);
+        if(t2-ini2<3){ estado('⚠️ Deja correr el video unos segundos antes de marcar el clip.'); return; }
+        crearTarjetaYt({ inicio:ini2, fin:t2, punt:90 });
+        estado('✂️ Clip manual marcado: '+fmt(ini2)+'–'+fmt(t2)+'. Ya está en la galería: dale a «Ver» para ver ese tramo o a «Guardar» para dejarlo en Mis clips.');
+        return;
+      }
       if(!video || !isFinite(video.duration)){ estado('Primero carga un video en el panel.'); return; }
       var t=video.currentTime, ini=Math.max(0, t-durManual);
       if(t-ini<3){ estado('⚠️ Deja correr el video unos segundos antes de marcar el clip.'); return; }
