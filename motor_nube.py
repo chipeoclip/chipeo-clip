@@ -51,6 +51,72 @@ def energia_por_segundo(fuente, carpeta):
         energia.append(round(rms, 4))
     return energia
 
+_detector = None
+def detector_caras():
+    """Detector de caras YuNet (OpenCV). El modelo lo baja el
+    workflow junto al script; si no está, devuelve None y los
+    clips salen con el recorte al centro de respaldo."""
+    global _detector
+    if _detector is not None:
+        return _detector or None
+    try:
+        import cv2
+        rutas = [os.environ.get("MOTOR_YUNET", ""),
+                 os.path.join(os.path.dirname(os.path.abspath(__file__)), "yunet.onnx"),
+                 os.path.join(os.getcwd(), "yunet.onnx")]
+        for r in rutas:
+            if r and os.path.exists(r):
+                _detector = cv2.FaceDetectorYN.create(r, "", (640, 360), 0.6)
+                return _detector
+    except Exception:
+        pass
+    _detector = False
+    return None
+
+def crop_x_persona(fuente, ini, fin, carpeta):
+    """Muestrea 5 cuadros del tramo, detecta las caras y devuelve
+    el X del recorte vertical para que el zoom SIGA a la persona
+    (izquierda, centro o derecha, donde esté su cuerpo).
+    Devuelve None si no se detecta a nadie (respaldo: centro)."""
+    det = detector_caras()
+    if det is None:
+        return None
+    try:
+        import cv2
+        pr = correr(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                     "-show_entries", "stream=width,height",
+                     "-of", "json", fuente])
+        st = json.loads(pr.stdout)["streams"][0]
+        w, h = int(st["width"]), int(st["height"])
+        factor = max(1080 / w, 1920 / h)
+        ancho_esc = int(w * factor)
+        centros = []
+        dur = max(1, fin - ini)
+        for k in range(5):
+            t = ini + dur * (k + 0.5) / 5
+            fot = os.path.join(carpeta, "det-%d.jpg" % k)
+            correr(["ffmpeg", "-y", "-v", "error", "-ss", str(t),
+                    "-i", fuente, "-frames:v", "1",
+                    "-vf", "scale=960:-2", "-q:v", "4", fot], timeout=120)
+            img = cv2.imread(fot)
+            if img is None:
+                continue
+            hh, ww = img.shape[:2]
+            det.setInputSize((ww, hh))
+            _, caras = det.detect(img)
+            if caras is None:
+                continue
+            for f in caras:
+                cx = (float(f[0]) + float(f[2]) / 2) / ww
+                centros.append(cx)
+        if not centros:
+            return None
+        centro = sum(centros) / len(centros)
+        x = int(centro * ancho_esc - 540)
+        return max(0, min(x, max(0, ancho_esc - 1080)))
+    except Exception:
+        return None
+
 def puntuar(energia, a, b):
     trozo = energia[a:b]
     if not trozo:
@@ -107,11 +173,20 @@ def main():
                 numero += 1
                 nombre = "clip-%03d.mp4" % numero
                 destino = os.path.join(salida_dir, nombre)
+                crop_x = None
                 if formato == "horizontal":
                     vf = "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720"
                 else:
-                    vf = ("scale=1080:1920:force_original_aspect_ratio=increase,"
-                          "crop=1080:1920")
+                    # Zoom que LLENA la pantalla y SIGUE a la
+                    # persona: el recorte se mueve a donde esté
+                    # (izquierda/derecha); sin detección, centro.
+                    crop_x = crop_x_persona(fuente, ini, fin, trabajo)
+                    if crop_x is None:
+                        vf = ("scale=1080:1920:force_original_aspect_ratio=increase,"
+                              "crop=1080:1920")
+                    else:
+                        vf = ("scale=1080:1920:force_original_aspect_ratio=increase,"
+                              "crop=1080:1920:'max(0,min(%d,iw-1080))':'(ih-1920)/2" % crop_x)
                 correr(["ffmpeg", "-y", "-v", "error",
                         "-ss", str(ini), "-i", fuente, "-t", str(fin - ini),
                         "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
@@ -128,6 +203,7 @@ def main():
                     "duracion": fin - ini,
                     "rango": "%s–%s" % (fmt(ini), fmt(fin)),
                     "punt": puntuar(energia, ini, fin),
+                    "crop_x": crop_x,
                     "categoria": cfg.get("cat", "general"),
                 })
         t += intervalo
