@@ -4245,6 +4245,11 @@ var REGISTRO_URL = "";
     }, 200);
   }
   var MOTOR='http://127.0.0.1:8777';
+  /* MOTOR EN LA NUBE: dirección del puente (Cloudflare Worker) del
+     dueño. Cuando está puesta, los links de YouTube/Kick/Twitch se
+     mandan a la nube (GitHub Actions) y los clips AUTOMÁTICOS
+     salen solos en la galería, sin la PC de nadie. */
+  var MOTOR_NUBE='';
   var clipsServidor=0, clipsServVistos={}, pollMotorT=null;
   function cfgMotor(){
     var c=leerCfg();
@@ -4281,6 +4286,88 @@ var REGISTRO_URL = "";
     });
     el('vc-galeria').appendChild(card);
     pintarStats();
+  }
+  function crearTarjetaNube(c){
+    if(c.id && clipsServVistos[c.id]) return;
+    if(c.id) clipsServVistos[c.id]=1;
+    clipsServidor++;
+    el('vc-galeria-vacio').style.display='none';
+    var card=document.createElement('div'); card.className='vc360-clip';
+    card.innerHTML='<div class="foto"><img src="'+(c.foto||'')+'" alt=""><span class="punt">'+c.punt+'</span></div>'+
+      '<div class="cuerpo"><h5>'+c.titulo+'</h5>'+
+      '<div class="meta">'+c.dur+'s · '+c.rango+'</div>'+
+      '<span class="vc360-chip">'+c.categoria+'</span><span class="vc360-chip" data-estado-chip>Automático</span>'+
+      '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-bajar="1">⬇ Bajar</button><button type="button" data-quitar="1">✖</button></div><div class="vc360-preview" data-preview hidden></div></div>';
+    card.querySelector('[data-ver]').addEventListener('click', function(){
+      verVideoEnTarjeta(card, this, c.mp4, 0, 0);
+    });
+    card.querySelector('[data-bajar]').addEventListener('click', function(){
+      var a=document.createElement('a'); a.href=c.mp4; a.download=c.archivo||'clip.mp4'; a.target='_blank';
+      document.body.appendChild(a); a.click(); a.remove();
+    });
+    card.querySelector('[data-aprobar]').addEventListener('click', function(){
+      var chip=card.querySelector('[data-estado-chip]');
+      var ap=chip.textContent!=='Aprobado';
+      chip.textContent=ap?'Aprobado':'Automático';
+      this.textContent=ap?'✓ Aprobado':'✓ Aprobar';
+      if(card._vc){ card._vc.aprobado=ap; persistirGaleria(); }
+    });
+    card.querySelector('[data-quitar]').addEventListener('click', function(){
+      cerrarPreview(card);
+      card.remove(); clipsServidor--; pintarStats(); persistirGaleria();
+      if(!el('vc-galeria').children.length) el('vc-galeria-vacio').style.display='block';
+    });
+    card._vc={ kind:'nube', id:c.id, titulo:c.titulo, dur:c.dur, rango:c.rango, punt:c.punt, categoria:c.categoria, mp4:c.mp4, foto:c.foto, archivo:c.archivo };
+    el('vc-galeria').appendChild(card);
+    pintarStats();
+    persistirGaleria();
+  }
+  var nubePollT=null;
+  function arrancarNube(url){
+    var cfg=cfgMotor();
+    estado('☁️ Mandé el link al MOTOR EN LA NUBE: está bajando el video y cortando los clips automáticos con tus ajustes. Van a salir SOLOS aquí en la galería (puede tardar unos minutos según lo largo que sea el video). No tienes que hacer más nada.');
+    scanEstado('Motor en la nube: trabajando…');
+    fetch(MOTOR_NUBE, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ url:url, cfg:cfg }) })
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if(!j.ok) throw new Error(j.error||'error');
+      var job=j.job, intentos=0;
+      clearInterval(nubePollT);
+      nubePollT=setInterval(function(){
+        intentos++;
+        fetch('https://api.github.com/repos/chipeoclip/chipeo-clip/releases/tags/nube-'+job)
+        .then(function(r){ if(!r.ok) throw new Error('aun no'); return r.json(); })
+        .then(function(rel){
+          var assets={};
+          (rel.assets||[]).forEach(function(a){ assets[a.name]=a.browser_download_url; });
+          function pintar(res){
+            var total=(res && res.clips) ? res.clips : [];
+            if(res && res.duracion_total) el('vc-stat-capturado').textContent=fmt(res.duracion_total);
+            total.forEach(function(cl){
+              crearTarjetaNube({ id:'nube-'+job+'-'+cl.archivo, titulo:'Clip automático · '+cl.rango, dur:cl.duracion, rango:cl.rango, punt:cl.punt, categoria:cl.categoria||'general', mp4:assets[cl.archivo]||'', foto:assets[cl.foto]||'', archivo:cl.archivo });
+            });
+            clearInterval(nubePollT); nubePollT=null;
+            estado('✅ El motor en la nube terminó: '+total.length+' clips automáticos en la galería, listos para ver y bajar. Y no se borran.');
+            scanEstado('Motor en la nube: terminado · '+total.length+' clips.');
+          }
+          var resUrl=assets['resultado.json'];
+          if(resUrl){
+            fetch(resUrl).then(function(r){ return r.json(); }).then(pintar).catch(function(){ pintar(null); });
+          } else { pintar(null); }
+        })
+        .catch(function(){
+          scanEstado('Motor en la nube: trabajando… ('+fmt(intentos*20)+' esperando)');
+          if(intentos>=90){
+            clearInterval(nubePollT); nubePollT=null;
+            estado('⏳ El motor en la nube está tardando más de lo normal con ese video. Deja la página abierta o vuelve en un rato: los clips salen en la galería cuando estén.');
+          }
+        });
+      }, 20000);
+    })
+    .catch(function(e){
+      estado('⚠️ El motor en la nube no respondió ('+(e.message||'error')+'). El pedido quedó anotado con tus ajustes; inténtalo de nuevo en un momento.');
+      scanEstado('Motor en la nube: sin respuesta.');
+    });
   }
   function pollMotor(){
     fetch(MOTOR+'/vc360/estado').then(function(r){ return r.json(); }).then(function(e){
@@ -4395,6 +4482,7 @@ var REGISTRO_URL = "";
     try{
       var datos=JSON.parse(localStorage.getItem('cc_vc360_galeria')||'[]');
       datos.forEach(function(d){
+        if(d && d.kind==='nube'){ crearTarjetaNube(d); return; }
         if(d && d.kind==='yt' && d.yt){
           ytIdActual=d.yt;
           crearTarjetaYt({ inicio:d.inicio, fin:d.fin, punt:d.punt||90 });
@@ -4412,7 +4500,7 @@ var REGISTRO_URL = "";
     ytIdActual=m ? m[1] : '';
     procSeg=0; cicloProc=1; siguienteCorte=60;
     el('vc-manual').style.display='block';
-    estado('▶ El proceso está corriendo AQUÍ y el video arranca solo: mira los contadores subir — tiempo procesado, contenido capturado — y los ciclos cerrándose abajo (el primero cierra al minuto). Cuando quieras un clip AL MOMENTO, usa «Crear clip manual · Últimos» aquí arriba: sale en la galería enseguida. El corte automático de cada ciclo lo hace el motor del programa (pedido ya guardado); con el programa abierto, salen solos en esta galería.');
+    estado('▶ El proceso está corriendo AQUÍ y el video arranca solo: mira los contadores subir — tiempo procesado, contenido capturado — y los ciclos cerrándose abajo (el primero cierra al minuto). Cuando quieras un clip AL MOMENTO, usa «Crear clip manual · Últimos» aquí arriba: sale en la galería enseguida. El corte automático de cada ciclo lo hará el MOTOR EN LA NUBE cuando esté encendido (falta activarlo); el pedido ya quedó guardado con tus ajustes.');
     scanEstado('El video está arrancando solo…');
     var intentos=0;
     var espera=setInterval(function(){
@@ -4504,12 +4592,13 @@ var REGISTRO_URL = "";
        herramienta del video, que corre en la computadora de su
        dueño). Se le manda el link y se mira el proceso aquí. */
     embedYoutube(url);
+    if(MOTOR_NUBE){ arrancarNube(url); return; }
     fetch(MOTOR+'/vc360/estado').then(function(r){
       if(!r.ok) throw new Error('sin motor');
       arrancarMotor(url);
     }).catch(function(){
       if(/kick\.com\//i.test(url)){
-        estado('Ese link es de Kick: Kick no deja que una página lea su video directo (lo verifiqué hoy), así que el corte de Kick lo hace el motor del programa en tu PC — el pedido ya quedó anotado con tus ajustes. Si me pasas el link del stream directo (m3u8) o el video como archivo, sí lo proceso aquí mismo en la página.');
+        estado('Ese link es de Kick: Kick no deja que una página lea su video directo (lo verifiqué hoy), así que el corte automático lo hace el MOTOR EN LA NUBE cuando esté encendido (falta activarlo con un paso en tu computadora; la guía ya está lista) — el pedido ya quedó anotado con tus ajustes. Si me pasas el link del stream directo (m3u8) o el video como archivo, sí lo proceso aquí mismo en la página.');
         scanEstado('Link de Kick anotado para el motor.');
         return;
       }
