@@ -1,43 +1,42 @@
 name: Motor en la nube ChipeoClip
-
 on:
-workflow_dispatch:
-inputs:
-url:
-description: "Link del video (YouTube, Kick, Twitch...)"
-required: true
-cfg:
-description: "Ajustes en JSON"
-required: true
-job:
-description: "ID del trabajo"
-required: true
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Link del video (YouTube, Kick, Twitch...)"
+        required: true
+      cfg:
+        description: "Ajustes en JSON"
+        required: true
+      job:
+        description: "ID del trabajo"
+        required: true
 
 jobs:
-cortar:
-runs-on: ubuntu-latest
-timeout-minutes: 120
-permissions:
-contents: write
-steps:
-- uses: actions/checkout@v4
-- uses: actions/setup-python@v5
-with:
-python-version: "3.12"
-- name: Instalar herramientas (yt-dlp + OpenCV para el zoom que sigue a la persona)
-run: |
-pip install -q yt-dlp opencv-python-headless numpy
-curl -sL -o yunet.onnx "[link shown on screen]"
-- name: Cortar los clips
-env:
-LINK: ${{ inputs.url }}
-CFG: ${{ inputs.cfg }}
-run: |
-printf '%s' "$CFG" > cfg.json
-python3 motor_nube.py "$LINK" cfg.json salida
-- name: Publicar los clips
-env:
-GH_TOKEN: ${{ github.token }}
-JOB: ${{ inputs.job }}
-run: |
-gh release create "nube-$JOB" salida/resultado.json salida/.mp4 salida/.jpg --title "Clips $JOB" --notes "Clips automaticos hechos por el motor en la nube de ChipeoClip"
+  cortar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar herramientas (yt-dlp + OpenCV para el zoom que sigue a la persona)
+        run: |
+          pip install -q yt-dlp opencv-python-headless numpy
+          curl -sL -o yunet.onnx "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+      - name: Cortar los clips
+        env:
+          LINK: ${{ inputs.url }}
+          CFG: ${{ inputs.cfg }}
+        run: |
+          printf '%s' "$CFG" > cfg.json
+          python3 motor_nube.py "$LINK" cfg.json salida
+      - name: Publicar los clips
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB: ${{ inputs.job }}
+        run: |
+          gh release create "nube-$JOB" salida/resultado.json salida/*.mp4 salida/*.jpg --title "Clips $JOB" --notes "Clips automaticos hechos por el motor en la nube de ChipeoClip"
