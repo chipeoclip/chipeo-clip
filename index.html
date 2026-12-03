@@ -2808,6 +2808,17 @@ var REGISTRO_URL = "";
     // al conteo de hoy (gráfica, pico y dona se actualizan solos).
     if (c.tipo === 'clip' && window.CC_METRICAS) CC_METRICAS.registrarClip();
   }
+  /* Puente para el panel «Nuevo live · Clips con IA»: la lista
+     de Mis clips vive en ESTE ámbito (no es global). El panel
+     guarda por aquí para que la ficha entre en la lista de
+     verdad — con su tope, su guardado y su repintado — en vez
+     de escribir localStorage por su cuenta, que se perdía
+     cuando la app volvía a guardar su propia lista. */
+  window.mcAddClip = function(ficha){
+    addClip({ tipo:ficha.tipo, titulo:ficha.titulo, detalle:ficha.detalle,
+              motivo:ficha.motivo || '', player:ficha.player || '',
+              parsed:(ficha.parsed && ficha.parsed.kind !== 'blob') ? ficha.parsed : null });
+  };
   function addTrabajo(titulo, detalle){
     mostrarProgreso('proc-mc', 'Terminando de editar: ' + titulo, 4000, function(){
       addClip({ tipo: 'trabajo', titulo: titulo, detalle: detalle });
@@ -4171,14 +4182,12 @@ var REGISTRO_URL = "";
     var detalle=(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+' · panel Nuevo live (IA por energía de audio)';
     var ficha={ tipo:'En vivo IA', titulo:titulo, detalle:detalle, motivo:'🔊 Tono alto / energía de audio', player:'', ts:Date.now(), parsed:null };
     try{
-      if(window.misClips && typeof window.mcGuardar==='function'){
-        window.misClips.unshift({ id:Date.now(), tipo:ficha.tipo, titulo:ficha.titulo, detalle:ficha.detalle, motivo:ficha.motivo, player:'', parsed:null, ts:ficha.ts });
-        window.mcGuardar(); if(typeof window.renderMisClips==='function') window.renderMisClips();
-      } else {
+      if(typeof window.mcAddClip==='function'){ window.mcAddClip(ficha); }
+      else {
         var arr=JSON.parse(localStorage.getItem('cc_misclips_v1')||'[]'); arr.unshift(ficha);
         localStorage.setItem('cc_misclips_v1', JSON.stringify(arr.slice(0,100)));
       }
-      estado('💾 Clip guardado en «Mis clips»: '+titulo+' ('+fmt(c.inicio)+'–'+fmt(c.fin)+'). El corte final en '+((leerCfg()['vc-formato']==='vertical')?'vertical 9:16':'horizontal 16:9')+' lo procesa el programa en tu PC.');
+      estado('💾 Clip guardado en «Mis clips»: '+titulo+' ('+fmt(c.inicio)+'–'+fmt(c.fin)+'). Queda en la página y en Mis clips, no se borra.');
     }catch(e){ estado('No pude guardarlo en Mis clips en este navegador.'); }
   }
   function miniaturas(){
@@ -4439,18 +4448,16 @@ var REGISTRO_URL = "";
       var ficha={ tipo:'En vivo IA', titulo:'Clip manual · '+fmt(c.inicio), detalle:detalle, motivo:'✂️ Clip manual (link)', player:'', ts:Date.now(), parsed:{ kind:'yt', id:ytIdActual, t0:Math.floor(c.inicio), t1:Math.ceil(c.fin) } };
       var ok=false;
       try{
-        var arr=JSON.parse(localStorage.getItem('cc_misclips_v1')||'[]');
-        arr.unshift(ficha);
-        localStorage.setItem('cc_misclips_v1', JSON.stringify(arr.slice(0,100)));
-        ok=true;
+        if(typeof window.mcAddClip==='function'){ window.mcAddClip(ficha); ok=true; }
       }catch(e){}
-      try{
-        if(window.misClips){
-          window.misClips.unshift({ id:Date.now(), tipo:ficha.tipo, titulo:ficha.titulo, detalle:ficha.detalle, motivo:ficha.motivo, player:'', parsed:ficha.parsed, ts:ficha.ts });
-          if(typeof window.mcGuardar==='function') window.mcGuardar();
-          if(typeof window.renderMisClips==='function') window.renderMisClips();
-        }
-      }catch(e){}
+      if(!ok){
+        try{
+          var arr=JSON.parse(localStorage.getItem('cc_misclips_v1')||'[]');
+          arr.unshift(ficha);
+          localStorage.setItem('cc_misclips_v1', JSON.stringify(arr.slice(0,100)));
+          ok=true;
+        }catch(e){}
+      }
       if(ok){
         btnG.textContent='✓ Guardado';
         estado('💾 Clip guardado en «Mis clips» con su link y su rango exacto ('+fmt(c.inicio)+'–'+fmt(c.fin)+'). No se borra: queda en la página y en Mis clips.');
@@ -4806,18 +4813,16 @@ var REGISTRO_URL = "";
       var ficha={ tipo:'En vivo IA', titulo:titulo, detalle:Math.round(fin-ini)+'s · '+fmt(ini)+'–'+fmt(fin)+' · en vivo de Kick ('+kickCanal+')', motivo:'🔴 Clip de Kick en vivo', player:'', ts:Date.now(), parsed:{ kind:'kick', canal:kickCanal, t0:ini, t1:fin } };
       var ok=false;
       try{
-        var arr=JSON.parse(localStorage.getItem('cc_misclips_v1')||'[]');
-        arr.unshift(ficha);
-        localStorage.setItem('cc_misclips_v1', JSON.stringify(arr.slice(0,100)));
-        ok=true;
+        if(typeof window.mcAddClip==='function'){ window.mcAddClip(ficha); ok=true; }
       }catch(e){}
-      try{
-        if(window.misClips){
-          window.misClips.unshift({ id:Date.now(), tipo:ficha.tipo, titulo:ficha.titulo, detalle:ficha.detalle, motivo:ficha.motivo, player:'', parsed:ficha.parsed, ts:ficha.ts });
-          if(typeof window.mcGuardar==='function') window.mcGuardar();
-          if(typeof window.renderMisClips==='function') window.renderMisClips();
-        }
-      }catch(e){}
+      if(!ok){
+        try{
+          var arr=JSON.parse(localStorage.getItem('cc_misclips_v1')||'[]');
+          arr.unshift(ficha);
+          localStorage.setItem('cc_misclips_v1', JSON.stringify(arr.slice(0,100)));
+          ok=true;
+        }catch(e){}
+      }
       if(ok){ btnG.textContent='✓ Guardado'; estado('💾 Clip guardado en «Mis clips» con su canal y su rango exacto ('+fmt(ini)+'–'+fmt(fin)+').'); }
       else estado('No pude guardarlo en Mis clips en este navegador.');
     });
