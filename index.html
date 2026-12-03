@@ -593,6 +593,9 @@
       .vc360-chip{display:inline-block;background:#16265c;border:1px solid #2b3f7d;border-radius:99px;padding:1px 8px;font-size:11px;margin:2px 2px 0 0}
       .vc360-acts{display:flex;gap:6px;margin-top:8px}
       .vc360-acts button{flex:1;cursor:pointer;font-weight:800;border-radius:8px;border:1px solid #2b3f7d;background:#16265c;color:#e8eefc;padding:6px 4px;font-size:12px}
+      .vc360-preview{margin-top:10px;background:#000;border:1px solid #2b3f7d;border-radius:10px;overflow:hidden}
+      .vc360-preview[hidden]{display:none}
+      .vc360-preview video,.vc360-preview iframe{width:100%;aspect-ratio:16/9;display:block;border:0;background:#000}
       .vc-step{display:flex;gap:6px;align-items:stretch}
       .vc-step input{flex:1;min-width:0}
       .vc-step-btns{display:flex;flex-direction:column;gap:4px}
@@ -3993,7 +3996,7 @@ var REGISTRO_URL = "";
 
   var archivoFile=null, archivoURL='', fuenteDirecta='';
   var video=null, actx=null, analyser=null, gainNode=null, audioListo=false;
-  var escaneando=false, energia=[], cicloActual=-1, clipsHechos=[], verHasta=-1, timerScan=null;
+  var escaneando=false, energia=[], cicloActual=-1, clipsHechos=[], clipsManualesYt=0, verHasta=-1, timerScan=null;
 
   function mostrarPlayer(){ el('vc-playerwrap').style.display='block'; }
   function cargarArchivo(f){
@@ -4025,7 +4028,7 @@ var REGISTRO_URL = "";
   }
   var capturadoSeg=0;
   function pintarStats(){
-    el('vc-stat-clips').textContent=String(clipsHechos.length + clipsServidor);
+    el('vc-stat-clips').textContent=String(clipsHechos.length + clipsServidor + clipsManualesYt);
     if(video && isFinite(video.duration) && video.duration>0){
       el('vc-stat-tiempo').textContent=fmt(Math.min(video.currentTime, video.duration));
     }
@@ -4060,6 +4063,69 @@ var REGISTRO_URL = "";
     });
     pintarStats();
   }
+  function cerrarPreview(card){
+    if(!card) return;
+    var box=card.querySelector('[data-preview]');
+    var btn=card.querySelector('[data-ver]');
+    var pv=card._previewVideo;
+    if(pv){
+      try{ pv.pause(); if(pv._hls) pv._hls.destroy(); pv.removeAttribute('src'); pv.load(); }catch(e){}
+      card._previewVideo=null;
+    }
+    if(box){ box.innerHTML=''; box.hidden=true; }
+    if(btn) btn.textContent='▶ Ver';
+  }
+  function cerrarOtrasPreviews(card){
+    var cards=el('vc-galeria') ? el('vc-galeria').children : [];
+    for(var i=0;i<cards.length;i++){ if(cards[i]!==card) cerrarPreview(cards[i]); }
+  }
+  function verVideoEnTarjeta(card, btn, src, inicio, fin){
+    var box=card.querySelector('[data-preview]');
+    if(!box || !src){ estado('⚠️ No encontré el video de este clip para enseñarlo.'); return; }
+    if(!box.hidden){ cerrarPreview(card); return; }
+    cerrarOtrasPreviews(card);
+    box.hidden=false; box.innerHTML='';
+    var pv=document.createElement('video');
+    pv.controls=true; pv.playsInline=true; pv.preload='auto'; pv.muted=false;
+    box.appendChild(pv); card._previewVideo=pv;
+    btn.textContent='⏸ Cerrar vista';
+    var iniciado=false;
+    function arrancar(){
+      if(iniciado) return; iniciado=true;
+      try{ pv.currentTime=Math.max(0, inicio||0); }catch(e){}
+      var pr=pv.play(); if(pr && pr.catch) pr.catch(function(){});
+    }
+    pv.addEventListener('timeupdate', function(){
+      if(fin && pv.currentTime>=fin){ pv.pause(); btn.textContent='▶ Ver otra vez'; }
+    });
+    if(/\.m3u8(\?|#|$)/i.test(src) && window.Hls && Hls.isSupported() && !(pv.canPlayType && pv.canPlayType('application/vnd.apple.mpegurl'))){
+      var hls=new Hls(); pv._hls=hls; hls.loadSource(src); hls.attachMedia(pv);
+      hls.on(Hls.Events.MANIFEST_PARSED, arrancar);
+    } else {
+      pv.src=src;
+      if(pv.readyState>=1) arrancar(); else pv.addEventListener('loadedmetadata', arrancar);
+    }
+    scanEstado('Viendo el clip dentro de su propia tarjeta: el video principal de arriba sigue corriendo y no se interrumpió.');
+  }
+  function verYoutubeEnTarjeta(card, btn, c){
+    var box=card.querySelector('[data-preview]');
+    if(!box || !ytIdActual) return;
+    if(!box.hidden){ cerrarPreview(card); return; }
+    cerrarOtrasPreviews(card);
+    box.hidden=false; box.innerHTML='';
+    var ifr=document.createElement('iframe');
+    ifr.src='https://www.youtube.com/embed/'+ytIdActual+'?start='+Math.max(0,Math.floor(c.inicio))+'&end='+Math.max(1,Math.ceil(c.fin))+'&autoplay=1&playsinline=1&rel=0';
+    ifr.setAttribute('allow','autoplay; encrypted-media; picture-in-picture');
+    ifr.setAttribute('allowfullscreen','');
+    box.appendChild(ifr);
+    btn.textContent='⏸ Cerrar vista';
+    scanEstado('Viendo el clip dentro de su propia tarjeta: el live principal de arriba sigue corriendo y no se interrumpió.');
+  }
+  function fuentePreview(){
+    if(fuenteDirecta) return fuenteDirecta;
+    if(archivoURL) return archivoURL;
+    return video ? (video.currentSrc || video.src || '') : '';
+  }
   function crearTarjeta(c){
     clipsHechos.push(c);
     el('vc-galeria-vacio').style.display='none';
@@ -4070,12 +4136,10 @@ var REGISTRO_URL = "";
       '<div class="cuerpo"><h5>'+titulo+'</h5>'+
       '<div class="meta">'+(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+'</div>'+
       '<span class="vc360-chip">'+cfg['vc-cat']+'</span><span class="vc360-chip" data-estado-chip>'+(c.manual?'Manual':'Automático')+'</span><span class="vc360-chip">🔊 energía alta</span>'+
-      '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-guardar="1">💾 Guardar</button><button type="button" data-quitar="1">✖</button></div></div>';
+      '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-guardar="1">💾 Guardar</button><button type="button" data-quitar="1">✖</button></div><div class="vc360-preview" data-preview hidden></div></div>';
     card._clip=c;
     card.querySelector('[data-ver]').addEventListener('click', function(){
-      if(gainNode) gainNode.gain.value=0.9;
-      video.playbackRate=1; verHasta=c.fin; video.currentTime=c.inicio; video.play();
-      scanEstado('Viendo el clip '+fmt(c.inicio)+'–'+fmt(c.fin)+'.');
+      verVideoEnTarjeta(card, this, fuentePreview(), c.inicio, c.fin);
     });
     card.querySelector('[data-guardar]').addEventListener('click', function(){
       guardarEnMisClips(c, titulo);
@@ -4087,6 +4151,7 @@ var REGISTRO_URL = "";
       this.textContent=ap?'✓ Aprobado':'✓ Aprobar';
     });
     card.querySelector('[data-quitar]').addEventListener('click', function(){
+      cerrarPreview(card);
       clipsHechos=clipsHechos.filter(function(x){ return x!==c; });
       card.remove(); pintarStats();
       if(!clipsHechos.length) el('vc-galeria-vacio').style.display='block';
@@ -4187,12 +4252,9 @@ var REGISTRO_URL = "";
       '<div class="cuerpo"><h5>'+c.titulo+'</h5>'+
       '<div class="meta">'+c.dur+'s · '+c.rango+'</div>'+
       '<span class="vc360-chip">'+c.categoria+'</span><span class="vc360-chip" data-estado-chip>'+c.estado+'</span>'+
-      '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-bajar="1">⬇ Bajar</button><button type="button" data-quitar="1">✖</button></div></div>';
+      '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-bajar="1">⬇ Bajar</button><button type="button" data-quitar="1">✖</button></div><div class="vc360-preview" data-preview hidden></div></div>';
     card.querySelector('[data-ver]').addEventListener('click', function(){
-      var ifr=document.getElementById('vc-embed'); if(ifr) ifr.style.display='none';
-      video.style.display='block'; mostrarPlayer();
-      video.src=MOTOR+'/vc360/media/'+c.archivo; video.playbackRate=1; video.currentTime=0; video.play();
-      scanEstado('Viendo el clip cortado: '+c.titulo+' ('+c.rango+').');
+      verVideoEnTarjeta(card, this, MOTOR+'/vc360/media/'+c.archivo, 0, 0);
     });
     card.querySelector('[data-bajar]').addEventListener('click', function(){
       var a=document.createElement('a'); a.href=MOTOR+'/vc360/media/'+c.archivo; a.download=c.archivo;
@@ -4205,6 +4267,7 @@ var REGISTRO_URL = "";
       this.textContent=ap?'✓ Aprobado':'✓ Aprobar';
     });
     card.querySelector('[data-quitar]').addEventListener('click', function(){
+      cerrarPreview(card);
       card.remove(); clipsServidor--; pintarStats();
     });
     el('vc-galeria').appendChild(card);
@@ -4263,9 +4326,9 @@ var REGISTRO_URL = "";
       '<div class="cuerpo"><h5>Clip manual · '+fmt(c.inicio)+'</h5>'+
       '<div class="meta">'+(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+'</div>'+
       '<span class="vc360-chip">'+leerCfg()['vc-cat']+'</span><span class="vc360-chip" data-estado-chip>Manual</span>'+
-      '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-guardar="1">💾 Guardar</button><button type="button" data-quitar="1">✖</button></div></div>';
+      '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-guardar="1">💾 Guardar</button><button type="button" data-quitar="1">✖</button></div><div class="vc360-preview" data-preview hidden></div></div>';
     card.querySelector('[data-ver]').addEventListener('click', function(){
-      if(ytPlayer && ytPlayer.seekTo){ ytPlayer.seekTo(c.inicio, true); ytPlayer.playVideo(); }
+      verYoutubeEnTarjeta(card, this, c);
     });
     card.querySelector('[data-aprobar]').addEventListener('click', function(){
       var chip=card.querySelector('[data-estado-chip]');
@@ -4287,8 +4350,14 @@ var REGISTRO_URL = "";
         estado('💾 Clip guardado en «Mis clips» con su link y su rango ('+fmt(c.inicio)+'–'+fmt(c.fin)+'): el motor lo corta exacto de ahí.');
       }catch(e){ estado('No pude guardarlo en Mis clips en este navegador.'); }
     });
-    card.querySelector('[data-quitar]').addEventListener('click', function(){ card.remove(); });
+    card.querySelector('[data-quitar]').addEventListener('click', function(){
+      cerrarPreview(card);
+      card.remove(); clipsManualesYt=Math.max(0, clipsManualesYt-1); pintarStats();
+      if(!el('vc-galeria').children.length) el('vc-galeria-vacio').style.display='block';
+    });
     el('vc-galeria').appendChild(card);
+    clipsManualesYt++;
+    pintarStats();
   }
   function logLinea(t){
     var l=el('vc-log'); if(!l) return;
@@ -4457,7 +4526,7 @@ var REGISTRO_URL = "";
         var t2=ytPlayer.getCurrentTime(), ini2=Math.max(0, t2-durManual);
         if(t2-ini2<3){ estado('⚠️ Deja correr el video unos segundos antes de marcar el clip.'); return; }
         crearTarjetaYt({ inicio:ini2, fin:t2, punt:90 });
-        estado('✂️ Clip manual marcado: '+fmt(ini2)+'–'+fmt(t2)+'. Ya está en la galería: dale a «Ver» para ver ese tramo o a «Guardar» para dejarlo en Mis clips.');
+        estado('✂️ Clip manual marcado: '+fmt(ini2)+'–'+fmt(t2)+'. Ya cuenta arriba y está en la galería: dale a «Ver» y se abre dentro de esa tarjeta, sin detener el live principal.');
         return;
       }
       if(!video || !isFinite(video.duration)){ estado('Primero carga un video en el panel.'); return; }
