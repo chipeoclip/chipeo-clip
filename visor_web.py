@@ -47,6 +47,15 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+# Motor del panel «Nuevo live · Clips con IA» (vc360_engine.py):
+# se importa ARRIBA y protegido — si el módulo no está, el visor
+# sigue igual; y al estar aquí, el empaquetador (PyInstaller) lo
+# mete dentro del .exe sin tocar el workflow de compilación.
+try:
+    import vc360_engine
+except Exception:
+    vc360_engine = None
+
 # ---------- Registro de visores (lo llena la app) ----------
 _VISORES = {}
 _LOCK = threading.Lock()
@@ -562,8 +571,8 @@ def asegurar_servidor():
     # para que el panel pueda mandarle links y ver los clips.
     # Si algo falla, el visor sigue como si nada.
     try:
-        import vc360_engine
-        vc360_engine.iniciar()
+        if vc360_engine is not None:
+            vc360_engine.iniciar()
     except Exception:
         pass
     with _LOCK:
