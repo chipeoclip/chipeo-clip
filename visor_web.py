@@ -363,6 +363,45 @@ class _Manejador(BaseHTTPRequestHandler):
 
     def do_GET(self):
         ruta = urllib.parse.urlparse(self.path).path
+        if ruta == "/vc360/estado":
+            try:
+                import vc360_trabajo
+                e = vc360_trabajo.estado()
+                self._json({"texto": e["texto"],
+                            "terminado": e["terminado"]})
+            except Exception:
+                self._json({"texto": "El trabajo de links no está "
+                                     "disponible en este programa.",
+                            "terminado": True})
+            return
+        if ruta == "/vc360/clips":
+            try:
+                import vc360_trabajo
+                self._json(vc360_trabajo.estado()["clips"])
+            except Exception:
+                self._json([])
+            return
+        if ruta.startswith("/vc360/clip/"):
+            nombre = os.path.basename(urllib.parse.unquote(
+                ruta[len("/vc360/clip/"):]))
+            ruta_f = ""
+            try:
+                import vc360_trabajo
+                ruta_f = os.path.join(
+                    vc360_trabajo.carpeta_clips(), nombre)
+            except Exception:
+                ruta_f = ""
+            if ruta_f and os.path.isfile(ruta_f):
+                with open(ruta_f, "rb") as f:
+                    cuerpo = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(len(cuerpo)))
+                self.end_headers()
+                self.wfile.write(cuerpo)
+            else:
+                self.send_error(404)
+            return
         if ruta == "/visor":
             cuerpo = _HTML.encode("utf-8")
             self.send_response(200)
@@ -481,6 +520,20 @@ class _Manejador(BaseHTTPRequestHandler):
 
     def do_POST(self):
         ruta = urllib.parse.urlparse(self.path).path
+        if ruta == "/vc360/start":
+            try:
+                largo = int(self.headers.get("Content-Length") or 0)
+                datos = json.loads(self.rfile.read(largo) or b"{}")
+            except Exception:
+                datos = {}
+            try:
+                import vc360_trabajo
+                ok = vc360_trabajo.iniciar(datos.get("url", ""),
+                                            datos.get("cfg") or {})
+                self._json({"ok": bool(ok)})
+            except Exception:
+                self._json({"ok": False})
+            return
         if ruta != "/api":
             self.send_error(404)
             return
@@ -504,6 +557,15 @@ class _Manejador(BaseHTTPRequestHandler):
 def asegurar_servidor():
     """Arranca (una sola vez) el servidor local del visor
     y devuelve la base http://127.0.0.1:PUERTO."""
+    # Motor del panel «Nuevo live · Clips con IA» (vc360): si el
+    # módulo está, se arranca su mini-servidor (127.0.0.1:8777)
+    # para que el panel pueda mandarle links y ver los clips.
+    # Si algo falla, el visor sigue como si nada.
+    try:
+        import vc360_engine
+        vc360_engine.iniciar()
+    except Exception:
+        pass
     with _LOCK:
         if _SERVIDOR["httpd"] is not None:
             return f"http://127.0.0.1:{_SERVIDOR['puerto']}"

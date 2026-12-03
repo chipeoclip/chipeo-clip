@@ -621,6 +621,17 @@
         <div class="vc360-prog" id="vc-progwrap"><i id="vc-prog"></i></div>
         <div class="opts" id="vc-scan-estado" style="margin-top:6px"></div>
       </div>
+      <div id="vc-manual" style="display:none;margin-top:12px">
+        <div class="opts" style="font-weight:800">CREAR CLIP MANUAL · ÚLTIMOS</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center">
+          <button type="button" class="chip vc-mchip" data-dur="15">15s</button>
+          <button type="button" class="chip vc-mchip" data-dur="30">30s</button>
+          <button type="button" class="chip vc-mchip chip-on" data-dur="60">60s</button>
+          <button type="button" class="chip vc-mchip" data-dur="90">90s</button>
+          <button type="button" class="chip vc-mchip" data-dur="120">120s</button>
+          <button type="button" class="btn-file" id="vc-marcar" style="cursor:pointer;font-weight:800">⏺ Marcar clip</button>
+        </div>
+      </div>
       <div class="opts" style="margin-top:14px;font-weight:800">OPCIONES PARA ESTE PROCESO</div>
       <div class="vc360-grid">
         <label>Clips por ciclo
@@ -669,7 +680,7 @@
       <div class="vc360-stats">
         <div class="vc360-stat"><b id="vc-stat-tiempo">0:00</b><span>Tiempo procesado</span></div>
         <div class="vc360-stat"><b id="vc-stat-clips">0</b><span>Clips generados</span></div>
-        <div class="vc360-stat"><b id="vc-stat-ciclos">0</b><span>Ciclos</span></div>
+        <div class="vc360-stat"><b id="vc-stat-capturado">0:00</b><span>Contenido capturado</span></div>
       </div>
       <div class="oknote" id="vc-estado" style="display:block;margin-top:10px">Listo: pega el enlace o sube un video, marca el permiso y dale a «Empezar a generar clips».</div>
       <div class="opts" style="margin-top:14px;font-weight:800">🎬 CLIPS GENERADOS</div>
@@ -1804,6 +1815,7 @@ var REGISTRO_URL = "";
   function goto(view){
     if (!el('view-' + view)) view = 'cortar';
     vistaActual = view;
+    try { localStorage.setItem('cc_vista', view); } catch (e) {}
     document.querySelectorAll('.view').forEach(function(v){ v.classList.remove('active'); });
     el('view-' + view).classList.add('active');
     document.querySelectorAll('#main-nav .ni').forEach(function(b){
@@ -1836,6 +1848,13 @@ var REGISTRO_URL = "";
     goto('cortar');
     setTimeout(function(){ var i = el('lk-input'); if (i) i.focus(); }, 60);
   });
+  // Al abrir o recargar la página, vuelve al apartado donde
+  // estabas (pedido del dueño: que NO salte solo a «Cortar»
+  // cuando estás trabajando en «En vivo»).
+  try {
+    var v0 = localStorage.getItem('cc_vista');
+    if (v0 && v0 !== 'cortar' && el('view-' + v0)) goto(v0);
+  } catch (e) {}
   // ---------- Fuente de video actual (para las previsualizaciones) ----------
   var fuenteActual = null; // {parsed:{kind,...}, label}
   function parseUrl(u){
@@ -3969,7 +3988,7 @@ var REGISTRO_URL = "";
     if(archivoURL) URL.revokeObjectURL(archivoURL);
     archivoURL=URL.createObjectURL(f);
     el('vc-filename').textContent='Archivo listo: '+f.name;
-    video.src=archivoURL; mostrarPlayer();
+    video.src=archivoURL; mostrarPlayer(); el('vc-manual').style.display='block';
     scanEstado('Video cargado. Dale a «Empezar a generar clips» y mira cómo lo analizo aquí mismo.');
   }
   function prepararAudio(){
@@ -3990,13 +4009,13 @@ var REGISTRO_URL = "";
     var sum=0; for(var i=0;i<d.length;i++){ var v=(d[i]-128)/128; sum+=v*v; }
     return Math.sqrt(sum/d.length);
   }
+  var capturadoSeg=0;
   function pintarStats(){
-    el('vc-stat-clips').textContent=String(clipsHechos.length);
+    el('vc-stat-clips').textContent=String(clipsHechos.length + clipsServidor);
     if(video && isFinite(video.duration) && video.duration>0){
       el('vc-stat-tiempo').textContent=fmt(Math.min(video.currentTime, video.duration));
-      var iv=(parseInt(el('vc-intervalo').value,10)||5)*60;
-      el('vc-stat-ciclos').textContent=String(Math.floor(video.currentTime/iv));
     }
+    el('vc-stat-capturado').textContent=fmt(capturadoSeg);
   }
   function evaluarCiclo(w0, w1){
     var cfg=leerCfg();
@@ -4036,8 +4055,8 @@ var REGISTRO_URL = "";
     card.innerHTML='<div class="foto"><img alt=""><span class="punt">'+c.punt+'</span></div>'+
       '<div class="cuerpo"><h5>'+titulo+'</h5>'+
       '<div class="meta">'+(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+'</div>'+
-      '<span class="vc360-chip">'+cfg['vc-cat']+'</span><span class="vc360-chip">Automático</span><span class="vc360-chip">🔊 energía alta</span>'+
-      '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-guardar="1">💾 Guardar</button><button type="button" data-quitar="1">✖</button></div></div>';
+      '<span class="vc360-chip">'+cfg['vc-cat']+'</span><span class="vc360-chip" data-estado-chip>'+(c.manual?'Manual':'Automático')+'</span><span class="vc360-chip">🔊 energía alta</span>'+
+      '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-guardar="1">💾 Guardar</button><button type="button" data-quitar="1">✖</button></div></div>';
     card._clip=c;
     card.querySelector('[data-ver]').addEventListener('click', function(){
       if(gainNode) gainNode.gain.value=0.9;
@@ -4046,6 +4065,12 @@ var REGISTRO_URL = "";
     });
     card.querySelector('[data-guardar]').addEventListener('click', function(){
       guardarEnMisClips(c, titulo);
+    });
+    card.querySelector('[data-aprobar]').addEventListener('click', function(){
+      var chip=card.querySelector('[data-estado-chip]');
+      var ap=chip.textContent!=='Aprobado';
+      chip.textContent=ap?'Aprobado':(c.manual?'Manual':'Automático');
+      this.textContent=ap?'✓ Aprobado':'✓ Aprobar';
     });
     card.querySelector('[data-quitar]').addEventListener('click', function(){
       clipsHechos=clipsHechos.filter(function(x){ return x!==c; });
@@ -4125,10 +4150,96 @@ var REGISTRO_URL = "";
       var ciclo=Math.floor(t/iv);
       if(cicloActual===-1) cicloActual=ciclo;
       if(ciclo>cicloActual){ evaluarCiclo(cicloActual*iv, ciclo*iv); cicloActual=ciclo; }
+      capturadoSeg=t;
       if(isFinite(d) && d>0) el('vc-prog').style.width=Math.round(100*t/d)+'%';
       pintarStats();
       scanEstado('Analizando… tiempo procesado '+fmt(t)+(isFinite(d)&&d>0 ? ' de '+fmt(d) : '')+' · ciclo '+(ciclo+1)+' · clips hasta ahora: '+clipsHechos.length);
     }, 200);
+  }
+  var MOTOR='http://127.0.0.1:8777';
+  var clipsServidor=0, clipsServVistos={}, pollMotorT=null;
+  function cfgMotor(){
+    var c=leerCfg();
+    return { clips:parseInt(c['vc-clips'],10)||3, intervalo:parseInt(c['vc-intervalo'],10)||5,
+             durmin:parseInt(c['vc-durmin'],10)||25, durmax:parseInt(c['vc-durmax'],10)||50,
+             subs:c['vc-subs'], categoria:c['vc-cat'], idioma:c['vc-idioma'], formato:c['vc-formato'] };
+  }
+  function crearTarjetaServidor(c){
+    if(clipsServVistos[c.id]) return;
+    clipsServVistos[c.id]=1; clipsServidor++;
+    el('vc-galeria-vacio').style.display='none';
+    var card=document.createElement('div'); card.className='vc360-clip';
+    card.innerHTML='<div class="foto"><img src="'+MOTOR+'/vc360/media/'+c.thumb+'" alt=""><span class="punt">'+c.punt+'</span></div>'+
+      '<div class="cuerpo"><h5>'+c.titulo+'</h5>'+
+      '<div class="meta">'+c.dur+'s · '+c.rango+'</div>'+
+      '<span class="vc360-chip">'+c.categoria+'</span><span class="vc360-chip" data-estado-chip>'+c.estado+'</span>'+
+      '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-bajar="1">⬇ Bajar</button><button type="button" data-quitar="1">✖</button></div></div>';
+    card.querySelector('[data-ver]').addEventListener('click', function(){
+      var ifr=document.getElementById('vc-embed'); if(ifr) ifr.style.display='none';
+      video.style.display='block'; mostrarPlayer();
+      video.src=MOTOR+'/vc360/media/'+c.archivo; video.playbackRate=1; video.currentTime=0; video.play();
+      scanEstado('Viendo el clip cortado: '+c.titulo+' ('+c.rango+').');
+    });
+    card.querySelector('[data-bajar]').addEventListener('click', function(){
+      var a=document.createElement('a'); a.href=MOTOR+'/vc360/media/'+c.archivo; a.download=c.archivo;
+      document.body.appendChild(a); a.click(); a.remove();
+    });
+    card.querySelector('[data-aprobar]').addEventListener('click', function(){
+      var chip=card.querySelector('[data-estado-chip]');
+      var ap=chip.textContent!=='Aprobado';
+      chip.textContent=ap?'Aprobado':'Automático';
+      this.textContent=ap?'✓ Aprobado':'✓ Aprobar';
+    });
+    card.querySelector('[data-quitar]').addEventListener('click', function(){
+      card.remove(); clipsServidor--; pintarStats();
+    });
+    el('vc-galeria').appendChild(card);
+    pintarStats();
+  }
+  function pollMotor(){
+    fetch(MOTOR+'/vc360/estado').then(function(r){ return r.json(); }).then(function(e){
+      el('vc-stat-tiempo').textContent=fmt(e.tiempo_procesado||0);
+      el('vc-stat-capturado').textContent=fmt(e.contenido_capturado||0);
+      el('vc-stat-clips').textContent=String(e.clips||0);
+      if(e.fase==='error'){
+        clearInterval(pollMotorT); pollMotorT=null;
+        estado('⚠️ El motor en tu PC no pudo con ese link: '+e.error);
+        return;
+      }
+      estado('🧠 El motor en tu PC está trabajando: '+e.fase+' · '+e.clips+' clips · ciclo '+e.ciclos+' · procesado '+fmt(e.tiempo_procesado||0)+'. Los clips van saliendo abajo, en la galería.');
+      fetch(MOTOR+'/vc360/clips').then(function(r){ return r.json(); }).then(function(j){
+        (j.clips||[]).forEach(crearTarjetaServidor);
+      }).catch(function(){});
+      if(e.fase==='listo'){
+        clearInterval(pollMotorT); pollMotorT=null;
+        estado('✅ Listo: el motor sacó '+e.clips+' clips de ese link. Están en la galería, aquí en tu En vivo: míralos, apruébalos o bájalos.');
+      }
+    }).catch(function(){
+      clearInterval(pollMotorT); pollMotorT=null;
+      estado('⚠️ Se cortó la conexión con el motor de tu PC.');
+    });
+  }
+  function arrancarMotor(url){
+    fetch(MOTOR+'/vc360/start', { method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ url:url, cfg:cfgMotor() }) })
+    .then(function(r){ return r.json(); }).then(function(j){
+      if(!j.ok){ estado('⚠️ El motor dijo: '+j.error); return; }
+      estado('🧠 El motor en tu PC agarró el link y ya está trabajando. Aquí ves el proceso y los clips cuando salen.');
+      if(pollMotorT) clearInterval(pollMotorT);
+      pollMotorT=setInterval(pollMotor, 3000); pollMotor();
+    }).catch(function(){ estado('⚠️ El motor no respondió al mandarle el link.'); });
+  }
+  function embedYoutube(url){
+    var yt=url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/live\/)([A-Za-z0-9_-]{6,})/);
+    if(!yt) return false;
+    mostrarPlayer();
+    var wrap=el('vc-playerwrap');
+    var ifr=document.getElementById('vc-embed');
+    if(!ifr){ ifr=document.createElement('iframe'); ifr.id='vc-embed'; ifr.style.cssText='width:100%;aspect-ratio:16/9;border:0;border-radius:12px;background:#000'; ifr.setAttribute('allowfullscreen',''); wrap.insertBefore(ifr, wrap.children[1]); }
+    ifr.src='https://www.youtube.com/embed/'+yt[1];
+    video.style.display='none'; ifr.style.display='block';
+    fetch('https://noembed.com/embed?url='+encodeURIComponent(url)).then(function(r){ return r.json(); }).then(function(j){ if(j && j.title) scanEstado('Video: «'+j.title+'»'+(j.author_name ? ' · '+j.author_name : '')); }).catch(function(){});
+    return true;
   }
   function empezar(){
     guardarCfg();
@@ -4145,22 +4256,9 @@ var REGISTRO_URL = "";
     if(permiso && !permiso.checked){ estado('⚠️ Marca la casilla de permiso para poder empezar.'); return; }
     var job={ fuente:url, cfg:leerCfg(), startedAt:Date.now() };
     try{ localStorage.setItem(JOB, JSON.stringify(job)); }catch(e){}
-    var yt=url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/live\/)([A-Za-z0-9_-]{6,})/);
-    if(yt){
-      mostrarPlayer();
-      video.removeAttribute('src'); video.load();
-      var wrap=el('vc-playerwrap');
-      var ifr=document.getElementById('vc-embed');
-      if(!ifr){ ifr=document.createElement('iframe'); ifr.id='vc-embed'; ifr.style.cssText='width:100%;aspect-ratio:16/9;border:0;border-radius:12px;background:#000'; ifr.setAttribute('allowfullscreen',''); wrap.insertBefore(ifr, wrap.children[1]); }
-      ifr.src='https://www.youtube.com/embed/'+yt[1];
-      video.style.display='none'; ifr.style.display='block';
-      estado('📺 Tu live se ve aquí dentro. Pero YouTube no deja que una página analice su video: el análisis con estos ajustes ('+job.cfg['vc-clips']+' clips cada '+job.cfg['vc-intervalo']+' min, de '+job.cfg['vc-durmin']+' a '+job.cfg['vc-durmax']+' s) lo hace el programa en tu PC, y el pedido ya quedó anotado. Si tienes el video como ARCHIVO, súbelo aquí y sí lo analizo yo mismo, ahora mismo, delante de ti.');
-      fetch('https://noembed.com/embed?url='+encodeURIComponent(url)).then(function(r){ return r.json(); }).then(function(j){ if(j && j.title) scanEstado('Video: «'+j.title+'»'+(j.author_name ? ' · '+j.author_name : '')); }).catch(function(){});
-      return;
-    }
     if(/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url)){
       fuenteDirecta=url; archivoFile=null;
-      video.crossOrigin='anonymous'; video.src=url; mostrarPlayer();
+      video.crossOrigin='anonymous'; video.src=url; mostrarPlayer(); el('vc-manual').style.display='block';
       scanEstado('Cargando el video del link…');
       video.addEventListener('loadedmetadata', function onLM(){
         video.removeEventListener('loadedmetadata', onLM);
@@ -4172,7 +4270,17 @@ var REGISTRO_URL = "";
       });
       return;
     }
-    estado('Ese link es de una plataforma que no deja embeber ni analizar su video en una página web. El pedido quedó anotado con tus ajustes para el programa de Windows. Si tienes el video como archivo, súbelo aquí y lo analizo yo mismo, ahora mismo.');
+    /* Link de plataforma (YouTube/Kick/Twitch...): el que baja y
+       corta de verdad es el MOTOR en la PC (igual que la
+       herramienta del video, que corre en la computadora de su
+       dueño). Se le manda el link y se mira el proceso aquí. */
+    embedYoutube(url);
+    fetch(MOTOR+'/vc360/estado').then(function(r){
+      if(!r.ok) throw new Error('sin motor');
+      arrancarMotor(url);
+    }).catch(function(){
+      estado('📺 Tu video se ve aquí dentro. El motor de cortes no está conectado en este aparato: el análisis con estos ajustes ('+(job.cfg['vc-clips']||'3')+' clips cada '+(job.cfg['vc-intervalo']||'5')+' min, de '+(job.cfg['vc-durmin']||'25')+' a '+(job.cfg['vc-durmax']||'50')+' s) lo hace el programa en tu PC — como la herramienta del video, que también corre en una computadora — y el pedido ya quedó anotado. Con el programa abierto, esta misma página le manda el link y aquí ves los clips salir.');
+    });
   }
   function init(){
     video=el('vc-video'); if(!video) return;
@@ -4185,6 +4293,23 @@ var REGISTRO_URL = "";
       drop.addEventListener('dragover', function(ev){ ev.preventDefault(); });
       drop.addEventListener('drop', function(ev){ ev.preventDefault(); if(ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0]) cargarArchivo(ev.dataTransfer.files[0]); });
     }
+    var durManual=60;
+    document.querySelectorAll('.vc-mchip').forEach(function(ch){
+      ch.addEventListener('click', function(){
+        document.querySelectorAll('.vc-mchip').forEach(function(x){ x.classList.remove('chip-on'); });
+        ch.classList.add('chip-on'); durManual=parseInt(ch.getAttribute('data-dur'),10)||60;
+      });
+    });
+    var marcar=el('vc-marcar');
+    if(marcar) marcar.addEventListener('click', function(){
+      if(!video || !isFinite(video.duration)){ estado('Primero carga un video en el panel.'); return; }
+      var t=video.currentTime, ini=Math.max(0, t-durManual);
+      if(t-ini<3){ estado('⚠️ Deja correr el video unos segundos antes de marcar el clip.'); return; }
+      crearTarjeta({ inicio:ini, fin:t, punt:90, ciclo:0, manual:true });
+      pintarStats();
+      estado('✂️ Clip manual marcado: '+fmt(ini)+'–'+fmt(t)+'. Está en la galería.');
+    });
+    fetch(MOTOR+'/vc360/estado').then(function(r){ if(r.ok) estado('✅ Motor de clips conectado en tu PC: pega un link y dale a Empezar — el análisis y los cortes pasan aquí, en tu En vivo, y ves los clips salir.'); }).catch(function(){});
     el('vc-start').addEventListener('click', empezar);
     el('vc-stop').addEventListener('click', function(){ terminarEscaneo('parado por ti'); });
     video.addEventListener('ended', function(){ if(escaneando) terminarEscaneo('video completo'); });
