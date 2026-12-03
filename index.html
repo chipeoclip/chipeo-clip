@@ -593,6 +593,12 @@
       .vc360-chip{display:inline-block;background:#16265c;border:1px solid #2b3f7d;border-radius:99px;padding:1px 8px;font-size:11px;margin:2px 2px 0 0}
       .vc360-acts{display:flex;gap:6px;margin-top:8px}
       .vc360-acts button{flex:1;cursor:pointer;font-weight:800;border-radius:8px;border:1px solid #2b3f7d;background:#16265c;color:#e8eefc;padding:6px 4px;font-size:12px}
+      .vc-step{display:flex;gap:6px;align-items:stretch}
+      .vc-step input{flex:1;min-width:0}
+      .vc-step-btns{display:flex;flex-direction:column;gap:4px}
+      .vc-step-btns button{flex:1;background:#16265c;border:1px solid #2b3f7d;color:#ffffff;border-radius:8px;cursor:pointer;font-size:11px;line-height:1;padding:2px 10px;font-weight:900}
+      .vc-step-btns button:active{background:#38bdf8;color:#0a1230}
+      #vc360-card select.sel{-webkit-appearance:none;appearance:none;background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;padding-right:30px}
       @media (max-width:640px){.vc360-grid{grid-template-columns:1fr}}
     </style>
     <div class="card" id="vc360-card">
@@ -4345,6 +4351,13 @@ var REGISTRO_URL = "";
     if(permiso && !permiso.checked){ estado('⚠️ Marca la casilla de permiso para poder empezar.'); return; }
     var job={ fuente:url, cfg:leerCfg(), startedAt:Date.now() };
     try{ localStorage.setItem(JOB, JSON.stringify(job)); }catch(e){}
+    if(/\.m3u8(\?|#|$)/i.test(url)){
+      fuenteDirecta=url; archivoFile=null;
+      mostrarPlayer(); el('vc-manual').style.display='block';
+      scanEstado('Cargando el stream del link…');
+      cargarHls(url);
+      return;
+    }
     if(/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url)){
       fuenteDirecta=url; archivoFile=null;
       video.crossOrigin='anonymous'; video.src=url; mostrarPlayer(); el('vc-manual').style.display='block';
@@ -4368,12 +4381,61 @@ var REGISTRO_URL = "";
       if(!r.ok) throw new Error('sin motor');
       arrancarMotor(url);
     }).catch(function(){
+      if(/kick\.com\//i.test(url)){
+        estado('Ese link es de Kick: Kick no deja que una página lea su video directo (lo verifiqué hoy), así que el corte de Kick lo hace el motor del programa en tu PC — el pedido ya quedó anotado con tus ajustes. Si me pasas el link del stream directo (m3u8) o el video como archivo, sí lo proceso aquí mismo en la página.');
+        scanEstado('Link de Kick anotado para el motor.');
+        return;
+      }
       procesarYoutube();
     });
+  }
+  function cargarHls(url){
+    function listo(){ empezarEscaneo(); }
+    function fallo(){ estado('⚠️ Ese stream no cargó en la página (la otra web no lo dejó pasar).'); }
+    if(video.canPlayType && video.canPlayType('application/vnd.apple.mpegurl')){
+      video.src=url;
+      video.addEventListener('loadedmetadata', function h1(){ video.removeEventListener('loadedmetadata', h1); listo(); });
+      video.addEventListener('error', function h2(){ video.removeEventListener('error', h2); fallo(); });
+      return;
+    }
+    function enganchar(){
+      if(!window.Hls){ fallo(); return; }
+      if(!Hls.isSupported()){ fallo(); return; }
+      var h=new Hls();
+      h.loadSource(url); h.attachMedia(video);
+      h.on(Hls.Events.MANIFEST_PARSED, function(){ listo(); });
+      h.on(Hls.Events.ERROR, function(ev, data){ if(data && data.fatal) fallo(); });
+    }
+    if(window.Hls){ enganchar(); return; }
+    var sc=document.createElement('script');
+    sc.src='https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js';
+    sc.onload=enganchar; sc.onerror=fallo;
+    document.head.appendChild(sc);
+  }
+  function ponerFlechas(id){
+    var inp=el(id); if(!inp || inp._conFlechas) return; inp._conFlechas=1;
+    var wrap=document.createElement('div'); wrap.className='vc-step';
+    var btns=document.createElement('div'); btns.className='vc-step-btns';
+    var up=document.createElement('button'); up.type='button'; up.textContent='▲'; up.setAttribute('aria-label','Subir');
+    var dn=document.createElement('button'); dn.type='button'; dn.textContent='▼'; dn.setAttribute('aria-label','Bajar');
+    btns.appendChild(up); btns.appendChild(dn);
+    inp.parentNode.insertBefore(wrap, inp);
+    wrap.appendChild(inp); wrap.appendChild(btns);
+    function paso(dir){
+      var v=parseFloat(inp.value)||0, st=parseFloat(inp.step)||1;
+      var min=inp.min!==''?parseFloat(inp.min):-Infinity, max=inp.max!==''?parseFloat(inp.max):Infinity;
+      v=Math.max(min, Math.min(max, v+dir*st));
+      inp.value=v;
+      inp.dispatchEvent(new Event('change', { bubbles:true }));
+      inp.dispatchEvent(new Event('input', { bubbles:true }));
+    }
+    up.addEventListener('click', function(){ paso(1); });
+    dn.addEventListener('click', function(){ paso(-1); });
   }
   function init(){
     video=el('vc-video'); if(!video) return;
     cargarCfg(); actualizarHint();
+    ['vc-clips','vc-intervalo','vc-durmin','vc-durmax'].forEach(ponerFlechas);
     ids.forEach(function(id){ var n=el(id); if(n) n.addEventListener('change', function(){ guardarCfg(); actualizarHint(); }); });
     var file=el('vc-file');
     if(file) file.addEventListener('change', function(){ if(file.files && file.files[0]) cargarArchivo(file.files[0]); });
