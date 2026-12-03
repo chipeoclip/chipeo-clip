@@ -561,6 +561,101 @@
 
     <!-- ================= VISTA: EN VIVO ================= -->
     <section class="view" id="view-envivo">
+
+    <!-- ===== NUEVO LIVE · CLIPS CON IA (panel estilo el del video
+         de referencia que mandó el dueño, 2026-12-03): enlace o
+         archivo, opciones por proceso (clips por ciclo, intervalo,
+         duración mínima/máxima, subtítulos, categoría, idioma,
+         formato) y la galería de clips generados. Los contadores
+         son del proceso anotado en ESTE navegador; sin proceso,
+         marcan cero y la galería enseña su estado vacío. ===== -->
+    <style>
+      .vc360-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin-top:8px}
+      .vc360-grid label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:700}
+      .vc360-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
+      .vc360-stat{background:#0a1230;border:1px solid #22336e;border-radius:12px;padding:10px;text-align:center}
+      .vc360-stat b{display:block;font-size:20px;color:#38bdf8}
+      .vc360-stat span{font-size:12px;opacity:.85}
+      .vc360-drop{display:block;border:2px dashed #2b3f7d;border-radius:12px;padding:18px;text-align:center;cursor:pointer;margin-top:8px}
+      .vc360-drop:hover{border-color:#38bdf8}
+      .vc360-gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:8px}
+      @media (max-width:640px){.vc360-grid{grid-template-columns:1fr}}
+    </style>
+    <div class="card" id="vc360-card">
+      <h3>🤖 Nuevo live — Clips con IA</h3>
+      <div class="opts">Pega el enlace de un live (YouTube, Twitch, Kick...) o de un video, o sube un archivo. La IA lo analiza por ciclos y saca los clips sola, con el zoom acomodado al formato que elijas.</div>
+      <div style="margin-top:10px">
+        <label style="display:block;font-size:13px;font-weight:700;margin-bottom:4px">Enlace del live o del video</label>
+        <input class="link" id="vc-link" type="text" placeholder="https://www.youtube.com/watch?v=..." style="width:100%">
+      </div>
+      <label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-size:14px;cursor:pointer">
+        <input type="checkbox" id="vc-permiso" style="margin-top:3px">
+        <span>Tengo permiso para usar este contenido (es mío o el creador lo autoriza).</span>
+      </label>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px">
+        <button type="button" class="btn-file" id="vc-start" style="cursor:pointer;font-weight:800">▶ Empezar a generar clips</button>
+        <span class="opts" id="vc-hint">Si es un live, se analiza cada 5 min · 3 clips por ciclo</span>
+      </div>
+      <div class="opts" style="margin-top:14px;font-weight:800">O SUBE UN VIDEO GRABADO</div>
+      <label class="vc360-drop" id="vc-drop">Arrastra un video aquí o haz clic (MP4, MKV, MOV, WEBM...)
+        <input id="vc-file" type="file" accept="video/*,.mkv,.webm" style="display:none">
+      </label>
+      <div class="opts" id="vc-filename" style="margin-top:4px"></div>
+      <div class="opts" style="margin-top:14px;font-weight:800">OPCIONES PARA ESTE PROCESO</div>
+      <div class="vc360-grid">
+        <label>Clips por ciclo
+          <input class="inp" id="vc-clips" type="number" min="1" max="20" value="3">
+        </label>
+        <label>Intervalo (minutos)
+          <input class="inp" id="vc-intervalo" type="number" min="1" max="60" value="5">
+        </label>
+        <label>Duración mínima (s)
+          <input class="inp" id="vc-durmin" type="number" min="5" max="600" value="25">
+        </label>
+        <label>Duración máxima (s)
+          <input class="inp" id="vc-durmax" type="number" min="10" max="900" value="50">
+        </label>
+        <label>Subtítulos
+          <select class="sel" id="vc-subs">
+            <option value="si" selected>Sí, con subtítulos</option>
+            <option value="no">Sin subtítulos</option>
+          </select>
+        </label>
+        <label>Categoría
+          <select class="sel" id="vc-cat">
+            <option value="general" selected>general</option>
+            <option value="podcast">podcast</option>
+            <option value="humor">humor</option>
+            <option value="gaming">gaming</option>
+            <option value="deportes">deportes</option>
+            <option value="noticias">noticias</option>
+          </select>
+        </label>
+        <label>Idioma
+          <select class="sel" id="vc-idioma">
+            <option value="es-caribe" selected>Español (incl. dominicano/caribeño)</option>
+            <option value="es">Español general</option>
+            <option value="en">Inglés</option>
+          </select>
+        </label>
+        <label>Formato (zoom)
+          <select class="sel" id="vc-formato">
+            <option value="vertical" selected>Vertical 9:16 con zoom · teléfono</option>
+            <option value="horizontal">Horizontal 16:9 · YouTube</option>
+          </select>
+        </label>
+      </div>
+      <div class="opts" style="margin-top:10px">Se procesan fuentes públicas o autorizadas. La app no evita DRM ni restricciones de acceso. Eres responsable de tener los derechos de los videos que cortes.</div>
+      <div class="vc360-stats">
+        <div class="vc360-stat"><b id="vc-stat-tiempo">0:00</b><span>Tiempo procesado</span></div>
+        <div class="vc360-stat"><b id="vc-stat-clips">0</b><span>Clips generados</span></div>
+        <div class="vc360-stat"><b id="vc-stat-ciclos">0</b><span>Ciclos</span></div>
+      </div>
+      <div class="oknote" id="vc-estado" style="display:block;margin-top:10px">Listo: pega el enlace, marca el permiso y dale a «Empezar a generar clips».</div>
+      <div class="opts" style="margin-top:14px;font-weight:800">🎬 CLIPS GENERADOS</div>
+      <div class="vc360-gal" id="vc-galeria"></div>
+      <div class="oknote" id="vc-galeria-vacio" style="display:block">Todavía no hay clips de este proceso. Cuando el programa en tu PC genere clips con estos ajustes, aparecen aquí y en «Mis clips».</div>
+    </div>
     <div class="hint">Pega el link del en vivo (YouTube) o sube una grabación: el video corre <b>dentro de esta página</b>, sin abrir otra pestaña.</div>
     <div class="linkbar">
       <input class="link" id="lv-input" type="text" placeholder="pega el link del en vivo aquí...">
@@ -3816,6 +3911,107 @@ var REGISTRO_URL = "";
   renderMisClips();
   logHist('Página abierta. Licencia en esta página: ' + (esDueno() ? 'dueño activa' : (licenciaGuardada() ? 'activa' : 'sin activar')) + '.');
   regActividad('pagina', 'Página abierta', 'cortar');
+})();
+</script>
+
+<script>
+/* ===== Panel «Nuevo live — Clips con IA» (vc360) =====
+   Guarda los ajustes del proceso en este navegador y anota el
+   pedido; los cortes los hace el programa en la PC del usuario.
+   Los contadores enseñan el proceso anotado aquí: sin pedido,
+   cero — nada inventado. */
+(function(){
+  var CFG='cc_vc360_cfg', JOB='cc_vc360_job';
+  function el(id){return document.getElementById(id);}
+  var ids=['vc-clips','vc-intervalo','vc-durmin','vc-durmax','vc-subs','vc-cat','vc-idioma','vc-formato'];
+  function leerCfg(){
+    var c={};
+    ids.forEach(function(id){ var n=el(id); if(n) c[id]=n.value; });
+    return c;
+  }
+  function guardarCfg(){ try{ localStorage.setItem(CFG, JSON.stringify(leerCfg())); }catch(e){} }
+  function cargarCfg(){
+    try{
+      var c=JSON.parse(localStorage.getItem(CFG)||'null'); if(!c) return;
+      ids.forEach(function(id){ if(c[id]!=null && el(id)) el(id).value=c[id]; });
+    }catch(e){}
+  }
+  function actualizarHint(){
+    var h=el('vc-hint'); if(!h) return;
+    h.textContent='Si es un live, se analiza cada '+(el('vc-intervalo').value||'5')+' min · '+(el('vc-clips').value||'3')+' clips por ciclo';
+  }
+  function fmtTiempo(ms){
+    var s=Math.floor(ms/1000), m=Math.floor(s/60), ss=s%60, hh=Math.floor(m/60);
+    if(hh>0) return hh+':'+String(m%60).padStart(2,'0')+':'+String(ss).padStart(2,'0');
+    return m+':'+String(ss).padStart(2,'0');
+  }
+  function pintarStats(){
+    var job=null;
+    try{ job=JSON.parse(localStorage.getItem(JOB)||'null'); }catch(e){}
+    var t=el('vc-stat-tiempo'), c=el('vc-stat-ciclos');
+    if(job && job.startedAt){
+      var ms=Date.now()-job.startedAt;
+      if(t) t.textContent=fmtTiempo(ms);
+      if(c){
+        var intervaloMin=parseInt(job.cfg && job.cfg['vc-intervalo'],10)||5;
+        c.textContent=String(Math.floor(ms/(intervaloMin*60000)));
+      }
+    } else {
+      if(t) t.textContent='0:00';
+      if(c) c.textContent='0';
+    }
+  }
+  var archivoNombre='';
+  function init(){
+    if(!el('vc-start')) return;
+    cargarCfg(); actualizarHint(); pintarStats();
+    ids.forEach(function(id){ var n=el(id); if(n) n.addEventListener('change', function(){ guardarCfg(); actualizarHint(); }); });
+    var link=el('vc-link');
+    var file=el('vc-file');
+    if(file) file.addEventListener('change', function(){
+      if(file.files && file.files[0]){
+        archivoNombre=file.files[0].name;
+        var fn=el('vc-filename'); if(fn) fn.textContent='Archivo listo: '+archivoNombre;
+      }
+    });
+    var drop=el('vc-drop');
+    if(drop){
+      drop.addEventListener('dragover', function(ev){ ev.preventDefault(); });
+      drop.addEventListener('drop', function(ev){
+        ev.preventDefault();
+        if(ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0]){
+          archivoNombre=ev.dataTransfer.files[0].name;
+          var fn=el('vc-filename'); if(fn) fn.textContent='Archivo listo: '+archivoNombre;
+        }
+      });
+    }
+    el('vc-start').addEventListener('click', function(){
+      var est=el('vc-estado');
+      var url=(link && link.value || '').trim();
+      if(!url && !archivoNombre){
+        est.textContent='⚠️ Falta el enlace del live/video o subir un archivo.';
+        return;
+      }
+      var permiso=el('vc-permiso');
+      if(permiso && !permiso.checked){
+        est.textContent='⚠️ Marca la casilla de permiso para poder empezar.';
+        return;
+      }
+      var durMin=parseInt(el('vc-durmin').value,10), durMax=parseInt(el('vc-durmax').value,10);
+      if(durMin && durMax && durMax<durMin){
+        est.textContent='⚠️ La duración máxima no puede ser menor que la mínima.';
+        return;
+      }
+      guardarCfg();
+      var job={ fuente: url || ('archivo:'+archivoNombre), cfg: leerCfg(), startedAt: Date.now() };
+      try{ localStorage.setItem(JOB, JSON.stringify(job)); }catch(e){}
+      pintarStats();
+      est.textContent='✅ Proceso anotado con estos ajustes: '+(job.cfg['vc-clips']||'3')+' clips cada '+(job.cfg['vc-intervalo']||'5')+' min, de '+(job.cfg['vc-durmin']||'25')+' a '+(job.cfg['vc-durmax']||'50')+' segundos. El programa en tu PC lo corre y va dejando los clips en «Mis clips».';
+    });
+    setInterval(pintarStats, 30000);
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
 })();
 </script>
 </body>
