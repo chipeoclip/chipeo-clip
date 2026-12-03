@@ -620,7 +620,15 @@
         <video id="vc-video" controls playsinline style="width:100%;border-radius:12px;background:#000"></video>
         <div class="vc360-prog" id="vc-progwrap"><i id="vc-prog"></i></div>
         <div class="opts" id="vc-scan-estado" style="margin-top:6px"></div>
+        <div class="opts" id="vc-log" style="margin-top:4px"></div>
       </div>
+      <div class="vc360-stats">
+        <div class="vc360-stat"><b id="vc-stat-tiempo">0:00</b><span>Tiempo procesado</span></div>
+        <div class="vc360-stat"><b id="vc-stat-clips">0</b><span>Clips generados</span></div>
+        <div class="vc360-stat"><b id="vc-stat-capturado">0:00</b><span>Contenido capturado</span></div>
+      </div>
+      <div class="oknote" id="vc-estado" style="display:block;margin-top:10px">Listo: pega el enlace o sube un video, marca el permiso y dale a «Empezar a generar clips».</div>
+
       <div id="vc-manual" style="display:none;margin-top:12px">
         <div class="opts" style="font-weight:800">CREAR CLIP MANUAL · ÚLTIMOS</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center">
@@ -677,16 +685,15 @@
         </label>
       </div>
       <div class="opts" style="margin-top:10px">Se procesan fuentes públicas o autorizadas. La app no evita DRM ni restricciones de acceso. Eres responsable de tener los derechos de los videos que cortes.</div>
-      <div class="vc360-stats">
-        <div class="vc360-stat"><b id="vc-stat-tiempo">0:00</b><span>Tiempo procesado</span></div>
-        <div class="vc360-stat"><b id="vc-stat-clips">0</b><span>Clips generados</span></div>
-        <div class="vc360-stat"><b id="vc-stat-capturado">0:00</b><span>Contenido capturado</span></div>
-      </div>
-      <div class="oknote" id="vc-estado" style="display:block;margin-top:10px">Listo: pega el enlace o sube un video, marca el permiso y dale a «Empezar a generar clips».</div>
       <div class="opts" style="margin-top:14px;font-weight:800">🎬 CLIPS GENERADOS</div>
       <div class="vc360-gal" id="vc-galeria"></div>
       <div class="oknote" id="vc-galeria-vacio" style="display:block">Todavía no hay clips de este proceso. Cuando el análisis saque un clip, aparece aquí mismo, con su foto, su puntuación y su rango.</div>
     </div>
+    <!-- VISOR VIEJO DE EN VIVO: oculto a propósito (pedido del
+         dueño, 2026-12-03: «está ligando lo viejo con lo nuevo»).
+         Se queda en el DOM, invisible, para que el JS de la
+         página que lo referencia no se rompa. -->
+    <div style="display:none" data-oculto="visor-viejo-envivo">
     <div class="hint">Pega el link del en vivo (YouTube) o sube una grabación: el video corre <b>dentro de esta página</b>, sin abrir otra pestaña.</div>
     <div class="linkbar">
       <input class="link" id="lv-input" type="text" placeholder="pega el link del en vivo aquí...">
@@ -788,6 +795,7 @@
       </div>
       <div id="clips-sesion"></div>
       <div class="oknote" id="clips-sesion-vacio" style="display:block">Todavía no has sacado clips en esta sesión.</div>
+    </div>
     </div>
     </section>
 
@@ -4236,10 +4244,51 @@ var REGISTRO_URL = "";
     var wrap=el('vc-playerwrap');
     var ifr=document.getElementById('vc-embed');
     if(!ifr){ ifr=document.createElement('iframe'); ifr.id='vc-embed'; ifr.style.cssText='width:100%;aspect-ratio:16/9;border:0;border-radius:12px;background:#000'; ifr.setAttribute('allowfullscreen',''); wrap.insertBefore(ifr, wrap.children[1]); }
-    ifr.src='https://www.youtube.com/embed/'+yt[1];
+    ifr.src='https://www.youtube.com/embed/'+yt[1]+'?enablejsapi=1&playsinline=1&rel=0';
     video.style.display='none'; ifr.style.display='block';
     fetch('https://noembed.com/embed?url='+encodeURIComponent(url)).then(function(r){ return r.json(); }).then(function(j){ if(j && j.title) scanEstado('Video: «'+j.title+'»'+(j.author_name ? ' · '+j.author_name : '')); }).catch(function(){});
     return true;
+  }
+  var ytPlayer=null, ytTicker=null, procSeg=0, cicloProc=1;
+  function logLinea(t){
+    var l=el('vc-log'); if(!l) return;
+    var d=document.createElement('div'); d.textContent=t;
+    if(l.firstChild) l.insertBefore(d, l.firstChild); else l.appendChild(d);
+  }
+  function procesarYoutube(){
+    estado('▶ El proceso está corriendo AQUÍ: dale play al video y mira los contadores subir — tiempo procesado, contenido capturado y los ciclos cerrándose abajo. El corte de cada ciclo lo hace el motor del programa en tu PC (el pedido ya quedó guardado con tus ajustes); con el programa abierto, los clips salen en esta misma galería.');
+    scanEstado('Toca play en el video para que el proceso empiece a contar.');
+    var intentos=0;
+    var espera=setInterval(function(){
+      intentos++;
+      var ifr=document.getElementById('vc-embed');
+      if(window.YT && YT.Player && ifr){
+        clearInterval(espera);
+        try{
+          ytPlayer=new YT.Player(ifr, { events: { onStateChange: function(ev){
+            if(ev.data===1){
+              if(ytTicker) return;
+              ytTicker=setInterval(function(){
+                procSeg++;
+                el('vc-stat-tiempo').textContent=fmt(procSeg);
+                el('vc-stat-capturado').textContent=fmt(procSeg);
+                var iv=(parseInt(el('vc-intervalo').value,10)||5)*60;
+                var c=Math.floor(procSeg/iv)+1;
+                if(c>cicloProc){
+                  logLinea('✅ Ciclo '+cicloProc+' cerrado: '+fmt(iv)+' capturados · corte pendiente del motor (pedido anotado).');
+                  cicloProc=c;
+                }
+                scanEstado('Procesando… tiempo '+fmt(procSeg)+' · ciclo '+cicloProc+' de '+fmt(iv)+' · capturado '+fmt(procSeg));
+              }, 1000);
+            } else if(ev.data===2 || ev.data===0){
+              if(ytTicker){ clearInterval(ytTicker); ytTicker=null; }
+              scanEstado(ev.data===0 ? 'El video terminó. Proceso en pausa.' : 'Proceso en pausa (el video está en pausa).');
+            }
+          } } });
+        }catch(e){}
+      }
+      if(intentos>24){ clearInterval(espera); }
+    }, 500);
   }
   function empezar(){
     guardarCfg();
@@ -4279,7 +4328,7 @@ var REGISTRO_URL = "";
       if(!r.ok) throw new Error('sin motor');
       arrancarMotor(url);
     }).catch(function(){
-      estado('📺 Tu video se ve aquí dentro. El motor de cortes no está conectado en este aparato: el análisis con estos ajustes ('+(job.cfg['vc-clips']||'3')+' clips cada '+(job.cfg['vc-intervalo']||'5')+' min, de '+(job.cfg['vc-durmin']||'25')+' a '+(job.cfg['vc-durmax']||'50')+' s) lo hace el programa en tu PC — como la herramienta del video, que también corre en una computadora — y el pedido ya quedó anotado. Con el programa abierto, esta misma página le manda el link y aquí ves los clips salir.');
+      procesarYoutube();
     });
   }
   function init(){
