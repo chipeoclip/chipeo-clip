@@ -1,0 +1,143 @@
+# ============================================================
+#  ChipeoClip · MOTOR EN LA NUBE (GitHub Actions)
+#  ----------------------------------------------------------
+#  Este script corre en los servidores de GitHub (gratis para
+#  repos publicos), NO en la computadora de nadie. La pagina le
+#  manda el link y los ajustes; el baja el video con yt-dlp,
+#  analiza la energia del audio por ciclos (igual que el panel
+#  «Nuevo live · Clips con IA»), corta los mejores momentos y
+#  deja los clips + un resultado.json que la pagina lee para
+#  enseñarlos en la galeria, listos para bajar.
+#
+#  Uso: python3 motor_nube.py <url> <cfg.json> <carpeta-salida>
+# ============================================================
+import json
+import math
+import os
+import struct
+import subprocess
+import sys
+import wave
+
+def correr(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+def descargar(url, carpeta):
+    salida = os.path.join(carpeta, "fuente.%(ext)s")
+    extra = ["--no-check-certificate"] if os.environ.get("MOTOR_NUBE_SIN_SSL") else []
+    r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra + [
+                "-f", "bv*[height<=720]+ba/b[height<=720]/b",
+                "--merge-output-format", "mp4",
+                "-o", salida, url], timeout=3600)
+    for n in os.listdir(carpeta):
+        if n.startswith("fuente."):
+            return os.path.join(carpeta, n)
+    raise RuntimeError("yt-dlp no descargo: " + (r.stderr or "")[-400:])
+
+def energia_por_segundo(fuente, carpeta):
+    wavp = os.path.join(carpeta, "audio.wav")
+    correr(["ffmpeg", "-y", "-v", "error", "-i", fuente,
+            "-vn", "-ac", "1", "-ar", "8000", wavp], timeout=1800)
+    w = wave.open(wavp, "rb")
+    n = w.getnframes(); sr = w.getframerate()
+    crudos = w.readframes(n); w.close()
+    muestras = struct.unpack("<%dh" % (len(crudos) // 2), crudos)
+    energia = []
+    for s in range(n // sr):
+        trozo = muestras[s * sr:(s + 1) * sr]
+        if not trozo:
+            break
+        rms = math.sqrt(sum(x * x for x in trozo) / len(trozo)) / 32768.0
+        energia.append(round(rms, 4))
+    return energia
+
+def puntuar(energia, a, b):
+    trozo = energia[a:b]
+    if not trozo:
+        return 0
+    media = sum(energia) / max(1, len(energia))
+    pico = max(trozo)
+    return max(5, min(99, round(45 + (pico - media) * 260)))
+
+def fmt(s):
+    s = int(s)
+    return "%d:%02d" % (s // 60, s % 60)
+
+def main():
+    url, cfg_path, salida_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+    cfg = json.load(open(cfg_path, encoding="utf-8"))
+    por_ciclo = int(cfg.get("clips", 3))
+    intervalo = int(cfg.get("intervalo", 5)) * 60
+    dur_min = int(cfg.get("durmin", 25))
+    dur_max = int(cfg.get("durmax", 50))
+    formato = cfg.get("formato", "vertical")
+    os.makedirs(salida_dir, exist_ok=True)
+    trabajo = os.path.join(salida_dir, "_trabajo")
+    os.makedirs(trabajo, exist_ok=True)
+
+    fuente = descargar(url, trabajo)
+    pr = correr(["ffprobe", "-v", "error", "-show_entries",
+                 "format=duration", "-of", "json", fuente])
+    dur_total = float(json.loads(pr.stdout)["format"]["duration"])
+    energia = energia_por_segundo(fuente, trabajo)
+
+    clips = []
+    t = 0
+    numero = 0
+    while t < dur_total:
+        a, b = t, min(t + intervalo, int(dur_total))
+        if b - a >= max(10, dur_min // 2):
+            centros = []
+            s = a
+            while s < b:
+                e = min(s + 10, b)
+                centros.append((sum(energia[s:e]) / max(1, e - s), s))
+                s = e
+            centros.sort(reverse=True)
+            hechos = []
+            for _, centro in centros:
+                if len(hechos) >= por_ciclo:
+                    break
+                dur = min(dur_max, max(dur_min, 40))
+                ini = max(a, min(centro - dur // 3, int(dur_total) - dur))
+                fin = ini + dur
+                if any(not (fin <= h[0] - 5 or ini >= h[1] + 5) for h in hechos):
+                    continue
+                hechos.append((ini, fin))
+                numero += 1
+                nombre = "clip-%03d.mp4" % numero
+                destino = os.path.join(salida_dir, nombre)
+                if formato == "horizontal":
+                    vf = "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720"
+                else:
+                    vf = ("scale=1080:1920:force_original_aspect_ratio=increase,"
+                          "crop=1080:1920")
+                correr(["ffmpeg", "-y", "-v", "error",
+                        "-ss", str(ini), "-i", fuente, "-t", str(fin - ini),
+                        "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
+                        "-crf", "21", "-c:a", "aac", "-b:a", "160k",
+                        "-movflags", "+faststart", destino], timeout=1200)
+                correr(["ffmpeg", "-y", "-v", "error", "-ss", "1", "-i", destino,
+                        "-frames:v", "1", "-q:v", "3",
+                        os.path.join(salida_dir, "clip-%03d.jpg" % numero)],
+                       timeout=120)
+                clips.append({
+                    "archivo": nombre,
+                    "foto": "clip-%03d.jpg" % numero,
+                    "inicio": ini, "fin": fin,
+                    "duracion": fin - ini,
+                    "rango": "%s–%s" % (fmt(ini), fmt(fin)),
+                    "punt": puntuar(energia, ini, fin),
+                    "categoria": cfg.get("cat", "general"),
+                })
+        t += intervalo
+
+    resultado = {"ok": True, "url": url, "duracion_total": int(dur_total),
+                 "clips": clips}
+    with open(os.path.join(salida_dir, "resultado.json"), "w",
+              encoding="utf-8") as f:
+        json.dump(resultado, f, ensure_ascii=False, indent=1)
+    print("LISTO: %d clips" % len(clips))
+
+if __name__ == "__main__":
+    main()
