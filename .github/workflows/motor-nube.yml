@@ -1,8 +1,8 @@
-name: Motor Nube
+name: Motor Nube Completo
 on: workflow_dispatch
 jobs:
 run:
 runs-on: ubuntu-latest
 steps:
 - uses: actions/checkout@v4
-- run: echo Motor listo
+- run: echo Motor listo para cortar clips
