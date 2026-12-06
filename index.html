@@ -341,6 +341,14 @@
   .estado-vivo{background:#0a0c0f;border-color:rgba(56,189,248,.25)}
   .oknote{background:#07131a;border-color:rgba(56,189,248,.35);color:#d9f2ff}
   #btn-puntos{background:#10151b;border-color:rgba(56,189,248,.35)}
+  /* ===== 1.47 · Buscador por tipo de momento en Mis clips ===== */
+  .mc-buscar-wrap{margin:12px 0 4px}
+  #mc-buscar{width:100%;box-sizing:border-box;background:#050607;border:1px solid rgba(56,189,248,.35);color:#fff;border-radius:10px;padding:10px 12px;font-size:15px}
+  #mc-buscar::placeholder{color:#8fa3bb}
+  .mc-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .mc-chip{background:#10151b;border:1px solid rgba(56,189,248,.28);color:#d6ecff;border-radius:999px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer}
+  .mc-chip.on{background:#38bdf8;color:#03131d;border-color:#38bdf8}
+  #mc-buscar-conteo{font-size:13px;color:#9fb3c8;margin-top:8px}
 </style>
 </head>
 <body>
@@ -1041,6 +1049,19 @@
         <div class="proc-head"><span class="proc-name">Procesando tu trabajo…</span><span class="proc-pct">0%</span></div>
         <div class="proc-track"><div class="proc-fill"></div></div>
         <div class="proc-eta">Calculando el tiempo…</div>
+      </div>
+      <div class="mc-buscar-wrap" id="mc-buscar-wrap">
+        <input type="text" id="mc-buscar" placeholder="¿Qué momento buscas? Ej.: discusión, risas, voz alta…" autocomplete="off">
+        <div class="mc-chips" id="mc-chips">
+          <button type="button" class="mc-chip on" data-mcchip="">Todos</button>
+          <button type="button" class="mc-chip" data-mcchip="discusión">Discusión</button>
+          <button type="button" class="mc-chip" data-mcchip="voz alta">Voz alta</button>
+          <button type="button" class="mc-chip" data-mcchip="alegre">Alegre</button>
+          <button type="button" class="mc-chip" data-mcchip="triste">Triste</button>
+          <button type="button" class="mc-chip" data-mcchip="interesante">Interesante</button>
+        </div>
+        <div id="mc-buscar-conteo"></div>
+        <div class="oknote" id="mc-sin-resultados" style="display:none">Ningún clip de ese tipo todavía.</div>
       </div>
       <div id="mc-lista"></div>
     </div>
@@ -2794,6 +2815,74 @@ var REGISTRO_URL = "";
     var destino = num ? 'https://wa.me/' + num : 'https://wa.me/';
     window.open(destino + '?text=' + encodeURIComponent(textoClipParaCompartir(c)), '_blank');
   }
+  // ---------- Buscador por tipo de momento en Mis clips (1.47) ----------
+  // Filtra las tarjetas YA pintadas según el motivo/título/
+  // detalle de cada ficha. NO toca el guardado, los topes ni
+  // la lista real: solo muestra u oculta tarjetas (display).
+  // Se reaplica al final de cada renderMisClips(), así un clip
+  // recién guardado también pasa por el filtro activo.
+  var mcFiltro = '';
+  function mcNorm(s){
+    return (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  }
+  // Sinónimos de las categorías del dueño: si busca «voz alta»
+  // también caza las fichas etiquetadas «Tono de voz alto» /
+  // «Tono alto / energía de audio», y así con cada tipo.
+  var MC_GRUPOS = [
+    ['tono', 'voz alta', 'voz alto', 'tono alto', 'grito', 'gritos', 'energia'],
+    ['discusion', 'pelea', 'discutiendo'],
+    ['alegre', 'risa', 'risas', 'carcajada', 'carcajadas', 'humor', 'chiste'],
+    ['triste', 'llanto', 'llora', 'llorar', 'pena'],
+    ['interesante', 'fuerte', 'frase fuerte']
+  ];
+  function mcCoincide(c, q){
+    if (!q) return true;
+    var h = mcNorm((c.motivo || '') + ' ' + (c.titulo || '') + ' ' + (c.detalle || '') + ' ' + (c.tipo || ''));
+    if (h.indexOf(q) !== -1) return true;
+    for (var i = 0; i < MC_GRUPOS.length; i++) {
+      var g = MC_GRUPOS[i];
+      if (g.indexOf(q) === -1) continue;
+      for (var j = 0; j < g.length; j++) {
+        if (h.indexOf(g[j]) !== -1) return true;
+      }
+    }
+    return false;
+  }
+  function mcAplicarFiltro(){
+    var lista = el('mc-lista');
+    if (!lista) return;
+    var q = mcNorm(mcFiltro).trim();
+    var visibles = 0;
+    for (var i = 0; i < lista.children.length && i < misClips.length; i++) {
+      var ok = mcCoincide(misClips[i], q);
+      lista.children[i].style.display = ok ? '' : 'none';
+      if (ok) visibles++;
+    }
+    var cont = el('mc-buscar-conteo');
+    if (cont) cont.textContent = misClips.length ? (q ? (visibles + ' de ' + misClips.length + ' clips') : (misClips.length + (misClips.length === 1 ? ' clip' : ' clips'))) : '';
+    var sin = el('mc-sin-resultados');
+    if (sin) sin.style.display = (q && misClips.length && visibles === 0) ? 'block' : 'none';
+    var chips = document.querySelectorAll('#mc-chips .mc-chip');
+    chips.forEach(function(ch){
+      ch.classList.toggle('on', mcNorm(ch.getAttribute('data-mcchip') || '') === q);
+    });
+  }
+  function mcPonerFiltro(v){
+    mcFiltro = v || '';
+    mcAplicarFiltro();
+  }
+  (function(){
+    var inp = el('mc-buscar');
+    if (inp) inp.addEventListener('input', function(){ mcPonerFiltro(inp.value); });
+    var chips = document.querySelectorAll('#mc-chips .mc-chip');
+    chips.forEach(function(ch){
+      ch.addEventListener('click', function(){
+        var v = ch.getAttribute('data-mcchip') || '';
+        if (inp) inp.value = v;
+        mcPonerFiltro(v);
+      });
+    });
+  })();
   function renderMisClips(){
     // Si había un clip sonando en una tarjeta, la lista se va
     // a reconstruir: se cierra sin tocar el DOM viejo y el
@@ -2829,6 +2918,7 @@ var REGISTRO_URL = "";
       while (frag.firstChild) d.appendChild(frag.firstChild);
       lista.appendChild(d);
     });
+    mcAplicarFiltro(); // 1.47: el buscador se reaplica tras cada repintado
   }
   var mcAvisoEspacio = false;
   function avisarEspacioSi(){
