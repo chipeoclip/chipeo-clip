@@ -349,6 +349,17 @@
   .mc-chip{background:#10151b;border:1px solid rgba(56,189,248,.28);color:#d6ecff;border-radius:999px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer}
   .mc-chip.on{background:#38bdf8;color:#03131d;border-color:#38bdf8}
   #mc-buscar-conteo{font-size:13px;color:#9fb3c8;margin-top:8px}
+  /* ===== 1.48 · Patrocinios por imagen ===== */
+  .sponsor{background:#0a0c0f;border-color:rgba(56,189,248,.35);color:#dbe6fb}
+  .pt-add{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+  .pt-subir{background:#38bdf8;color:#03131d;font-weight:800;border:1px solid #38bdf8;border-radius:10px;padding:10px 14px;cursor:pointer;font-size:14.5px;display:inline-block}
+  #pt-nombre{flex:1;min-width:160px}
+  .pt-card{display:flex;flex-direction:column;align-items:center;gap:8px;justify-content:center}
+  .pt-logo{max-width:100%;max-height:90px;object-fit:contain}
+  .pt-nombre-card{font-weight:700;color:#fff}
+  .pt-quitar{background:#10151b;border:1px solid rgba(56,189,248,.28);color:#d6ecff;border-radius:8px;padding:5px 10px;font-size:12.5px;font-weight:700;cursor:pointer}
+  #pt-badge img{max-height:46px;max-width:160px;object-fit:contain}
+  .pt-top-img{height:22px;vertical-align:middle;border-radius:4px;background:#fff}
 </style>
 </head>
 <body>
@@ -391,7 +402,7 @@
     </div>
 
     <!-- Encabezado de patrocinios: se llena con los patrocinadores del programa -->
-    <div class="sponsors-top">Patrocinado por: <span>Tu patrocinador aquí</span></div>
+    <div class="sponsors-top">Patrocinado por: <span id="pt-top">Tu patrocinador aquí</span></div>
 
     <!-- ================= VISTA: CORTAR ================= -->
     <section class="view active" id="view-cortar">
@@ -1212,20 +1223,18 @@
 
     <!-- ================= VISTA: PATROCINIOS ================= -->
     <section class="view" id="view-patrocinios">
-    <!-- ============ PATROCINIOS ============
-         Edita estos espacios cuando tengas patrocinadores reales:
-         cambia el nombre y el enlace de cada uno. -->
+    <!-- ============ PATROCINIOS (1.48: por imagen, sin enlaces) ============ -->
     <div class="card">
       <h3>🤝 Patrocinios</h3>
       <div class="opts">Patrocinado por:</div>
-      <div class="sponsors">
-        <!-- PATROCINADOR 1: nombre, enlace -->
-        <div class="sponsor"><a href="#">Patrocinador 1</a><br><small>Tu logo aquí</small></div>
-        <!-- PATROCINADOR 2: nombre, enlace -->
-        <div class="sponsor"><a href="#">Patrocinador 2</a><br><small>Tu logo aquí</small></div>
-        <!-- PATROCINADOR 3: nombre, enlace -->
-        <div class="sponsor"><a href="#">Patrocinador 3</a><br><small>Tu logo aquí</small></div>
+      <div class="sponsors" id="pt-lista"></div>
+      <div class="pt-add">
+        <label class="pt-subir" for="pt-file">🖼️ Subir imagen del patrocinador</label>
+        <input type="file" id="pt-file" accept="image/*" style="display:none">
+        <input class="link" id="pt-nombre" type="text" placeholder="Nombre (opcional)">
       </div>
+      <div class="opts" style="margin-top:8px">Sube el logo en imagen y ya: sin enlace, sin códigos. Lo mejor es un <b>PNG sin fondo</b>. Si no pones nombre, vale solo la imagen. Hasta 3 patrocinadores, cada uno con su botón de quitar, y quedan guardados en este navegador.</div>
+      <div class="opts" id="pt-aviso" style="display:none;color:#fda4af"></div>
       <div class="opts">El logo del patrocinador sale sobre los clips como una marca de agua, con la animación de entrada y salida que elijas. Si el patrocinador es solo texto, sale como cintillo moviéndose abajo. Todo es opcional: si lo apagas, no sale.</div>
       <div class="opts" style="margin-top:8px"><b>Míralo moviéndose antes de aplicarlo:</b> elige la animación y la posición y la vista previa se mueve al momento.</div>
       <div class="selrow">
@@ -1247,7 +1256,7 @@
           </select>
         </label>
       </div>
-      <div class="pt-stage"><div class="pt-badge pt-pos-br pt-anim-suave" id="pt-badge">TU PATROCINADOR</div></div>
+      <div class="pt-stage"><div class="pt-badge pt-pos-br pt-anim-suave" id="pt-badge"><img id="pt-badge-img" alt="" style="display:none"><span id="pt-badge-txt">TU PATROCINADOR</span></div></div>
     </div>
     </section>
 
@@ -3861,6 +3870,123 @@ var REGISTRO_URL = "";
       var s = JSON.parse(localStorage.getItem('cc_pt') || 'null');
       if (s) { el('pt-anim').value = s.anim; el('pt-pos').value = s.pos; ptAplicar(); }
     } catch (e) {}
+  })();
+  // ---------- Patrocinios por imagen (1.48): sin enlaces, la imagen es la entrada ----------
+  var PT_MAX = 3, PT_KEY = 'cc_pt_img';
+  var ptLista = [];
+  function ptGuardar(){
+    try { localStorage.setItem(PT_KEY, JSON.stringify(ptLista)); return true; }
+    catch (e) { return false; }
+  }
+  function ptAviso(msg){
+    var a = el('pt-aviso');
+    if (!a) return;
+    if (msg) { a.textContent = msg; a.style.display = 'block'; }
+    else { a.textContent = ''; a.style.display = 'none'; }
+  }
+  function ptPintar(){
+    var cont = el('pt-lista');
+    if (!cont) return;
+    cont.innerHTML = '';
+    if (!ptLista.length) {
+      var d = document.createElement('div');
+      d.className = 'sponsor';
+      d.innerHTML = '<small>Tu logo aquí — sube la imagen de tu patrocinador</small>';
+      cont.appendChild(d);
+    }
+    ptLista.forEach(function(p, i){
+      var card = document.createElement('div');
+      card.className = 'sponsor pt-card';
+      var im = document.createElement('img');
+      im.src = p.img; im.alt = p.nombre || 'Patrocinador'; im.className = 'pt-logo';
+      card.appendChild(im);
+      if (p.nombre) {
+        var nm = document.createElement('div');
+        nm.className = 'pt-nombre-card'; nm.textContent = p.nombre;
+        card.appendChild(nm);
+      }
+      var x = document.createElement('button');
+      x.type = 'button'; x.className = 'pt-quitar'; x.textContent = '✖ Quitar';
+      x.addEventListener('click', function(){ ptLista.splice(i, 1); ptGuardar(); ptAviso(''); ptPintar(); });
+      card.appendChild(x);
+      cont.appendChild(card);
+    });
+    // Vista previa: la IMAGEN del primer patrocinador, con la animación/posición de siempre
+    var bimg = el('pt-badge-img'), btxt = el('pt-badge-txt');
+    if (ptLista.length) {
+      if (bimg) { bimg.src = ptLista[0].img; bimg.style.display = 'block'; }
+      if (btxt) { btxt.textContent = ptLista[0].nombre || ''; btxt.style.display = ptLista[0].nombre ? 'block' : 'none'; }
+    } else {
+      if (bimg) { bimg.removeAttribute('src'); bimg.style.display = 'none'; }
+      if (btxt) { btxt.textContent = 'TU PATROCINADOR'; btxt.style.display = 'block'; }
+    }
+    // Encabezado de arriba: imagen chiquita y/o nombre del primero
+    var top = el('pt-top');
+    if (top) {
+      top.innerHTML = '';
+      if (ptLista.length) {
+        var ti = document.createElement('img');
+        ti.src = ptLista[0].img; ti.alt = ''; ti.className = 'pt-top-img';
+        top.appendChild(ti);
+        if (ptLista[0].nombre) top.appendChild(document.createTextNode(' ' + ptLista[0].nombre));
+      } else {
+        top.textContent = 'Tu patrocinador aquí';
+      }
+    }
+  }
+  function ptRedimensionar(file, cb){
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function(){
+      try { URL.revokeObjectURL(url); } catch (e) {}
+      var MAX = 480;
+      var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+      if (!w || !h) { ptAviso('No pude leer esa imagen. Prueba con otra (PNG o JPG).'); return; }
+      var esc = Math.min(1, MAX / Math.max(w, h));
+      var cw = Math.max(1, Math.round(w * esc)), ch = Math.max(1, Math.round(h * esc));
+      var cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+      var cx = cv.getContext('2d');
+      cx.drawImage(img, 0, 0, cw, ch);
+      // Si el logo tiene transparencia va en PNG; si no, JPEG más liviano para que quepa
+      var tieneAlfa = false;
+      try {
+        var datos = cx.getImageData(0, 0, cw, ch).data;
+        var paso = Math.max(1, Math.floor((cw * ch) / 4000)) * 4;
+        for (var i = 3; i < datos.length; i += paso) { if (datos[i] < 250) { tieneAlfa = true; break; } }
+      } catch (e) {}
+      cb(tieneAlfa ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', .85));
+    };
+    img.onerror = function(){
+      try { URL.revokeObjectURL(url); } catch (e) {}
+      ptAviso('No pude leer esa imagen. Prueba con otra (PNG o JPG).');
+    };
+    img.src = url;
+  }
+  el('pt-file').addEventListener('change', function(){
+    var f = this.files && this.files[0];
+    this.value = '';
+    if (!f) return;
+    if (ptLista.length >= PT_MAX) { ptAviso('Ya tienes 3 patrocinadores. Quita uno para poner otro.'); return; }
+    if (f.type && f.type.indexOf('image/') !== 0) { ptAviso('Eso no es una imagen. Elige un PNG o JPG.'); return; }
+    ptRedimensionar(f, function(dataUrl){
+      ptLista.push({ nombre: (el('pt-nombre').value || '').trim(), img: dataUrl });
+      if (!ptGuardar()) {
+        ptLista.pop();
+        ptAviso('La imagen es muy grande y no cupo guardada en el navegador. Prueba con una imagen más liviana.');
+        ptPintar();
+        return;
+      }
+      el('pt-nombre').value = '';
+      ptAviso('');
+      ptPintar();
+    });
+  });
+  (function(){
+    try {
+      var s = JSON.parse(localStorage.getItem(PT_KEY) || '[]');
+      if (Array.isArray(s)) ptLista = s.filter(function(p){ return p && p.img; }).slice(0, PT_MAX);
+    } catch (e) {}
+    ptPintar();
   })();
   // ---------- Clientes: desde el registro de pagos de la página ----------
   (function(){
