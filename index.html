@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>ChipeoClip — El programa</title>
+<title>ChipeoClip — Clips con IA</title>
 <style>
   /* ===== DISEÑO 3 · Limpio y grande (elegido por el dueño) =====
      Video protagonista grande, letras grandes, tarjetas grandes,
@@ -270,7 +270,7 @@
   .pn-item:first-of-type{border-top:0}
   .pn-item small{color:#7f8fb8;font-weight:700}
   .pn-item .pn-quien{color:var(--celeste2);font-weight:800}
-  /* Update: registro de cambios */
+  /* Cambios: registro de cambios */
   .up-item{padding:11px 0;border-top:1px solid var(--line);font-size:15.5px;line-height:1.6}
   .up-item:first-of-type{border-top:0}
   .up-item b{color:var(--celeste2)}
@@ -360,6 +360,12 @@
   .pt-quitar{background:#10151b;border:1px solid rgba(56,189,248,.28);color:#d6ecff;border-radius:8px;padding:5px 10px;font-size:12.5px;font-weight:700;cursor:pointer}
   #pt-badge img{max-height:46px;max-width:160px;object-fit:contain}
   .pt-top-img{height:22px;vertical-align:middle;border-radius:4px;background:#fff}
+  /* 1.49: ultimos restos fuera del tema negro/celeste */
+  .pt-stage{background:#050607;border:1px solid rgba(56,189,248,.35)}
+  .mk-frame{background:#050607;border:1px solid rgba(56,189,248,.35)}
+  .modo .mb.vivo{background:#38bdf8;color:#04202f}
+  .muted-note{background:#0a0c0f;color:#eaf6ff;border:1px solid rgba(56,189,248,.45)}
+  .toast{background:#0a0c0f;color:#eaf6ff;border:1px solid rgba(56,189,248,.5)}
 </style>
 </head>
 <body>
@@ -386,7 +392,7 @@
       <button type="button" class="ni" data-view="clientes">👥 Clientes</button>
       <button type="button" class="ni" data-view="patrocinios">🤝 Patrocinios</button>
       <button type="button" class="ni" data-view="config">⚙ Configuración</button>
-      <button type="button" class="ni" data-view="update" id="nav-update" style="display:none">🔄 Update</button>
+      <button type="button" class="ni" data-view="update" id="nav-update" style="display:none">🔄 Cambios</button>
       <button type="button" class="ni" data-view="panel" id="nav-panel" style="display:none">👑 Panel del dueño</button>
     </nav>
     <div class="license"><b>LICENCIA</b><br><span id="lic-estado">Sin activar</span><br><small id="lic-clave">Clave: ______</small><div class="bar"><i></i></div></div>
@@ -412,7 +418,7 @@
       <button type="button" class="btn-file" id="lk-go" style="cursor:pointer;font-weight:800">▶ Ver el video aquí</button>
       <label class="btn-file" style="cursor:pointer">📁 Subir archivo<input id="lk-file" type="file" accept="video/*" style="display:none"></label>
     </div>
-    <div class="tnote" id="lk-note">El video se ve <b>aquí dentro</b>, en grande y con su sonido, sin abrir otra pestaña. Si el link es de Kick, TikTok u otra plataforma que no deja embeber su reproductor, la página te lo dice claro y te pasa el trabajo al programa de Windows, que sí lo descarga.</div>
+    <div class="tnote" id="lk-note">El video se ve <b>aquí dentro</b>, en grande y con su sonido, sin abrir otra pestaña. Si el link es de Kick, TikTok u otra plataforma que no deja embeber su reproductor, la página te lo dice claro: sube el video como archivo y lo cortas aquí mismo.</div>
 
     <!-- ÁREA DE ESTADO: qué está haciendo la página, en vivo -->
     <div class="estado-vivo" id="p1-estado"><span class="dot"></span><span class="estado-txt">Esperando el video: pega el link o sube un archivo y aquí te voy diciendo qué estoy haciendo.</span></div>
@@ -470,7 +476,7 @@
         </select>
       </label>
     </div>
-    <div class="tnote">Todo se elige con <b>listas desplegables</b>: abres la lista y seleccionas, sin circulitos. El momento que marques con «Crear clip desde aquí» queda guardado en <b>Mis clips</b>; el corte final (vertical, con tu marca de agua y los subtítulos) lo procesa el programa en tu computadora.</div>
+    <div class="tnote">Todo se elige con <b>listas desplegables</b>: abres la lista y seleccionas, sin circulitos. El momento que marques con «Crear clip desde aquí» queda guardado en <b>Mis clips</b>; el corte queda registrado con su tramo exacto.</div>
 
     <div class="stats" style="margin-top:14px">
       <div class="stat"><div class="k">CALIDAD MÁXIMA</div><div class="n"><em>4K</em></div><div class="d">También 720 · 1080 · 2K</div></div>
@@ -503,7 +509,7 @@
            por fecha en el navegador (script CC_METRICAS abajo). -->
       <div class="panel">
         <h3>Carga del día</h3>
-        <div class="d">El uso de hoy de un vistazo: si la dona se pone roja, están forzando el programa.</div>
+        <div class="d">El uso de hoy de un vistazo: si la dona se pone roja, están forzando la página.</div>
         <svg viewBox="0 0 120 120" width="120" height="120" style="display:block;margin:2px auto" aria-hidden="true">
           <circle cx="60" cy="60" r="46" fill="none" stroke="#1e3468" stroke-width="16"/>
           <circle id="dona-carga" cx="60" cy="60" r="46" fill="none" stroke="#38bdf8" stroke-width="16" stroke-dasharray="0 289" transform="rotate(-90 60 60)"/>
@@ -552,12 +558,12 @@
          lo dice claro y el trabajo completo lo hace el
          programa con los modelos locales. -->
     <div class="card" id="ia">
-      <h3>🧠 IA de verdad — la misma en el programa y en esta web</h3>
+      <h3>🧠 IA de verdad — en esta web</h3>
       <div class="opts">ChipeoClip ya no adivina: <b>ve, escucha y entiende</b>, con modelos de IA que corren en tu computadora — y los mismos en esta versión web:</div>
       <div class="opts" style="margin-top:6px">👀 <b>Ojos:</b> reconoce la cara de la persona y la <b>sigue</b> cuando se mueve: la cámara de Gamer y del En vivo va detrás de la persona, no de un borde cualquiera.</div>
       <div class="opts" style="margin-top:6px">🎧 <b>Oídos:</b> transcribe <b>lo que se habla</b> de verdad, en español: subtítulos reales palabra por palabra.</div>
       <div class="opts" style="margin-top:6px">🧠 <b>Cerebro de momentos:</b> elige los mejores momentos por el <b>contenido</b> — risas, frases fuertes, emoción — combinado con el audio, no solo por el ruido.</div>
-      <div class="opts" style="margin-top:6px">🎯 <b>Por qué sale cada clip — las categorías que busca la inteligencia:</b> 🔊 <b>Tono de voz alto</b> (la voz sube de golpe) · 🗣️ <b>Discusión</b> (palabras de pelea o choque) · 😂 <b>Momento alegre</b> (risas y carcajadas) · 😢 <b>Momento muy triste</b> (llanto, pena) · 💥 <b>Momento interesante</b> (frase fuerte que cambia la conversación). Cada clip que salga lleva su etiqueta con el motivo. 🤸 <b>Cuando alguien se cae:</b> eso lo detectan los <b>ojos del programa de Windows</b> (YuNet siguiendo a la persona); en esta web los clips se etiquetan con las señales reales del navegador: la energía del audio y lo que se habla.</div>
+      <div class="opts" style="margin-top:6px">🎯 <b>Por qué sale cada clip — las categorías que busca la inteligencia:</b> 🔊 <b>Tono de voz alto</b> (la voz sube de golpe) · 🗣️ <b>Discusión</b> (palabras de pelea o choque) · 😂 <b>Momento alegre</b> (risas y carcajadas) · 😢 <b>Momento muy triste</b> (llanto, pena) · 💥 <b>Momento interesante</b> (frase fuerte que cambia la conversación). Cada clip que salga lleva su etiqueta con el motivo. 🤸 <b>Cuando alguien se cae:</b> en esta web los clips se eligen por el <b>movimiento de la gente</b> en el video, con la energía del audio de respaldo y lo que se habla.</div>
       <div class="opts" style="margin-top:8px"><b>Pruébala aquí mismo, en tu navegador:</b></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
         <label class="btn-file" style="cursor:pointer">👀 Buscar la cara en una foto<input id="ia-foto" type="file" accept="image/*" style="display:none"></label>
@@ -583,20 +589,15 @@
     <!-- ================= VISTA: DESCARGAR ================= -->
     <section class="view" id="view-descargar">
     <div class="card">
-      <h3>⬇ Descargar un video de un link</h3>
-      <div class="opts">Te lo digo claro: <b>esta página no puede descargar videos de YouTube, Kick o TikTok</b> — esas plataformas no lo permiten desde una página web. La descarga de verdad la hace el <b>programa de Windows en tu computadora</b>: pegas el mismo link ahí y él lo baja completo.</div>
-      <div class="opts" style="margin-top:8px">Lo que sí puedes hacer aquí: deja el link listo y cópialo para pegarlo en el programa.</div>
+      <h3>⬇ Qué hace la página con tu link</h3>
+      <div class="opts">Te lo digo claro: <b>una página web no puede bajar el archivo de un video de YouTube, Kick o TikTok</b> — esas plataformas no lo permiten. Pero la página sí trabaja con tu link aquí mismo:</div>
+      <div class="opts" style="margin-top:8px">🎬 <b>YouTube:</b> el video se ve aquí, y en <b>En vivo</b> cada ciclo deja su tarjeta con el enlace y el rango exacto, para verla y guardarla.<br>🔴 <b>Kick en vivo:</b> la página procesa el live aquí mismo: contadores, ciclos y clips con su pedazo de video.<br>📁 <b>Archivo o link directo de video:</b> la página lo analiza aquí, por el movimiento de la gente y el audio, y saca los clips en la galería.</div>
+      <div class="opts" style="margin-top:8px">Deja el link listo y cópialo para pegarlo en En vivo:</div>
       <div class="linkbar">
         <input class="link" id="dl-input" type="text" placeholder="pega el link del video...">
         <button type="button" class="btn-file" id="dl-copiar" style="cursor:pointer;font-weight:800">📋 Copiar link</button>
       </div>
-      <div class="tnote">Y si ya tienes el video como archivo en tu teléfono o computadora, no necesitas descargarlo: súbelo en el apartado <b>Cortar</b> y míralo ahí mismo.</div>
-    </div>
-    <div class="card">
-      <h3>💻 Descargar el programa (Windows)</h3>
-      <div class="opts">El programa completo — el que descarga, corta, pone tu marca de agua y subtitula — se baja aquí. Necesitas tu licencia para activarlo (apartado ⚙ Configuración).</div>
-      <a href="https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe" class="cta" style="display:block;text-decoration:none">⬇ Descargar ChipeoClip para Windows</a>
-      <div class="tnote" style="margin-top:8px">Si Windows te muestra un aviso de seguridad al abrirlo, es porque el programa no tiene firma de empresa todavía: dale a «Más información» y «Ejecutar de todas formas».</div>
+      <div class="tnote">Y si ya tienes el video como archivo en tu teléfono o computadora, no necesitas descargarlo de ningún lado: súbelo en el apartado <b>Cortar</b> o en <b>En vivo</b> y la página lo analiza aquí mismo.</div>
     </div>
     </section>
 
@@ -610,8 +611,8 @@
          miniatura, puntuación por energía, duración y rango.
          Con link de YouTube/Kick el video se VE aquí dentro, pero
          esas plataformas no dejan analizarlo desde una página:
-         el estado lo dice y el pedido queda anotado para el
-         programa de Windows, como el resto de la página. ===== -->
+         el estado lo dice y el pedido queda anotado en
+         Mis clips, como el resto de la página. ===== -->
     <style>
       .vc360-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin-top:8px}
       .vc360-grid label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:700}
@@ -740,12 +741,12 @@
         </label>
         <label>Categoría
           <select class="sel" id="vc-cat">
-            <option value="general" selected>general</option>
-            <option value="podcast">podcast</option>
-            <option value="humor">humor</option>
-            <option value="gaming">gaming</option>
-            <option value="deportes">deportes</option>
-            <option value="noticias">noticias</option>
+            <option value="general" selected>General</option>
+            <option value="podcast">Podcast</option>
+            <option value="humor">Humor</option>
+            <option value="gaming">Juegos</option>
+            <option value="deportes">Deportes</option>
+            <option value="noticias">Noticias</option>
           </select>
         </label>
         <label>Idioma
@@ -846,7 +847,7 @@
             </select>
           </label>
         </div>
-        <div class="tnote" id="p2-status">Todavía no hay en vivo en este visor. Los clips que marques quedan en <b>Mis clips</b>; el corte final en vertical (1080x1920, con audio) lo procesa el programa en tu computadora.</div>
+        <div class="tnote" id="p2-status">Todavía no hay en vivo en este visor. Los clips que marques quedan en <b>Mis clips</b>; el corte queda registrado con su tramo exacto.</div>
       </div>
     </div>
     <div class="muted-note" data-muted-note>🔇 El en vivo sigue corriendo en silencio para ti. La IA lo sigue escuchando para seguir sacando clips. Tú solo oyes el clip.</div>
@@ -912,7 +913,7 @@
         <div class="frame-empty" id="gm-empty">Primero carga un video en el apartado Cortar y aquí ves la previsualización con tu video de verdad.</div>
       </div>
       <button type="button" class="bigbtn" id="gm-crear">🎮 CREAR VIDEO GAMER</button>
-      <div class="tnote">Al darle, el trabajo queda registrado en <b>Mis clips</b> con tu posición, formato y calidad. El recorte siguiendo a la persona lo procesa el programa en tu computadora (los ojos de la IA van completos ahí).</div>
+      <div class="tnote">Al darle, el trabajo queda registrado en <b>Mis clips</b> con tu posición, formato y calidad. El trabajo queda registrado en Mis clips con su tipo.</div>
     </div>
     </section>
 
@@ -956,7 +957,7 @@
         <b>Con sonido y con letra, siempre:</b> el clip conserva el audio original; y si el video no trae subtítulos, la letra se crea <b>transcribiendo lo que se habla</b>.
       </div>
       <button type="button" class="bigbtn" id="pd-crear">🎙 CREAR VIDEO PODCAST</button>
-      <div class="tnote">El trabajo queda registrado en <b>Mis clips</b> con tu ángulo, orientación y calidad; la producción final la procesa el programa en tu computadora.</div>
+      <div class="tnote">El trabajo queda registrado en <b>Mis clips</b> con tu ángulo, orientación y calidad; el trabajo queda registrado en Mis clips.</div>
     </div>
     </section>
 
@@ -986,7 +987,7 @@
         <div class="frame-empty" id="ct-empty">Primero carga un video en el apartado Cortar y aquí lo ves con el efecto.</div>
       </div>
       <button type="button" class="bigbtn" id="ct-crear">🎨 CREAR CARICATURA</button>
-      <div class="tnote">La conversión completa a caricatura (cuadro por cuadro, con el audio original) la procesa el programa en tu computadora; al darle al botón, el trabajo queda registrado en <b>Mis clips</b> con tu fuerza y formato.</div>
+      <div class="tnote">Al darle al botón, el trabajo queda registrado en <b>Mis clips</b> con tu fuerza y formato.</div>
     </div>
     </section>
 
@@ -994,11 +995,11 @@
     <section class="view" id="view-fruti">
     <div class="card">
       <h3>🍓 Fruti Novela · el formato de las frutinovelas que pegan millones, tal cual</h3>
-      <div class="chips"><span class="chip chip-on">3D tipo Pixar</span><span class="chip">Con movimiento real</span><span class="chip">Capítulos de ~64 segundos</span><span class="chip">Vertical 1080x1920</span><span class="chip">Calidad 720, 1080, 2K o 4K</span></div>
+      <div class="chips"><span class="chip">Capítulos de ~64 segundos</span><span class="chip">Vertical 1080x1920</span><span class="chip">Calidad 720, 1080, 2K o 4K</span></div>
       <div class="opts">
-        <b>El formato, paso a paso, igual que en el programa:</b><br>
+        <b>El formato, paso a paso:</b><br>
         1) <b>Personajes con ficha:</b> cuerpo completo bien hecho, un poquito llenito, con la cara y la piel de su fruta (la fresa es la víctima, el plátano el galán infiel, la cereza la rival, el aguacate el rico villano). Cada personaje se crea una sola vez con su ficha y su <b>voz fija</b>, y sale igual en todos los capítulos.<br>
-        2) <b>Capítulo en 8 escenas de ~8 segundos (~64 s):</b> pegas tu guion y el programa lo reparte solo en escenas, máximo 2 frases por escena.<br>
+        2) <b>Capítulo en 8 escenas de ~8 segundos (~64 s):</b> pegas tu guion y la página lo reparte en escenas, máximo 2 frases por escena.<br>
         3) <b>Gancho en los primeros 3 segundos:</b> el capítulo abre con el conflicto ya explotado, sin presentaciones.<br>
         4) <b>Movimiento de verdad en cada escena:</b> los personajes actúan — se mueven, gesticulan según la emoción, la boca se mueve al hablar con su voz, y la cámara acompaña. Nada de fotos quietas.<br>
         5) <b>Giro al ~60 %:</b> a mitad del capítulo entra la revelación que cambia todo, con golpe musical y zoom rápido a la cara.<br>
@@ -1031,7 +1032,7 @@
         <textarea class="inp" id="fn-guion" placeholder="FRESA: ¿Y tú creías que yo no lo sabía, Pera?"></textarea>
       </label>
       <button type="button" class="bigbtn" id="fn-crear">🍓 CREAR MI FRUTI NOVELA</button>
-      <div class="tnote">La producción de los capítulos (personajes 3D con movimiento, voces y música) la hace el programa en tu computadora; al darle al botón, el trabajo queda registrado en <b>Mis clips</b> con tus capítulos, calidad y guion.</div>
+      <div class="tnote">Al darle al botón, el trabajo queda registrado en <b>Mis clips</b> con tus capítulos, calidad y guion.</div>
     </div>
     <div class="card">
       <h3>✨ IA de calidad (Pollinations) · tu clave</h3>
@@ -1044,7 +1045,7 @@
         <a class="btn-file" href="https://enter.pollinations.ai" target="_blank" rel="noopener" style="text-decoration:none;font-weight:800">Crear mi cuenta gratis</a>
       </div>
       <div class="oknote" id="pol-estado"></div>
-      <div class="tnote">La prueba completa de la clave la hace el programa al crear un capítulo; aquí la clave se guarda en tu navegador para tenerla a mano.</div>
+      <div class="tnote">Aquí la clave se guarda en tu navegador para tenerla a mano.</div>
     </div>
     </section>
 
@@ -1052,7 +1053,7 @@
     <section class="view" id="view-misclips">
     <div class="card">
       <h3>🎬 Mis clips</h3>
-      <div class="opts">Aquí caen los clips que marcas (en Cortar y en En vivo) y los trabajos que creas en Gamer, Podcast, Caricatura y Fruti Novela. Quedan <b>guardados en este aparato</b>: aunque cierres la página, al volver siguen aquí. El corte final de cada uno lo procesa el programa en tu computadora.</div>
+      <div class="opts">Aquí caen los clips que marcas (en Cortar y en En vivo) y los trabajos que creas en Gamer, Podcast, Caricatura y Fruti Novela. Quedan <b>guardados en este aparato</b>: aunque cierres la página, al volver siguen aquí. Cada ficha guarda su tramo exacto.</div>
       <div class="tnote" id="mc-conteo">Guardados: 0 de 10 según tu licencia · se quedan 30 días</div>
       <div class="tnote">El tope depende de <b>tu licencia</b> en este navegador: usuario (o sin licencia) <b>10 clips guardados</b>, administrador <b>50</b>, dueño <b>100</b>. Sin tope por hora — si en una hora sacas 10 o 20, entran todos mientras quepan en tu tope; al pasarlo se borra el más viejo y la página te avisa. Los guardados se quedan <b>30 días</b> y los vencidos se limpian solos al abrir la página. Lo que se guarda es la <b>ficha</b> de cada clip (su video de origen, el tramo y el motivo), no el archivo de video.</div>
       <div class="oknote" id="mc-vacio" style="display:block">Todavía no has sacado clips. Ve a <b>Cortar</b>, carga un video y dale a «Crear clip desde aquí».</div>
@@ -1084,7 +1085,7 @@
       <h3>🖼 Carátula (miniatura) de tu video</h3>
       <div class="opts">Escribe el título, elige el estilo y mira la carátula al momento. Al bajarla, se crea aquí mismo en tu navegador como imagen PNG 1080x1920, lista para tu video.</div>
       <div class="selrow">
-        <label style="flex:2;min-width:220px">Título de la carátula<input class="inp" id="cv-titulo" type="text" value="¡ESTO EXPLOTÓ!"></label>
+        <label style="flex:2;min-width:220px">Título de la carátula<input class="inp" id="cv-titulo" type="text" placeholder="Escribe el título de tu carátula"></label>
         <label>Estilo
           <select class="sel" id="cv-plantilla">
             <option value="fuego" selected>Fuego (rojo y naranja)</option>
@@ -1093,7 +1094,7 @@
           </select>
         </label>
       </div>
-      <div class="cv-prev" id="cv-prev">¡ESTO EXPLOTÓ!</div>
+      <div class="cv-prev" id="cv-prev">TU TÍTULO</div>
       <button type="button" class="bigbtn" id="cv-bajar">⬇ Bajar mi carátula (PNG)</button>
     </div>
     </section>
@@ -1102,7 +1103,7 @@
     <section class="view" id="view-marca">
     <div class="card">
       <h3>💧 Tu marca de agua</h3>
-      <div class="opts">Sube tu imagen sin fondo (PNG transparente) y mírala puesta sobre un video de ejemplo, en la esquina y el tamaño que elijas. Tu elección queda guardada en este navegador; la marca se quema en los clips cuando el programa los procesa.</div>
+      <div class="opts">Sube tu imagen sin fondo (PNG transparente) y mírala puesta sobre un video de ejemplo, en la esquina y el tamaño que elijas. Tu elección queda guardada en este navegador; la marca sale en los clips que la página corta aquí.</div>
       <div class="linkbar">
         <label class="btn-file" style="cursor:pointer">🖼 Subir mi imagen<input id="mk-file" type="file" accept="image/*" style="display:none"></label>
       </div>
@@ -1125,7 +1126,7 @@
           </select>
         </label>
       </div>
-      <div class="mk-frame"><img id="mk-frame-img" alt=""></div>
+      <div class="mk-frame"><img id="mk-frame-img" alt="" style="display:none"></div>
       <div class="tnote" id="mk-estado">Todavía no subes tu imagen.</div>
     </div>
     </section>
@@ -1134,7 +1135,7 @@
     <section class="view" id="view-subtitulos">
     <div class="card">
       <h3>💬 Subtítulos · las letras de lo que se habla</h3>
-      <div class="opts">Ajusta cómo se ven las letras y míralas vivas aquí mismo. Las letras salen <b>AUTOMÁTICAS</b>: en esta web la IA (Whisper, corriendo en tu propio navegador) escucha el audio de los archivos y grabaciones que subas y escribe lo que se habla, sin que tengas que subir ningún subtítulo. Con links de YouTube el navegador no puede oír el video, y esas letras las pone el programa de Windows.</div>
+      <div class="opts">Ajusta cómo se ven las letras y míralas vivas aquí mismo. Las letras salen <b>AUTOMÁTICAS</b>: en esta web la IA (Whisper, corriendo en tu propio navegador) escucha el audio de los archivos y grabaciones que subas y escribe lo que se habla, sin que tengas que subir ningún subtítulo. Con links de YouTube el navegador no puede oír el video, y esas letras no salen en la página.</div>
       <label style="display:flex;gap:9px;align-items:center;margin-top:12px;font-size:15.5px;font-weight:600"><input type="checkbox" id="sb-on" checked style="width:20px;height:20px"> Subtítulos activados</label>
       <div class="selrow">
         <label>Animación del texto
@@ -1183,14 +1184,14 @@
         </label>
       </div>
       <div class="sub-prev" id="sb-prev">¡Eso no se queda así, oíste!</div>
-      <div class="tnote">En el karaoke las palabras salen en blanco y la que va sonando se pinta del <b>color del resaltado</b>, con la <b>fuente</b> que elijas. Tu ajuste queda guardado en este navegador y se aplica a las letras de los clips y del visor; es el mismo estilo que usa el programa al subtitular. En la web, las letras de los archivos subidos salen de la <b>transcripción automática</b> (Whisper en tu navegador) o de la pista de subtítulos que traiga el video; si el origen no deja oírlo (YouTube), las letras completas las pone el programa (Whisper).</div>
+      <div class="tnote">En el karaoke las palabras salen en blanco y la que va sonando se pinta del <b>color del resaltado</b>, con la <b>fuente</b> que elijas. Tu ajuste queda guardado en este navegador y se aplica a las letras de los clips y del visor; ese estilo se aplica a las letras de tus clips. En la web, las letras de los archivos subidos salen de la <b>transcripción automática</b> (Whisper en tu navegador) o de la pista de subtítulos que traiga el video; si el origen no deja oírlo (YouTube), las letras completas no salen en la página.</div>
     </div>
     </section>
 
     <!-- ================= VISTA: PUBLICAR ================= -->
     <section class="view" id="view-publicar">
     <div class="card">
-      <h3>🚀 Publicar · vincula tus cuentas una sola vez</h3>
+      <h3>🚀 Publicar · abre tu red y sube el clip</h3>
       <div class="opts">Toca una red para abrir su página oficial de subida en una pestaña nueva y sube tu clip terminado. La publicación automática con Muse (tú solo dices «publícalo») va por BulkPublish con tus canales de Chipeo Gamer, como ya quedó conectado.</div>
       <div class="preview">
         <div class="pv"><b>Facebook · Chipeo Gamer</b><br><a href="https://www.facebook.com/" target="_blank" rel="noopener" style="color:#4cc9ff;font-weight:700">Abrir Facebook para subir</a></div>
@@ -1215,7 +1216,7 @@
     <section class="view" id="view-clientes">
     <div class="card">
       <h3>👥 Clientes (solo para el dueño)</h3>
-      <div class="opts">Los clientes con pago confirmado en esta página salen de su registro de pagos. El registro completo de clientes (activos, vencidos y días que les quedan) vive en el programa, en tu panel de dueño.</div>
+      <div class="opts">Aquí salen tus clientes con pago confirmado, de tu registro de pagos: su plan, si están activos o vencidos y los días que les quedan. Cuando haya clientes registrados, los ves en esta tabla; por ahora no hay ninguno.</div>
       <div id="cl-tabla" style="margin-top:10px"></div>
       <button type="button" class="bigbtn" id="cl-copiar">📋 Copiar correos de clientes</button>
     </div>
@@ -1235,7 +1236,7 @@
       </div>
       <div class="opts" style="margin-top:8px">Sube el logo en imagen y ya: sin enlace, sin códigos. Lo mejor es un <b>PNG sin fondo</b>. Si no pones nombre, vale solo la imagen. Hasta 3 patrocinadores, cada uno con su botón de quitar, y quedan guardados en este navegador.</div>
       <div class="opts" id="pt-aviso" style="display:none;color:#fda4af"></div>
-      <div class="opts">El logo del patrocinador sale sobre los clips como una marca de agua, con la animación de entrada y salida que elijas. Si el patrocinador es solo texto, sale como cintillo moviéndose abajo. Todo es opcional: si lo apagas, no sale.</div>
+      <div class="opts">El logo del patrocinador sale sobre los clips como una marca de agua, con la animación de entrada y salida que elijas.</div>
       <div class="opts" style="margin-top:8px"><b>Míralo moviéndose antes de aplicarlo:</b> elige la animación y la posición y la vista previa se mueve al momento.</div>
       <div class="selrow">
         <label>Animación
@@ -1288,11 +1289,11 @@
           </select>
         </label>
       </div>
-      <div class="tnote">La carpeta donde se guardan los videos y los clips se elige en el programa de Windows (una página web no puede guardar en las carpetas de tu computadora).</div>
+      <div class="tnote">Una página web no puede guardar en las carpetas de tu computadora: tus videos y clips quedan guardados en este navegador.</div>
     </div>
     <div class="card">
       <h3>🔑 Mi licencia en esta página</h3>
-      <div class="opts">Pega la llave de tu licencia para activarla en este navegador. Si tu llave es la de <b>dueño</b>, se desbloquea además el apartado 🔄 Update, que solo ve el dueño.</div>
+      <div class="opts">Pega la llave de tu licencia para activarla en este navegador. Si tu llave es la de <b>dueño</b>, se desbloquea además el apartado 🔄 Cambios, que solo ve el dueño.</div>
       <div class="linkbar">
         <input class="link" id="cf-lic" type="text" placeholder="Pega tu llave (CC-...)">
         <button type="button" class="btn-file" id="cf-activar" style="cursor:pointer;font-weight:800">Activar mi licencia</button>
@@ -1315,28 +1316,26 @@
          otro. -->
     <div class="card" id="comprar">
       <h3>🛒 Comprar tu licencia</h3>
-      <div class="opts">Pagas por PayPal con tu cuenta (nunca nos das los datos de tu tarjeta: el pago lo confirma PayPal). Al confirmarse el pago, tu correo queda registrado y en «Recibe tu llave» ves tu llave y tu descarga al instante.</div>
-      <a id="comprar-pago" href="#" class="cta" style="display:block;text-decoration:none;margin-top:10px">Comprar por PayPal</a>
+      <div class="opts">Hoy tu llave se vende directo: escríbenos por WhatsApp, te confirmamos el pago y te activamos tu llave al momento. La compra en línea llega pronto.</div>
+      <a id="comprar-pago" href="#" class="cta" style="display:block;text-decoration:none;margin-top:10px">💬 Pedir tu llave por WhatsApp</a>
       <div class="hint" id="comprar-aviso" style="margin-top:6px"></div>
     </div>
     <div class="card" id="mi-llave">
       <h3>🔑 Recibe tu llave</h3>
-      <div class="opts">Escribe el correo con el que pagaste o pega tu llave y mírala al instante, con su plan y su vencimiento.</div>
+      <div class="opts">Pega tu llave y mírala al instante, con su plan y su vencimiento.</div>
       <div class="linkbar">
-        <input id="llave-correo" type="email" placeholder="El correo con el que pagaste" style="flex:1;min-width:200px;background:#0d1a3f;border:1px solid #27407c;border-radius:11px;padding:12px;font-size:15px;color:#eaf2ff">
-        <input id="llave-clave" type="text" placeholder="O pega tu llave (CC-...)" style="flex:1;min-width:200px;background:#0d1a3f;border:1px solid #27407c;border-radius:11px;padding:12px;font-size:15px;color:#eaf2ff">
+        <input id="llave-clave" type="text" placeholder="Pega tu llave (CC-...)" style="flex:1;min-width:200px;background:#050607;border:1px solid rgba(56,189,248,.45);border-radius:11px;padding:12px;font-size:15px;color:#eaf6ff">
         <button id="llave-buscar" class="btn-file" style="cursor:pointer;color:#06283d;background:linear-gradient(90deg,#38bdf8,#4cc9ff);font-weight:800;border:none">Ver mi llave</button>
       </div>
       <div id="llave-error" class="hint" style="color:#f87171;display:none"></div>
       <div id="llave-resultado" style="display:none;margin-top:8px">
         <div class="opts">Tu llave:</div>
         <div style="display:flex;gap:7px;flex-wrap:wrap;margin:6px 0">
-          <span id="llave-valor" style="flex:1;min-width:220px;background:#0d1a3f;border:1px solid #27407c;border-radius:11px;padding:12px;font-family:Consolas,monospace;font-size:16px;font-weight:700;color:#4cc9ff"></span>
+          <span id="llave-valor" style="flex:1;min-width:220px;background:#050607;border:1px solid rgba(56,189,248,.45);border-radius:11px;padding:12px;font-family:Consolas,monospace;font-size:16px;font-weight:700;color:#4cc9ff"></span>
           <button id="llave-copiar" class="btn-file" style="cursor:pointer">Copiar llave</button>
         </div>
         <div class="opts" id="llave-plan"></div>
         <div class="opts" id="llave-vence"></div>
-        <a id="llave-descarga" href="https://github.com/chipeoclip/chipeo-clip/releases/download/ultima/ChipeoClip.exe" class="cta" style="display:block;text-decoration:none;margin-top:10px">⬇ Descargar el programa</a>
         <div class="hint" id="llave-vence-link" style="margin-top:6px"></div>
       </div>
       <div class="opts" style="margin-top:10px"><b>Una llave, 2 computadoras. Si tu mes vence, paga de nuevo con el mismo correo y tu misma llave se reactiva sola.</b></div>
@@ -1358,23 +1357,23 @@
          simplemente el registro de cambios de la página. -->
     <section class="view" id="view-update">
     <div class="card" id="update-dueno" style="display:none">
-      <h3>🔄 Update · cambios de esta página</h3>
+      <h3>🔄 Cambios de esta página</h3>
       <div class="opts">Registro de lo que se le ha hecho a la página web de ChipeoClip. Solo tú lo ves, como dueño.</div>
       <div style="margin-top:8px">
-        <div class="up-item"><b>Botones de acción en cada clip: Descargar, Enviar y WhatsApp</b> — corrección pedida por el dueño: en las tarjetas de clip no se veía ningún botón de Descargar, Enviar o Subir. La tarjeta de «Clips de este directo» solo llevaba «Ver aquí mismo», en Mis clips faltaba Descargar, y Enviar/WhatsApp solo mostraban un aviso sin hacer nada. Ahora TODA tarjeta de clip lleva su fila de acciones visible —⬇ Descargar, 📲 Enviar a mi teléfono y 💬 WhatsApp— y cada botón hace algo real: Descargar baja el video del que salió el clip cuando es un archivo subido (el corte exacto, en archivo, lo procesa el programa) y con links de YouTube la tarjeta lo dice en una línea —«El archivo de este clip lo baja el programa de Windows»— sin fingir descargas; Enviar abre el compartir de tu teléfono con los datos del clip; WhatsApp abre su compartir con el enlace y los datos del clip listos para enviar.</div>
-        <div class="up-item"><b>Modo redes de verdad en los archivos</b> — corrección pedida por el dueño: al subir un archivo y sacar un clip, la web NO lo ponía en modo redes: el video horizontal se veía completo flotando dentro de una caja alta, con barras. Ahora, con el formato «Vertical · Redes sociales», el encuadre LLENA el cuadro 9:16 recortando los lados — en la previsualización de la tarjeta, en el clip sonando en su tarjeta y en el visor del archivo — centrado en la persona si el detector de caras de la página tiene su posición; la tarjeta del clip lo dice con su etiqueta «📱 MODO REDES · VERTICAL». Con «Horizontal · YouTube» se sigue viendo el cuadro completo, y al cambiar el formato el visor cambia al momento y el estado lo anuncia. Ojo, como siempre: la web muestra el ENCUADRE en modo redes; el archivo final renderizado en vertical lo produce el programa en tu computadora.</div>
-        <div class="up-item"><b>Logo arriba, subtítulos automáticos, clips automáticos y duración en segundos</b> — el logo oficial de ChipeoClip ya se ve en la cabecera de la página (en el teléfono, junto a los tres punticos; en la computadora, arriba del panel), incrustado en la propia página para que nunca salga roto. Fuera el botón «Subir subtítulos»: las letras ahora salen AUTOMÁTICAS — la página escucha el audio de los archivos y grabaciones que subas con un Whisper que corre en tu navegador y las escribe sola, con tu color y tu fuente de Subtítulos (el modelo se descarga una sola vez; con links de YouTube el navegador no puede oír el video y esas letras las sigue poniendo el programa). En En vivo: rótulo «minutos» en chiquito bajo los botones por número; fuera los botones ⏪ 30 s y ⏪ 5 min; selector de «Duración del clip» en segundos (15, 30, 60, 90 o los que escribas) que manda en los clips de los números y en «Crear clip desde aquí»; y el modo «🤖 Clips automáticos», activado al cargar un en vivo, que busca los momentos fuertes y saca los clips SOLO, con su estado y su contador «Clips automáticos hoy» (con YouTube el automático no puede ver el video en la web y la página lo dice claro, sin fingir).</div>
+        <div class="up-item"><b>Botones de acción en cada clip: Descargar, Enviar y WhatsApp</b> — corrección pedida por el dueño: en las tarjetas de clip no se veía ningún botón de Descargar, Enviar o Subir. La tarjeta de «Clips de este directo» solo llevaba «Ver aquí mismo», en Mis clips faltaba Descargar, y Enviar/WhatsApp solo mostraban un aviso sin hacer nada. Ahora TODA tarjeta de clip lleva su fila de acciones visible —⬇ Descargar, 📲 Enviar a mi teléfono y 💬 WhatsApp— y cada botón hace algo real: Descargar baja el video del que salió el clip cuando es un archivo subido (el corte exacto queda anotado en la ficha) y con links de YouTube la tarjeta lo dice en una línea —«El archivo de este clip queda anotado con su tramo»— sin fingir descargas; Enviar abre el compartir de tu teléfono con los datos del clip; WhatsApp abre su compartir con el enlace y los datos del clip listos para enviar.</div>
+        <div class="up-item"><b>Modo redes de verdad en los archivos</b> — corrección pedida por el dueño: al subir un archivo y sacar un clip, la web NO lo ponía en modo redes: el video horizontal se veía completo flotando dentro de una caja alta, con barras. Ahora, con el formato «Vertical · Redes sociales», el encuadre LLENA el cuadro 9:16 recortando los lados — en la previsualización de la tarjeta, en el clip sonando en su tarjeta y en el visor del archivo — centrado en la persona si el detector de caras de la página tiene su posición; la tarjeta del clip lo dice con su etiqueta «📱 MODO REDES · VERTICAL». Con «Horizontal · YouTube» se sigue viendo el cuadro completo, y al cambiar el formato el visor cambia al momento y el estado lo anuncia. Ojo, como siempre: la web muestra el ENCUADRE en modo redes; el archivo final renderizado en vertical lo produce el motor en la nube cuando esté conectado.</div>
+        <div class="up-item"><b>Logo arriba, subtítulos automáticos, clips automáticos y duración en segundos</b> — el logo oficial de ChipeoClip ya se ve en la cabecera de la página (en el teléfono, junto a los tres punticos; en la computadora, arriba del panel), incrustado en la propia página para que nunca salga roto. Fuera el botón «Subir subtítulos»: las letras ahora salen AUTOMÁTICAS — la página escucha el audio de los archivos y grabaciones que subas con un Whisper que corre en tu navegador y las escribe sola, con tu color y tu fuente de Subtítulos (el modelo se descarga una sola vez; con links de YouTube el navegador no puede oír el video y esas letras no salen en la página). En En vivo: rótulo «minutos» en chiquito bajo los botones por número; fuera los botones ⏪ 30 s y ⏪ 5 min; selector de «Duración del clip» en segundos (15, 30, 60, 90 o los que escribas) que manda en los clips de los números y en «Crear clip desde aquí»; y el modo «🤖 Clips automáticos», activado al cargar un en vivo, que busca los momentos fuertes y saca los clips SOLO, con su estado y su contador «Clips automáticos hoy» (con YouTube el automático no puede ver el video en la web y la página lo dice claro, sin fingir).</div>
         <div class="up-item"><b>El clip se ve en su tarjeta, sin saltos</b> — las tarjetas de clip (las de este directo y las de Mis clips) ahora traen su previsualización con play, y al darle play el clip suena AHÍ MISMO, dentro de su tarjeta, en formato teléfono: vertical, paradito y estrecho. La página ya no salta arriba al visor. El en vivo se queda viéndose todo el tiempo: mientras el clip suena solo se le baja el sonido a tus oídos (la IA lo sigue escuchando) y el sonido vuelve solo cuando el clip termina, se pausa o lo cierras.</div>
-        <div class="up-item"><b>Botones por número, mejor sitio y letras karaoke</b> — en En vivo los clips rápidos ahora son solo números con flecha (1, 2, 3, 4, 5, 10, 30 minutos para atrás, exactos). En cualquier tramo, corto o largo, la inteligencia lo analiza y elige su mejor sitio —donde haya más personas en escena (con seguimiento de personas) o más movimiento, junto con la energía del audio— para que el clip no salga como un corte a ciegas; en los tramos largos el clip es el mejor minuto del tramo. En la web ese análisis usa lo que el navegador deja ver y oír del video (en YouTube no deja, y la página lo dice claro). Y las letras de lo que se habla salen estilo karaoke en los clips y en el visor: en blanco, pintándose del color de resaltado que elijas (azul, amarillo, rojo…) y con la fuente que elijas, desde el apartado Subtítulos. En la web las letras salen de la pista incrustada cuando el navegador la deja leer o de la transcripción automática que la propia página hace del audio (ver la ronda de subtítulos automáticos); si el origen no deja oírlo (YouTube), la tarjeta lo dice claro y las letras completas las pone el programa (Whisper).</div>
+        <div class="up-item"><b>Botones por número, mejor sitio y letras karaoke</b> — en En vivo los clips rápidos ahora son solo números con flecha (1, 2, 3, 4, 5, 10, 30 minutos para atrás, exactos). En cualquier tramo, corto o largo, la inteligencia lo analiza y elige su mejor sitio —donde haya más personas en escena (con seguimiento de personas) o más movimiento, junto con la energía del audio— para que el clip no salga como un corte a ciegas; en los tramos largos el clip es el mejor minuto del tramo. En la web ese análisis usa lo que el navegador deja ver y oír del video (en YouTube no deja, y la página lo dice claro). Y las letras de lo que se habla salen estilo karaoke en los clips y en el visor: en blanco, pintándose del color de resaltado que elijas (azul, amarillo, rojo…) y con la fuente que elijas, desde el apartado Subtítulos. En la web las letras salen de la pista incrustada cuando el navegador la deja leer o de la transcripción automática que la propia página hace del audio (ver la ronda de subtítulos automáticos); si el origen no deja oírlo (YouTube), la tarjeta lo dice claro y las letras completas no salen en la página.</div>
         <div class="up-item"><b>Panel del dueño</b> — apartado nuevo, visible solo con tu licencia de dueño: la página ahora anota su actividad (apartados abiertos, clips creados con su motivo y su tramo, videos y en vivos cargados, licencias activadas con su tipo — nunca la llave completa) en el registro de cada navegador, y el panel la muestra en orden con su hora y sus contadores. Hoy se ve la actividad de cada navegador en su aparato; el panel ya está listo para leer también el cuaderno central de todos los usuarios en cuanto se conecte con tu cuenta.</div>
         <div class="up-item"><b>Tope de Mis clips según tu licencia</b> — los clips guardados en cada aparato ahora dependen del tipo de licencia activa en ese navegador: usuario (o sin licencia) 10, administrador 50, dueño 100. Al activar una licencia mayor el tope crece al momento; si el tope baja y sobran fichas, se recortan las más viejas con el aviso de siempre. El contador de Mis clips muestra el número que te toca.</div>
         <div class="up-item"><b>Menú completo a la vista, insignia discreta, estado en vivo y motivos</b> — en el teléfono el menú completo (los 17 apartados y la Licencia) se despliega con el botón de tres punticos ⋯ de arriba, sin deslizar para los lados; fuera los clips de ejemplo: una tarjeta de clip aparece solo cuando se saca un clip de verdad; la insignia «EN VIVO» quedó pequeña en la esquina y se esconde sola al reproducir; el área de estado sobre cada visor dice qué está haciendo la página (analizando, buscando momentos, momento detectado, clip creado); cada clip lleva su motivo con las categorías del dueño (tono de voz alto, discusión, momento alegre, momento muy triste, momento interesante), detectadas con la energía del audio y lo que se habla; y Mis clips ahora guarda las fichas en el aparato: tope de 100 (sin tope por hora; al pasar, se borra el más viejo con aviso) y duración de 30 días con limpieza automática.</div>
         <div class="up-item"><b>Menú arriba y métricas reales</b> — en el teléfono el menú va arriba y fijo; la gráfica de actividad y la dona de Carga del día cuentan los clips reales de cada día (arrancan en cero, el pico es el total del día) y los procesos muestran su porcentaje de 1 en 1 con el tiempo estimado que falta.</div>
-        <div class="up-item"><b>Página funcional</b> — cada apartado del menú ahora cambia la vista de verdad, como en el programa; el visor muestra solo video real (el embed del link o tu archivo) y, sin video, un estado vacío honesto: fuera la pantalla de mentira con play dibujado. Update queda visible solo para el dueño.</div>
+        <div class="up-item"><b>Página funcional</b> — cada apartado del menú ahora cambia la vista de verdad; el visor muestra solo video real (el embed del link o tu archivo) y, sin video, un estado vacío honesto: fuera la pantalla de mentira con play dibujado. Cambios queda visible solo para el dueño.</div>
         <div class="up-item"><b>Burbujita de WhatsApp</b> — botón flotante gratis de WhatsApp en la esquina de la página (el número se configura en la variable NUMERO_WHATSAPP_SOPORTE del código).</div>
         <div class="up-item"><b>Ajuste del en vivo en el celular</b> — el en vivo se ve completo dentro de su cuadro (16:9, sin recortes) también en el teléfono.</div>
         <div class="up-item"><b>Diseño 3 en la página</b> — se aplicó el Diseño 3 elegido por el dueño («Limpio y grande», pensado para el teléfono), conservando licencias y la IA completas.</div>
-        <div class="up-item"><b>IA de verdad en la web</b> — ojos, oídos y cerebro de momentos, con pruebas vivas en el navegador, iguales que en el programa.</div>
+        <div class="up-item"><b>IA de verdad en la web</b> — ojos, oídos y cerebro de momentos, con pruebas vivas en el navegador, de verdad.</div>
         <div class="up-item"><b>Área de pago cerrada</b> — sin pago confirmado no se entrega llave ni descarga.</div>
         <div class="up-item"><b>Entrega de llaves</b> — el cliente ve su llave al instante, con su plan, su vencimiento y el enlace de descarga que vence en 1 hora.</div>
       </div>
@@ -1563,12 +1562,23 @@ var REGISTRO_PAGOS = {
   var aviso = document.getElementById('comprar-aviso');
   if (LINK_PAGO_PAYPAL) {
     btn.setAttribute('href', LINK_PAGO_PAYPAL);
+    btn.textContent = 'Comprar por PayPal';
   } else {
     btn.addEventListener('click', function(ev){
       ev.preventDefault();
-      aviso.textContent = 'La compra en línea se está ' +
-        'preparando. Escríbenos al correo de soporte y te ' +
-        'vendemos tu llave directo.';
+      var num = (typeof NUMERO_WHATSAPP_SOPORTE !== 'undefined')
+        ? NUMERO_WHATSAPP_SOPORTE : '';
+      if (num) {
+        window.open('https://wa.me/' + num + '?text=' +
+          encodeURIComponent('Hola, quiero comprar mi licencia de ChipeoClip.'),
+          '_blank');
+        aviso.textContent = 'Te abrí el WhatsApp: pídenos tu llave ' +
+          'por ahí y te la activamos al momento.';
+      } else {
+        aviso.textContent = 'La compra en línea se está ' +
+          'preparando. Escríbenos al correo de soporte y te ' +
+          'vendemos tu llave directo.';
+      }
     });
   }
 })();
@@ -1592,8 +1602,6 @@ var REGISTRO_PAGOS = {
   }
   document.getElementById('llave-buscar').addEventListener(
     'click', function(){
-      var correo = document.getElementById('llave-correo')
-                     .value.trim();
       var clave = document.getElementById('llave-clave')
                     .value.trim().toUpperCase();
       var error = document.getElementById('llave-error');
@@ -1601,24 +1609,10 @@ var REGISTRO_PAGOS = {
       error.style.display = 'none';
       res.style.display = 'none';
       if (!clave) {
-        if (!correo || correo.indexOf('@') < 0) {
-          error.textContent = 'Escribe el correo con el que ' +
-            'pagaste, o pega tu llave si ya la tienes.';
-          error.style.display = 'block';
-          return;
-        }
-        // Regla dura (1.22): sin PAGO registrado con ese
-        // correo, no se entrega llave ni descarga.
-        clave = REGISTRO_PAGOS[correo.toLowerCase()] || '';
-        if (!clave) {
-          error.textContent = 'No hay una compra registrada ' +
-            'con ese correo. Sin pago confirmado no se ' +
-            'entrega la llave ni la descarga. Si acabas de ' +
-            'pagar, espera la confirmación o escríbenos al ' +
-            'correo de soporte con ese mismo correo.';
-          error.style.display = 'block';
-          return;
-        }
+        error.textContent = 'Pega tu llave para verla aquí, ' +
+          'con su plan y su vencimiento.';
+        error.style.display = 'block';
+        return;
       }
       var partes = clave.split('-');
       if (partes.length !== 3 || partes[0] !== 'CC') {
@@ -1642,11 +1636,9 @@ var REGISTRO_PAGOS = {
         esDueno ? 'Vencimiento: no vence, es de por vida.'
                 : 'Vencimiento: si la activas hoy, vence el ' +
                   fechaTxt(vence) + '.';
-      var venceLink = new Date(hoy.getTime() + 60 * 60 * 1000);
       document.getElementById('llave-vence-link').textContent =
-        'Este enlace de descarga vence en 1 hora (a las ' +
-        venceLink.toLocaleTimeString() + '). Si vence, vuelve ' +
-        'con tu correo y recibes otro.';
+        'Una llave, 2 computadoras. Si tu mes vence, paga de ' +
+        'nuevo y tu misma llave se reactiva sola.';
       res.style.display = 'block';
     });
   document.getElementById('llave-copiar').addEventListener(
@@ -1711,7 +1703,7 @@ var REGISTRO_PAGOS = {
     if (!archivo) return;
     if (!('FaceDetector' in window) || !window.createImageBitmap) {
       estado('Este navegador no trae el detector de caras integrado. ' +
-             'En el programa de Windows los ojos de la IA (YuNet) sí van completos.');
+             'En la página los momentos se eligen por el movimiento y el audio.');
       return;
     }
     estado('Buscando caras en tu foto...');
@@ -1731,11 +1723,11 @@ var REGISTRO_PAGOS = {
         });
         cv.style.display = 'block';
         estado(caras.length ?
-          ('👀 La IA encontró ' + caras.length + ' cara(s) en tu foto: así reconoce y sigue a la persona el programa.') :
+          ('👀 La IA encontró ' + caras.length + ' cara(s) en tu foto: así la página reconoce a la persona.') :
           'No se vio ninguna cara en esa foto. Prueba con una donde la cara se vea de frente.');
       });
     }).catch(function(){
-      estado('No se pudo revisar esa foto en este navegador. En el programa los ojos de la IA van completos.');
+      estado('No se pudo revisar esa foto en este navegador. Prueba con otra foto.');
     });
   });
   // --- Oídos: voz a texto en español, en el navegador ---
@@ -1743,7 +1735,7 @@ var REGISTRO_PAGOS = {
   if (hablar) hablar.addEventListener('click', function(){
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
-      estado('Este navegador no trae reconocimiento de voz. En el programa, los oídos de la IA (Whisper) transcriben todo localmente.');
+      estado('Este navegador no trae reconocimiento de voz. En la página, la transcripción sale de los archivos que subas.');
       return;
     }
     try {
@@ -1760,11 +1752,11 @@ var REGISTRO_PAGOS = {
         mostrarPuntaje(txt);
       };
       rec.onerror = function(){
-        estado('No se pudo escuchar (revisa el permiso del micrófono). En el programa la transcripción es local, con Whisper.');
+        estado('No se pudo escuchar (revisa el permiso del micrófono). La transcripción de archivos sí corre aquí en la página.');
       };
       rec.start();
     } catch (e) {
-      estado('Este navegador no dejó usar el micrófono. En el programa la transcripción es local, con Whisper.');
+      estado('Este navegador no dejó usar el micrófono. La transcripción de archivos sí corre aquí en la página.');
     }
   });
 })();
@@ -1891,7 +1883,7 @@ var REGISTRO_URL = "";
   // ---------- Navegación real por apartados ----------
   var TITLES = {
     cortar: ['Cortar', 'Pega un link, mira el video aquí mismo y saca tus clips.'],
-    descargar: ['Descargar', 'El programa completo y los links, con la verdad de qué baja cada cosa.'],
+    descargar: ['Descargar', 'Qué hace la página con cada tipo de link, con la verdad de qué baja cada cosa.'],
     envivo: ['En vivo', 'El en vivo corriendo dentro de la página, y los clips cayendo abajo.'],
     gamer: ['🎮 Gamer', 'La cámara del streamer donde tú digas, con previsualización real.'],
     podcast: ['🎙 Podcast', 'Ángulos a elegir, con vista previa de tu propio video.'],
@@ -1906,7 +1898,7 @@ var REGISTRO_URL = "";
     clientes: ['👥 Clientes', 'Solo para el dueño.'],
     patrocinios: ['🤝 Patrocinios', 'Los espacios de tus patrocinadores, con su animación.'],
     config: ['⚙ Configuración', 'Tus valores por defecto y tu licencia.'],
-    update: ['🔄 Update', 'Los cambios de esta página. Solo para el dueño.'],
+    update: ['🔄 Cambios', 'Los cambios de esta página. Solo para el dueño.'],
     panel: ['👑 Panel del dueño', 'La actividad que registra esta página. Solo para el dueño.']
   };
   var vistaActual = 'cortar';
@@ -1997,7 +1989,7 @@ var REGISTRO_URL = "";
   // expone las incrustadas de WebM; Firefox/Safari sí). El
   // embed de YouTube no deja oír su audio desde la página:
   // ahí NO se inventan letras y se dice claro que las letras
-  // completas las pone el programa de Windows (Whisper).
+  // completas no salen en la página.
   function escaparHtml(s){
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
@@ -2076,7 +2068,7 @@ var REGISTRO_URL = "";
   // el karaoke del visor y de cada clip.
   // Límites honestos: (1) los embeds de YouTube NO se pueden
   // oír desde la página — sus letras automáticas salen del
-  // programa de Windows; (2) por memoria del navegador, la
+  // la página; (2) por memoria del navegador, la
   // transcripción web cubre archivos de hasta ~20 minutos;
   // (3) si el modelo no se puede descargar (la primera vez
   // hace falta conexión), se dice claro y no se inventa nada.
@@ -2179,7 +2171,7 @@ var REGISTRO_URL = "";
       P.transOcupado = false;
       if (!P.whisperAviso) {
         P.whisperAviso = true;
-        P.setEstado('No se pudo descargar el oído de la IA en este navegador (la primera vez hace falta conexión). Las letras de este archivo las pone el programa de Windows.', false);
+        P.setEstado('No se pudo descargar el oído de la IA en este navegador (la primera vez hace falta conexión). Las letras de este archivo no salen en esta sesión.', false);
         logHist('Transcripción automática no disponible en ' + P.vista + ' (el modelo no cargó).');
       }
     }
@@ -2222,7 +2214,7 @@ var REGISTRO_URL = "";
     var dur = P.getDur();
     if (dur && dur > WHISPER_MAX_SEG) {
       P.transLargo = true;
-      P.setEstado('Este archivo dura más de 20 minutos: la transcripción automática de la web llega hasta ahí por la memoria del navegador. El programa de Windows lo transcribe entero.', false);
+      P.setEstado('Este archivo dura más de 20 minutos: la transcripción automática de la web llega hasta ahí por la memoria del navegador. Para archivos largos, súbelo en pedazos más cortos.', false);
       return;
     }
     bombaTranscripcion(P);
@@ -2540,7 +2532,7 @@ var REGISTRO_URL = "";
       syncPlayBtn();
       if (P.status) P.status.innerHTML = 'Video cargado: <b>' + label + '</b> — se ve aquí dentro, con su sonido.' +
         ((parsed.kind === 'yt' || parsed.kind === 'ytlive')
-          ? ' Este origen (YouTube) no deja oír su audio desde la página: las letras de sus clips salen del programa de Windows.'
+          ? ' Este origen (YouTube) no deja oír su audio desde la página: sus clips no llevan letras aquí.'
           : '');
       P.syncBadge();
       P.setEstado('✅ Video listo · Analizando… dale play y voy buscando momentos buenos mientras lo ves.', true);
@@ -2585,9 +2577,9 @@ var REGISTRO_URL = "";
     var parsed = parseUrl(texto);
     if (!parsed) { showToast('Pega primero el link del video.'); return; }
     if (parsed.kind === 'other') {
-      if (P.status) P.status.innerHTML = 'Ese link es de <b>' + parsed.host + '</b>: esa plataforma no deja embeber su reproductor en una página web, así que aquí no se puede ver directo. <b>Ese video lo trabaja el programa de Windows</b>, que sí lo descarga — o sube el video como archivo y lo ves aquí mismo.';
-      showToast('Ese link no se puede embeber aquí; lo trabaja el programa.');
-      logHist('Link de ' + parsed.host + ' recibido: no embebible en la web, pasa al programa.');
+      if (P.status) P.status.innerHTML = 'Ese link es de <b>' + parsed.host + '</b>: esa plataforma no deja embeber su reproductor en una página web, así que aquí no se puede ver directo. Sube el video como archivo y lo ves y lo cortas aquí mismo.';
+      showToast('Ese link no se puede embeber aquí; sube el video como archivo.');
+      logHist('Link de ' + parsed.host + ' recibido: no embebible en la web.');
       return;
     }
     P.cargar(parsed, texto.trim());
@@ -2736,8 +2728,8 @@ var REGISTRO_URL = "";
   // 📲 Enviar a mi teléfono y 💬 WhatsApp— y cada botón hace
   // algo REAL según el origen del clip, sin fingir:
   // · Descargar: con un archivo subido baja el video que la
-  //   página sí tiene (el de origen; el corte exacto lo hace
-  //   el programa). Con link de YouTube la web no puede bajar
+  //   página sí tiene (el de origen; el corte exacto queda
+  //   anotado en la ficha). Con link de YouTube la web no puede bajar
   //   ese video: la tarjeta lo dice en una línea y el botón
   //   lo repite al tocarlo, sin fingir una descarga.
   // · Enviar a mi teléfono: abre el compartir del teléfono
@@ -2761,7 +2753,7 @@ var REGISTRO_URL = "";
     if (conQuitar) h += '<button type="button" class="btn btn-ghost" data-del="' + c.id + '">✖ Quitar</button>';
     h += '</div>';
     if (c.parsed && (c.parsed.kind === 'yt' || c.parsed.kind === 'ytlive')) {
-      h += '<div class="clip-dlnote">⬇ El archivo de este clip lo baja el programa de Windows — la web no puede bajar videos de YouTube.</div>';
+      h += '<div class="clip-dlnote">⬇ Este clip es de un link de YouTube: la página no puede bajar su archivo; la ficha guarda el enlace y el tramo exacto.</div>';
     }
     return h;
   }
@@ -2769,14 +2761,14 @@ var REGISTRO_URL = "";
     if (!c || c.tipo !== 'clip') return;
     var p = c.parsed;
     if (p && (p.kind === 'yt' || p.kind === 'ytlive')) {
-      showToast('El archivo de este clip lo baja el programa de Windows: la web no puede bajar videos de YouTube.', 4200);
+      showToast('Este clip es de un link: la página no puede bajar su archivo; la ficha guarda el enlace y el tramo.', 4200);
       return;
     }
     if (p && p.kind === 'file' && p.url) {
       var aF = document.createElement('a');
       aF.href = p.url; aF.setAttribute('download', ''); aF.target = '_blank'; aF.rel = 'noopener';
       document.body.appendChild(aF); aF.click(); aF.remove();
-      showToast('Bajando el video de este clip ⬇ Si el navegador lo abre en vez de bajarlo, el corte en archivo lo hace el programa.', 4200);
+      showToast('Bajando el video de este clip ⬇ Si el navegador lo abre en vez de bajarlo, el corte exacto queda anotado en la ficha.', 4200);
       return;
     }
     if (p && p.kind === 'blob') {
@@ -2792,13 +2784,13 @@ var REGISTRO_URL = "";
         aB.href = URL.createObjectURL(f); aB.download = nombre;
         document.body.appendChild(aB); aB.click();
         setTimeout(function(){ URL.revokeObjectURL(aB.href); aB.remove(); }, 4000);
-        showToast('⬇ Bajando el video del que salió este clip. El corte exacto, en archivo, lo procesa el programa.', 4200);
+        showToast('⬇ Bajando el video del que salió este clip. El corte exacto queda anotado en la ficha.', 4200);
         return;
       }
-      showToast('El video de este clip ya no está en este navegador (se marcó en otra sesión o se cargó otro video). El corte en archivo lo tiene el programa.', 4600);
+      showToast('El video de este clip ya no está en este navegador (se marcó en otra sesión o se cargó otro video). Carga el video de nuevo para verlo aquí.', 4600);
       return;
     }
-    showToast('Este clip quedó marcado sin su video en este navegador. El archivo del corte lo procesa el programa de Windows.', 4200);
+    showToast('Este clip quedó marcado sin su video en este navegador. La ficha guarda el tramo exacto.', 4200);
   }
   function enviarClip(c){
     if (!c) return;
@@ -2972,7 +2964,7 @@ var REGISTRO_URL = "";
   function addTrabajo(titulo, detalle){
     mostrarProgreso('proc-mc', 'Terminando de editar: ' + titulo, 4000, function(){
       addClip({ tipo: 'trabajo', titulo: titulo, detalle: detalle });
-      showToast('Trabajo registrado en Mis clips ✅ El corte final lo procesa el programa.', 3600);
+      showToast('Trabajo registrado en Mis clips ✅', 3600);
       avisarEspacioSi();
     });
   }
@@ -3108,7 +3100,7 @@ var REGISTRO_URL = "";
       } else {
         inicio = Math.max(vIni, vFin - dur);
         notaLargo = (P.tipo === 'yt' || P.tipo === 'ytlive')
-          ? 'Tramo buscado: ' + minTramo + ' min (' + fmt(vIni) + ' → ' + fmt(vFin) + '). En este origen la web no puede ver los cuadros ni oír el audio para puntuar el tramo: el clip son los ' + dur + ' s más recientes del tramo (los segundos que elegiste); el programa de Windows sí analiza el tramo completo. '
+          ? 'Tramo buscado: ' + minTramo + ' min (' + fmt(vIni) + ' → ' + fmt(vFin) + '). En este origen la web no puede ver los cuadros ni oír el audio para puntuar el tramo: el clip son los ' + dur + ' s más recientes del tramo (los segundos que elegiste); la ficha guarda el tramo exacto. '
           : 'Tramo buscado: ' + minTramo + ' min (' + fmt(vIni) + ' → ' + fmt(vFin) + '). El clip dura los ' + dur + ' s que elegiste, tomados del final del tramo. ';
       }
     } else {
@@ -3127,7 +3119,7 @@ var REGISTRO_URL = "";
       titulo: 'Clip de ' + modo + ' · ' + fmt(inicio) + ' → ' + fmt(inicio + dur),
       detalle: notaLargo + 'Motivo de la IA: ' + mot.etiqueta + ' — ' + mot.detalle + '. ' +
                'Duración ' + dur + ' s · ' + fmtSel + ' · Calidad ' + calSel + ' · Fuente: ' + P.label +
-               '. Marcado aquí en la web; el corte final (con marca de agua y subtítulos) lo procesa el programa en tu computadora.'
+               '. Marcado aquí en la web, con su tramo exacto.'
     };
     // Letras AUTOMÁTICAS del clip: si su tramo aún no está
     // transcrito, pasa primero en la cola y las frases se le
@@ -3225,7 +3217,7 @@ var REGISTRO_URL = "";
       titulo: 'Clip automático de En vivo · ' + fmt(inicio) + ' → ' + fmt(inicio + dur),
       detalle: 'Lo sacó SOLO el modo automático, sin que tocaras nada. Motivo de la IA: ' + mot.etiqueta + ' — ' + mot.detalle + '. ' +
                'Duración ' + dur + ' s · ' + el('p2-fmt').value + ' · Calidad ' + el('p2-cal').value + ' · Fuente: ' + P2.label +
-               '. Marcado aquí en la web; el corte final (con marca de agua y subtítulos) lo procesa el programa en tu computadora.'
+               '. Marcado aquí en la web, con su tramo exacto.'
     };
     transcribirRango(P2, inicio, inicio + dur, function(cs){
       if (cs && cs.length) c.cues = cs;
@@ -3246,7 +3238,7 @@ var REGISTRO_URL = "";
       return;
     }
     if (P2.tipo === 'yt' || P2.tipo === 'ytlive') {
-      autoSetEstado('Con links de YouTube el automático no puede ver el video en la web; usa los números o el programa de Windows.');
+      autoSetEstado('Con links de YouTube el automático no puede ver el video en la web; usa los números.');
       return;
     }
     if (P2.tipo !== 'file') {
@@ -3489,7 +3481,7 @@ var REGISTRO_URL = "";
     if (p.kind === 'yt' || p.kind === 'ytlive') {
       // Honesto: el embed de YouTube no deja oír su audio en
       // la web — aquí no se inventan letras.
-      nota.textContent = 'Este origen (YouTube) no deja oír su audio en la web: aquí no salen las letras. Las letras completas de este clip las pone el programa de Windows (Whisper).';
+      nota.textContent = 'Este origen (YouTube) no deja oír su audio en la web: aquí no salen las letras. ';
       var fid = 'clipframe-' + c.id + '-' + Date.now();
       var ifr = document.createElement('iframe');
       ifr.id = fid;
@@ -3549,7 +3541,7 @@ var REGISTRO_URL = "";
             }
           });
         } else {
-          nota.textContent = 'Este clip no tiene letras en la web: este origen no deja oír su audio aquí. Las letras completas las pone el programa de Windows (Whisper).';
+          nota.textContent = 'Este clip no tiene letras en la web: este origen no deja oír su audio aquí. ';
         }
       });
       v.addEventListener('timeupdate', function(){
@@ -3651,7 +3643,7 @@ var REGISTRO_URL = "";
   }
   el('gm-crear').addEventListener('click', function(){
     if (!exigirFuente()) return;
-    addTrabajo('🎮 Video Gamer', 'Cámara ' + (el('gm-pos').value === 'abajo' ? 'abajo' : 'arriba') + ' · ' + el('gm-fmt').value + ' · Calidad ' + el('gm-cal').value + ' · Fuente: ' + fuenteActual.label + '. El recorte siguiendo a la persona lo procesa el programa.');
+    addTrabajo('🎮 Video Gamer', 'Cámara ' + (el('gm-pos').value === 'abajo' ? 'abajo' : 'arriba') + ' · ' + el('gm-fmt').value + ' · Calidad ' + el('gm-cal').value + ' · Fuente: ' + fuenteActual.label + '. Queda registrado en Mis clips.');
   });
   el('pd-angulos').addEventListener('click', function(e){
     var b = e.target.closest ? e.target.closest('[data-ang]') : null;
@@ -3665,19 +3657,19 @@ var REGISTRO_URL = "";
   el('pd-crear').addEventListener('click', function(){
     if (!exigirFuente()) return;
     var ang = (el('pd-angulos').querySelector('.chip-on') || {}).textContent || 'Dos personas';
-    addTrabajo('🎙 Video Podcast', 'Ángulo: ' + ang.trim() + ' · ' + el('pd-ori').value + ' · Calidad ' + el('pd-cal').value + ' · Fuente: ' + fuenteActual.label + '. La producción la procesa el programa.');
+    addTrabajo('🎙 Video Podcast', 'Ángulo: ' + ang.trim() + ' · ' + el('pd-ori').value + ' · Calidad ' + el('pd-cal').value + ' · Fuente: ' + fuenteActual.label + '. Queda registrado en Mis clips.');
   });
   el('ct-crear').addEventListener('click', function(){
     if (!exigirFuente()) return;
-    addTrabajo('🎨 Caricatura', 'Efecto ' + el('ct-fuerza').value + ' · ' + el('ct-fmt').value + ' · Fuente: ' + fuenteActual.label + '. La conversión cuadro por cuadro la procesa el programa.');
+    addTrabajo('🎨 Caricatura', 'Efecto ' + el('ct-fuerza').value + ' · ' + el('ct-fmt').value + ' · Fuente: ' + fuenteActual.label + '. Queda registrada en Mis clips.');
   });
   // ---------- Descargar: copiar el link ----------
   el('dl-copiar').addEventListener('click', function(){
     var v = el('dl-input').value.trim();
     if (!v) { showToast('Pega primero el link.'); return; }
     if (navigator.clipboard) navigator.clipboard.writeText(v);
-    showToast('Link copiado 📋 Pégalo en el programa para descargarlo.');
-    logHist('Link copiado para el programa: ' + v);
+    showToast('Link copiado 📋 Pégalo en En vivo.');
+    logHist('Link copiado: ' + v);
   });
   // ---------- Fruti Novela y Pollinations ----------
   function frutiActivo(){ try { return localStorage.getItem('cc_fn') === '1'; } catch (e) { return false; } }
@@ -3705,14 +3697,14 @@ var REGISTRO_URL = "";
     if (!g) { showToast('Pega tu guion primero: una línea por personaje.'); return; }
     var lineas = g.split('\n').filter(function(x){ return x.trim(); }).length;
     addTrabajo('🍓 Fruti Novela · ' + el('fn-caps').value + ' capítulo(s)',
-      'Calidad ' + el('fn-cal').value + ' · Guion de ' + lineas + ' línea(s) · Vertical 1080x1920, 8 escenas, giro al 60 %, «Continuará…». La producción 3D la hace el programa en tu computadora.');
+      'Calidad ' + el('fn-cal').value + ' · Guion de ' + lineas + ' línea(s) · Vertical 1080x1920, 8 escenas, giro al 60 %, «Continuará…». Queda registrado en Mis clips.');
   });
   el('pol-guardar').addEventListener('click', function(){
     var k = el('pol-clave').value.trim();
     if (k.indexOf('sk_') !== 0 || k.length < 12) { showToast('Esa no parece una clave de Pollinations (empieza con sk_).', 3400); return; }
     try { localStorage.setItem('cc_pol', k); } catch (e) {}
     var n = el('pol-estado');
-    n.textContent = 'Clave guardada en este navegador (sk_…' + k.slice(-4) + '). El programa la usa al crear tus capítulos.';
+    n.textContent = 'Clave guardada en este navegador (sk_…' + k.slice(-4) + '). Queda guardada para tus capítulos.';
     n.classList.add('show');
     el('pol-clave').value = '';
     logHist('Clave de Pollinations guardada en el navegador.');
@@ -4144,7 +4136,7 @@ var REGISTRO_URL = "";
     renderPanel();
     showToast('Panel actualizado 👑');
   });
-  // ---------- Licencia activa en la página y Update del dueño ----------
+  // ---------- Licencia activa en la página y Cambios del dueño ----------
   function licenciaGuardada(){ try { return (localStorage.getItem('cc_lic') || '').toUpperCase(); } catch (e) { return ''; } }
   function esDueno(){
     var p = licenciaGuardada().split('-');
@@ -4189,15 +4181,15 @@ var REGISTRO_URL = "";
     regActividad('licencia', 'Licencia activada: tipo ' + (p[1].indexOf('DUENO') === 0 ? 'dueño' : (p[1].indexOf('ADMIN') === 0 ? 'administrador' : 'usuario')) + ' · la llave termina en ••' + k.slice(-4), 'config');
     var n = el('cf-lic-estado');
     if (esDueno()) {
-      n.textContent = '👑 Licencia de DUEÑO activa en esta página. El apartado 🔄 Update ya está desbloqueado en el menú.';
-      showToast('Licencia de dueño activa 👑 Update desbloqueado.');
-      logHist('Licencia de dueño activada en la página: Update desbloqueado.');
+      n.textContent = '👑 Licencia de DUEÑO activa en esta página. El apartado 🔄 Cambios ya está desbloqueado en el menú.';
+      showToast('Licencia de dueño activa 👑 Cambios desbloqueados.');
+      logHist('Licencia de dueño activada en la página: Cambios desbloqueados.');
     } else if (p[1].indexOf('ADMIN') === 0) {
       n.textContent = '✅ Licencia de ADMINISTRADOR activa en esta página. Tu tope de clips guardados en Mis clips sube a 50.';
       showToast('Licencia de administrador activa ✅ Tope de Mis clips: 50.');
       logHist('Licencia de administrador activada en la página: tope de Mis clips 50.');
     } else {
-      n.textContent = '✅ Licencia activa en esta página. El apartado Update es solo para el dueño.';
+      n.textContent = '✅ Licencia activa en esta página. El apartado Cambios es solo para el dueño.';
       showToast('Licencia activa ✅');
       logHist('Licencia activada en la página.');
     }
@@ -4267,8 +4259,8 @@ var REGISTRO_URL = "";
    puntuación por energía, duración y rango, y se puede ver el
    tramo exacto y guardarlo en Mis clips. Con link de YouTube/
    Kick: el video se ve aquí (embed), el título se lee, y el
-   análisis queda anotado para el programa de Windows, porque
-   esas plataformas no dejan analizar su video en una página. */
+   análisis de esas plataformas no se puede hacer en una
+   página: queda la tarjeta con el enlace y el rango. */
 (function(){
   var CFG='cc_vc360_cfg', JOB='cc_vc360_job';
   function el(id){ return document.getElementById(id); }
@@ -4314,6 +4306,40 @@ var REGISTRO_URL = "";
     return Math.sqrt(sum/d.length);
   }
   var capturadoSeg=0;
+  /* ===== 1.49: DETECCION POR MOVIMIENTO (acciones de la gente) =====
+     La señal principal deja de ser el audio: se muestrean los
+     cuadros del <video> en un canvas de 64x36 (mismo estilo que
+     medirVisual de Podcast) y por segundo se guarda un indice de
+     movimiento (diferencia media entre cuadros consecutivos).
+     El audio queda SOLO de respaldo, para cuando la fuente no
+     deja ver los cuadros (canvas bloqueado por origen sin CORS). */
+  var movimiento=[], movCv=null, movCtx=null, movPrev=null, movDisponible=true;
+  function muestrearMovimiento(){
+    if(!movDisponible) return null;
+    try{
+      if(!movCv){
+        movCv=document.createElement('canvas'); movCv.width=64; movCv.height=36;
+        movCtx=movCv.getContext('2d', { willReadFrequently:true });
+      }
+      if(!video || video.readyState<2 || !video.videoWidth) return null;
+      movCtx.drawImage(video, 0, 0, 64, 36);
+      var d=movCtx.getImageData(0, 0, 64, 36).data;
+      var diff=null;
+      if(movPrev){
+        var suma=0, n=0;
+        for(var i=0; i<d.length; i+=16){ suma+=Math.abs(d[i]-movPrev[i]); n++; }
+        diff=(suma/n)/255;
+      }
+      movPrev=d;
+      return diff;
+    }catch(e){
+      /* Origen sin permiso: se avisa UNA sola vez y se sigue
+         con el audio, sin romper nada. */
+      movDisponible=false; movPrev=null;
+      logLinea('ℹ️ Esta fuente no me deja ver los cuadros del video (sin permiso de origen): sigo eligiendo los clips por el audio.');
+      return null;
+    }
+  }
   function pintarStats(){
     var tot=clipsHechos.length + clipsServidor + clipsManualesYt;
     el('vc-stat-clips').textContent=String(tot);
@@ -4333,17 +4359,53 @@ var REGISTRO_URL = "";
     var antes=clipsHechos.length;
     var suma=0, n=0, s;
     for(s=Math.floor(w0); s<Math.min(w1, energia.length); s++){ if(energia[s]!=null){ suma+=energia[s]; n++; } }
-    if(!n){
-      /* 1.49: ningun ciclo cierra vacio: sin datos de energia se
-         deja por lo menos un clip que cubra la ventana. */
+    var movDatos=[];
+    for(s=Math.floor(w0); s<Math.min(w1, movimiento.length); s++){ if(movimiento[s]!=null) movDatos.push({sec:s, m:movimiento[s]}); }
+    if(!n && !movDatos.length){
+      /* 1.49: ningun ciclo cierra vacio: sin datos de energia ni
+         de movimiento se deja por lo menos un clip de la ventana. */
       var iniS=w0, finS=Math.min(w1, w0+durMax);
       if(video.duration && isFinite(video.duration)) finS=Math.min(finS, video.duration);
       if(finS-iniS>=3){
         crearTarjeta({ inicio:iniS, fin:finS, punt:70, ciclo:cicloN });
-        logLinea('⚠️ Ciclo '+cicloN+' sin datos de audio: dejé 1 clip del tramo '+fmt(iniS)+'–'+fmt(finS)+' para que no quedara vacío.');
+        logLinea('⚠️ Ciclo '+cicloN+' sin datos de audio ni de movimiento: dejé 1 clip del tramo '+fmt(iniS)+'–'+fmt(finS)+' para que no quedara vacío.');
       } else {
-        logLinea('⚠️ Ciclo '+cicloN+' sin datos de audio y sin tramo suficiente para dejar un clip.');
+        logLinea('⚠️ Ciclo '+cicloN+' sin datos de audio ni de movimiento y sin tramo suficiente para dejar un clip.');
       }
+      pintarStats();
+      return;
+    }
+    /* 1.49: si hay datos de MOVIMIENTO en la ventana, los clips
+       se eligen por las acciones de la gente (el audio de abajo
+       queda solo de respaldo, cuando no hay datos visuales). */
+    if(movDatos.length){
+      var sumaM=0; movDatos.forEach(function(x){ sumaM+=x.m; });
+      var mediaM=sumaM/movDatos.length, umbralM=Math.max(mediaM*1.7, 0.008);
+      var picosM=movDatos.filter(function(x){ return x.m>=umbralM; });
+      picosM.sort(function(a,b){ return b.m-a.m; });
+      var elegM=[];
+      for(var i2=0;i2<picosM.length && elegM.length<porCiclo;i2++){
+        var p2=picosM[i2], okM=true;
+        for(var j2=0;j2<elegM.length;j2++){ if(Math.abs(elegM[j2].sec-p2.sec)<durMin){ okM=false; break; } }
+        if(okM) elegM.push(p2);
+      }
+      var respaldoM=false;
+      if(!elegM.length){
+        var mejorM=movDatos[0];
+        movDatos.forEach(function(x){ if(x.m>mejorM.m) mejorM=x; });
+        elegM=[mejorM]; respaldoM=true;
+      }
+      elegM.sort(function(a,b){ return a.sec-b.sec; });
+      elegM.forEach(function(p){
+        var inicio=Math.max(w0, p.sec-2);
+        var finClip=Math.min(video.duration|| (inicio+durMax), inicio+durMax);
+        if(finClip-inicio<durMin) finClip=Math.min(video.duration|| (inicio+durMin), inicio+durMin);
+        if(finClip-inicio<3) return;
+        var punt=Math.max(40, Math.min(99, Math.round(55 + (p.m/Math.max(umbralM,0.0001)-1)*30 + p.m*40)));
+        crearTarjeta({ inicio:inicio, fin:finClip, punt:punt, ciclo:cicloN, visual:true });
+      });
+      var hechosM=clipsHechos.length-antes;
+      logLinea('✅ Ciclo '+cicloN+' cerrado: '+hechosM+' clip(s) · por movimiento 🏃'+(respaldoM && hechosM ? ' · salió el momento de más movimiento del ciclo' : '')+'.');
       pintarStats();
       return;
     }
@@ -4375,7 +4437,7 @@ var REGISTRO_URL = "";
       crearTarjeta({ inicio:inicio, fin:finClip, punt:punt, ciclo:cicloN });
     });
     var hechosN=clipsHechos.length-antes;
-    logLinea('✅ Ciclo '+cicloN+' cerrado: '+hechosN+' clip(s)'+(respaldo && hechosN ? ' · salió el momento más fuerte del ciclo' : '')+'.');
+    logLinea('✅ Ciclo '+cicloN+' cerrado: '+hechosN+' clip(s) · por respaldo de audio 🔊'+(respaldo && hechosN ? ' · salió el momento más fuerte del ciclo' : '')+'.');
     pintarStats();
   }
   function cerrarPreview(card){
@@ -4453,7 +4515,7 @@ var REGISTRO_URL = "";
   function textosDe(d){
     var b=TEXTOS_CAT[d.cat]||TEXTOS_CAT.general;
     var titulo=b.t+' (clip de '+Math.round(d.dur)+'s)';
-    var motivo=d.manual ? 'Lo marcaste tú mismo, en el momento exacto.' : ('La IA lo eligió: pico de energía de audio en ese tramo (puntuación '+d.punt+'/100).');
+    var motivo=d.manual ? 'Lo marcaste tú mismo, en el momento exacto.' : (d.visual ? ('La IA lo eligió: mucho movimiento de la gente en ese tramo (puntuación '+d.punt+'/100).') : ('La IA lo eligió: pico de energía de audio en ese tramo (puntuación '+d.punt+'/100).'));
     var desc=b.g+'\n\n⏱️ Momento: '+d.rango+'\n\n'+b.tags;
     return { titulo:titulo, desc:desc, gancho:b.g, mini:b.mini, motivo:motivo };
   }
@@ -4490,7 +4552,7 @@ var REGISTRO_URL = "";
     card.innerHTML='<div class="foto"><img alt=""><span class="punt">'+c.punt+'</span></div>'+
       '<div class="cuerpo"><h5>'+titulo+'</h5>'+
       '<div class="meta">'+(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+'</div>'+
-      '<span class="vc360-chip">'+cfg['vc-cat']+'</span><span class="vc360-chip" data-estado-chip>'+(c.manual?'Manual':'Automático')+'</span><span class="vc360-chip">🔊 energía alta</span>'+
+      '<span class="vc360-chip">'+cfg['vc-cat']+'</span><span class="vc360-chip" data-estado-chip>'+(c.manual?'Manual':'Automático')+'</span><span class="vc360-chip">'+(c.visual?'🏃 Movimiento fuerte':'🔊 energía alta')+'</span>'+
       '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-guardar="1">💾 Guardar</button><button type="button" data-quitar="1">✖</button></div><div class="vc360-preview" data-preview hidden></div></div>';
     card._clip=c;
     card.querySelector('[data-ver]').addEventListener('click', function(){
@@ -4511,12 +4573,12 @@ var REGISTRO_URL = "";
       card.remove(); pintarStats();
       if(!clipsHechos.length) el('vc-galeria-vacio').style.display='block';
     });
-    agregarTextosIA(card, { punt:c.punt, dur:(c.fin-c.inicio), rango:fmt(c.inicio)+'–'+fmt(c.fin), cat:cfg['vc-cat'], manual:!!c.manual });
+    agregarTextosIA(card, { punt:c.punt, dur:(c.fin-c.inicio), rango:fmt(c.inicio)+'–'+fmt(c.fin), cat:cfg['vc-cat'], manual:!!c.manual, visual:!!c.visual });
     el('vc-galeria').appendChild(card);
   }
   function guardarEnMisClips(c, titulo){
-    var detalle=(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+' · panel Nuevo live (IA por energía de audio)';
-    var ficha={ tipo:'En vivo IA', titulo:titulo, detalle:detalle, motivo:'🔊 Tono alto / energía de audio', player:'', ts:Date.now(), parsed:null };
+    var detalle=(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+' · panel Nuevo live ('+(c.visual?'IA por movimiento':'IA por energía de audio')+')';
+    var ficha={ tipo:'En vivo IA', titulo:titulo, detalle:detalle, motivo:(c.visual?'🏃 Movimiento fuerte':'🔊 Tono alto / energía de audio'), player:'', ts:Date.now(), parsed:null };
     try{
       if(typeof window.mcAddClip==='function'){ window.mcAddClip(ficha); }
       else {
@@ -4560,11 +4622,11 @@ var REGISTRO_URL = "";
   }
   function empezarEscaneo(){
     if(!prepararAudio()){
-      estado('⚠️ Este navegador no me dejó analizar el audio del video aquí. Prueba en Chrome o dentro del programa de Windows.');
+      estado('⚠️ Este navegador no me dejó analizar el audio del video aquí. Prueba en Chrome.');
       return;
     }
     if(actx.state==='suspended') actx.resume();
-    energia=[]; cicloActual=-1; verHasta=-1;
+    energia=[]; movimiento=[]; movPrev=null; movDisponible=true; cicloActual=-1; verHasta=-1;
     if(gainNode) gainNode.gain.value=0;
     video.muted=false; video.currentTime=0;
     video.playbackRate=16;
@@ -4579,6 +4641,8 @@ var REGISTRO_URL = "";
       var sec=Math.floor(t);
       var e=energiaAhora();
       if(energia[sec]==null || e>energia[sec]) energia[sec]=e;
+      var mv=muestrearMovimiento();
+      if(mv!=null) movimiento[sec]=Math.max(movimiento[sec]||0, mv);
       var iv=(parseInt(el('vc-intervalo').value,10)||5)*60;
       var ciclo=Math.floor(t/iv);
       if(cicloActual===-1) cicloActual=ciclo;
@@ -4589,7 +4653,6 @@ var REGISTRO_URL = "";
       scanEstado('Analizando… tiempo procesado '+fmt(t)+(isFinite(d)&&d>0 ? ' de '+fmt(d) : '')+' · ciclo '+(ciclo+1)+' · clips hasta ahora: '+clipsHechos.length);
     }, 200);
   }
-  var MOTOR='http://127.0.0.1:8777';
   /* MOTOR EN LA NUBE: dirección del puente (Cloudflare Worker) del
      dueño. Cuando está puesta, los links de YouTube/Kick/Twitch se
      mandan a la nube (GitHub Actions) y los clips AUTOMÁTICOS
@@ -4601,37 +4664,6 @@ var REGISTRO_URL = "";
     return { clips:parseInt(c['vc-clips'],10)||3, intervalo:parseInt(c['vc-intervalo'],10)||5,
              durmin:parseInt(c['vc-durmin'],10)||25, durmax:parseInt(c['vc-durmax'],10)||50,
              subs:c['vc-subs'], categoria:c['vc-cat'], idioma:c['vc-idioma'], formato:c['vc-formato'] };
-  }
-  function crearTarjetaServidor(c){
-    if(clipsServVistos[c.id]) return;
-    clipsServVistos[c.id]=1; clipsServidor++;
-    el('vc-galeria-vacio').style.display='none';
-    var card=document.createElement('div'); card.className='vc360-clip';
-    card.innerHTML='<div class="foto"><img src="'+MOTOR+'/vc360/media/'+c.thumb+'" alt=""><span class="punt">'+c.punt+'</span></div>'+
-      '<div class="cuerpo"><h5>'+c.titulo+'</h5>'+
-      '<div class="meta">'+c.dur+'s · '+c.rango+'</div>'+
-      '<span class="vc360-chip">'+c.categoria+'</span><span class="vc360-chip" data-estado-chip>'+c.estado+'</span>'+
-      '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-bajar="1">⬇ Bajar</button><button type="button" data-quitar="1">✖</button></div><div class="vc360-preview" data-preview hidden></div></div>';
-    card.querySelector('[data-ver]').addEventListener('click', function(){
-      verVideoEnTarjeta(card, this, MOTOR+'/vc360/media/'+c.archivo, 0, 0);
-    });
-    card.querySelector('[data-bajar]').addEventListener('click', function(){
-      var a=document.createElement('a'); a.href=MOTOR+'/vc360/media/'+c.archivo; a.download=c.archivo;
-      document.body.appendChild(a); a.click(); a.remove();
-    });
-    card.querySelector('[data-aprobar]').addEventListener('click', function(){
-      var chip=card.querySelector('[data-estado-chip]');
-      var ap=chip.textContent!=='Aprobado';
-      chip.textContent=ap?'Aprobado':'Automático';
-      this.textContent=ap?'✓ Aprobado':'✓ Aprobar';
-    });
-    card.querySelector('[data-quitar]').addEventListener('click', function(){
-      cerrarPreview(card);
-      card.remove(); clipsServidor--; pintarStats();
-    });
-    agregarTextosIA(card, { punt:c.punt, dur:c.dur, rango:c.rango, cat:c.categoria, manual:(c.estado==='Manual') });
-    el('vc-galeria').appendChild(card);
-    pintarStats();
   }
   function crearTarjetaNube(c){
     if(c.id && clipsServVistos[c.id]) return;
@@ -4712,42 +4744,9 @@ var REGISTRO_URL = "";
       }, 20000);
     })
     .catch(function(e){
-      estado('⚠️ El motor en la nube no respondió ('+(e.message||'error')+'). El pedido quedó anotado con tus ajustes; inténtalo de nuevo en un momento.');
+      estado('⚠️ El motor en la nube no respondió. El pedido quedó anotado con tus ajustes; inténtalo de nuevo en un momento.');
       scanEstado('Motor en la nube: sin respuesta.');
     });
-  }
-  function pollMotor(){
-    fetch(MOTOR+'/vc360/estado').then(function(r){ return r.json(); }).then(function(e){
-      el('vc-stat-tiempo').textContent=fmt(e.tiempo_procesado||0);
-      el('vc-stat-capturado').textContent=fmt(e.contenido_capturado||0);
-      el('vc-stat-clips').textContent=String(e.clips||0);
-      if(e.fase==='error'){
-        clearInterval(pollMotorT); pollMotorT=null;
-        estado('⚠️ El motor en tu PC no pudo con ese link: '+e.error);
-        return;
-      }
-      estado('🧠 El motor en tu PC está trabajando: '+e.fase+' · '+e.clips+' clips · ciclo '+e.ciclos+' · procesado '+fmt(e.tiempo_procesado||0)+'. Los clips van saliendo abajo, en la galería.');
-      fetch(MOTOR+'/vc360/clips').then(function(r){ return r.json(); }).then(function(j){
-        (j.clips||[]).forEach(crearTarjetaServidor);
-      }).catch(function(){});
-      if(e.fase==='listo'){
-        clearInterval(pollMotorT); pollMotorT=null;
-        estado('✅ Listo: el motor sacó '+e.clips+' clips de ese link. Están en la galería, aquí en tu En vivo: míralos, apruébalos o bájalos.');
-      }
-    }).catch(function(){
-      clearInterval(pollMotorT); pollMotorT=null;
-      estado('⚠️ Se cortó la conexión con el motor de tu PC.');
-    });
-  }
-  function arrancarMotor(url){
-    fetch(MOTOR+'/vc360/start', { method:'POST', headers:{ 'Content-Type':'application/json' },
-      body: JSON.stringify({ url:url, cfg:cfgMotor() }) })
-    .then(function(r){ return r.json(); }).then(function(j){
-      if(!j.ok){ estado('⚠️ El motor dijo: '+j.error); return; }
-      estado('🧠 El motor en tu PC agarró el link y ya está trabajando. Aquí ves el proceso y los clips cuando salen.');
-      if(pollMotorT) clearInterval(pollMotorT);
-      pollMotorT=setInterval(pollMotor, 3000); pollMotor();
-    }).catch(function(){ estado('⚠️ El motor no respondió al mandarle el link.'); });
   }
   function embedYoutube(url){
     var yt=url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/live\/)([A-Za-z0-9_-]{6,})/);
@@ -4962,7 +4961,7 @@ var REGISTRO_URL = "";
      cierran solos y clips que salen en la galería. La página
      graba el en vivo en pedazos de 1 minuto (en memoria) para
      poder entregar el clip de cada momento. Sin programas. */
-  var kickActivo=false, kickCanal='', kickSeg=0, kickEnergia=[], kickMuestras=[], kickCicloN=1, kickCicloInicio=0, kickSiguienteCorte=60, kickTimer=null, kickSegs=[], kickRec=null, kickBase=0, kickHls=null;
+  var kickActivo=false, kickCanal='', kickSeg=0, kickEnergia=[], kickMuestras=[], kickMov=[], kickMovMuestras=[], kickCicloN=1, kickCicloInicio=0, kickSiguienteCorte=60, kickTimer=null, kickSegs=[], kickRec=null, kickBase=0, kickHls=null;
   function detenerKick(){
     kickActivo=false;
     if(kickTimer){ clearInterval(kickTimer); kickTimer=null; }
@@ -4972,7 +4971,7 @@ var REGISTRO_URL = "";
   function resetKick(){
     detenerKick();
     kickSegs.forEach(function(s){ if(s.url) URL.revokeObjectURL(s.url); });
-    kickSegs=[]; kickEnergia=[]; kickMuestras=[]; kickSeg=0; kickCicloN=1; kickCicloInicio=0; kickSiguienteCorte=60;
+    kickSegs=[]; kickEnergia=[]; kickMuestras=[]; kickMov=[]; kickMovMuestras=[]; movPrev=null; movDisponible=true; kickSeg=0; kickCicloN=1; kickCicloInicio=0; kickSiguienteCorte=60;
   }
   function arrancarKick(slug, vodId){
     resetKick();
@@ -5036,9 +5035,13 @@ var REGISTRO_URL = "";
   function tickKick(){
     if(!kickActivo) return;
     kickMuestras.push(energiaAhora());
+    kickMovMuestras.push(muestrearMovimiento());
     if(kickMuestras.length<4) return;
     var s=0; kickMuestras.forEach(function(v){ s+=v; });
     kickEnergia[kickSeg]=s/kickMuestras.length; kickMuestras=[];
+    var sm=0, nm=0; kickMovMuestras.forEach(function(v){ if(v!=null){ sm+=v; nm++; } });
+    if(nm) kickMov[kickSeg]=sm/nm;
+    kickMovMuestras=[];
     kickSeg++;
     el('vc-stat-tiempo').textContent=fmt(kickSeg);
     el('vc-stat-capturado').textContent=fmt(kickSeg);
@@ -5093,6 +5096,36 @@ var REGISTRO_URL = "";
     var durMax=parseInt(cfg['vc-durmax'],10)||50;
     var suma=0, n=0, s;
     for(s=w0; s<w1; s++){ if(kickEnergia[s]!=null){ suma+=kickEnergia[s]; n++; } }
+    /* 1.49: primero el MOVIMIENTO (las acciones de la gente);
+       el audio de abajo queda de respaldo, solo si esta ventana
+       no tiene datos visuales. */
+    var bloquesM=[];
+    for(s=w0; s<w1; s+=10){
+      var em=0, cm=0;
+      for(var km=s; km<Math.min(s+10, w1); km++){ if(kickMov[km]!=null){ em+=kickMov[km]; cm++; } }
+      if(cm) bloquesM.push({ t:s+5, e:em/cm });
+    }
+    if(bloquesM.length){
+      var sumaMb=0; bloquesM.forEach(function(b){ sumaMb+=b.e; });
+      var mediaMb=sumaMb/bloquesM.length, umbralMb=Math.max(mediaMb*1.7, 0.008);
+      bloquesM.sort(function(a, b){ return b.e-a.e; });
+      var hechosM=[];
+      for(var im=0; im<bloquesM.length && hechosM.length<porCiclo; im++){
+        var pm=bloquesM[im];
+        if(pm.e<umbralMb && hechosM.length>0) break;
+        var durM=Math.max(durMin, Math.min(durMax, 40));
+        var iniM=Math.max(w0, Math.min(pm.t-Math.floor(durM/3), w1-durM));
+        var finM=iniM+durM;
+        var chocaM=false;
+        hechosM.forEach(function(h){ if(!(finM<=h[0]-5 || iniM>=h[1]+5)) chocaM=true; });
+        if(chocaM) continue;
+        hechosM.push([iniM, finM]);
+        var puntM=Math.max(40, Math.min(99, Math.round(55 + (pm.e/Math.max(umbralMb,0.0001)-1)*30 + pm.e*40)));
+        crearClipKick(iniM, finM, puntM, 'Movimiento fuerte · '+fmt(iniM), true);
+      }
+      logLinea('✅ Ciclo '+kickCicloN+' de Kick: '+hechosM.length+' clip(s) · por movimiento 🏃.');
+      return;
+    }
     if(!n){
       /* 1.49: sin datos de audio el ciclo de Kick tampoco cierra
          vacio: aviso claro y 1 clip del tramo, si se puede. */
@@ -5125,9 +5158,9 @@ var REGISTRO_URL = "";
       var punt=Math.max(40, Math.min(99, Math.round(55 + (p.e/Math.max(umbral,0.0001)-1)*30 + p.e*40)));
       crearClipKick(ini, fin, punt, 'Momento fuerte · '+fmt(ini));
     }
-    logLinea('✅ Ciclo '+kickCicloN+' de Kick: '+hechos.length+' clip(s) en la galería.');
+    logLinea('✅ Ciclo '+kickCicloN+' de Kick: '+hechos.length+' clip(s) · por respaldo de audio 🔊.');
   }
-  function crearClipKick(ini, fin, punt, titulo){
+  function crearClipKick(ini, fin, punt, titulo, visual){
     var m=segPara(ini, fin);
     var cfg=leerCfg();
     el('vc-galeria-vacio').style.display='none';
@@ -5165,7 +5198,7 @@ var REGISTRO_URL = "";
     });
     card.querySelector('[data-guardar]').addEventListener('click', function(){
       var btnG=this;
-      var ficha={ tipo:'En vivo IA', titulo:titulo, detalle:Math.round(fin-ini)+'s · '+fmt(ini)+'–'+fmt(fin)+' · en vivo de Kick ('+kickCanal+')', motivo:'🔴 Clip de Kick en vivo', player:'', ts:Date.now(), parsed:{ kind:'kick', canal:kickCanal, t0:ini, t1:fin } };
+      var ficha={ tipo:'En vivo IA', titulo:titulo, detalle:Math.round(fin-ini)+'s · '+fmt(ini)+'–'+fmt(fin)+' · en vivo de Kick ('+kickCanal+')', motivo:(visual?'🏃 Movimiento fuerte':'🔴 Clip de Kick en vivo'), player:'', ts:Date.now(), parsed:{ kind:'kick', canal:kickCanal, t0:ini, t1:fin } };
       var ok=false;
       try{
         if(typeof window.mcAddClip==='function'){ window.mcAddClip(ficha); ok=true; }
@@ -5190,7 +5223,7 @@ var REGISTRO_URL = "";
       pintarStats();
       if(!el('vc-galeria').children.length) el('vc-galeria-vacio').style.display='block';
     });
-    agregarTextosIA(card, { punt:punt, dur:(rFin-rIni), rango:fmt(rIni)+'–'+fmt(rFin), cat:cfg['vc-cat'], manual:(titulo.indexOf('manual')>=0) });
+    agregarTextosIA(card, { punt:punt, dur:(rFin-rIni), rango:fmt(rIni)+'–'+fmt(rFin), cat:cfg['vc-cat'], manual:(titulo.indexOf('manual')>=0), visual:!!visual });
     el('vc-galeria').appendChild(card);
     pintarStats();
   }
@@ -5316,7 +5349,6 @@ var REGISTRO_URL = "";
       scanEstado('Live cerrado.');
       soltarWakeLock(); pintarStats();
     });
-    fetch(MOTOR+'/vc360/estado').then(function(r){ if(r.ok) estado('✅ Motor de clips conectado en tu PC: pega un link y dale a Empezar — el análisis y los cortes pasan aquí, en tu En vivo, y ves los clips salir.'); }).catch(function(){});
     el('vc-start').addEventListener('click', empezar);
     el('vc-stop').addEventListener('click', function(){ detenerKick(); terminarEscaneo('parado por ti'); });
     video.addEventListener('ended', function(){ if(escaneando) terminarEscaneo('video completo'); });
