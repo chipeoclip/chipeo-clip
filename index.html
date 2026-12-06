@@ -4329,9 +4329,24 @@ var REGISTRO_URL = "";
     var porCiclo=parseInt(cfg['vc-clips'],10)||3;
     var durMin=parseInt(cfg['vc-durmin'],10)||25;
     var durMax=parseInt(cfg['vc-durmax'],10)||50;
+    var cicloN=Math.floor(w0/((parseInt(cfg['vc-intervalo'],10)||5)*60))+1;
+    var antes=clipsHechos.length;
     var suma=0, n=0, s;
     for(s=Math.floor(w0); s<Math.min(w1, energia.length); s++){ if(energia[s]!=null){ suma+=energia[s]; n++; } }
-    if(!n) return;
+    if(!n){
+      /* 1.49: ningun ciclo cierra vacio: sin datos de energia se
+         deja por lo menos un clip que cubra la ventana. */
+      var iniS=w0, finS=Math.min(w1, w0+durMax);
+      if(video.duration && isFinite(video.duration)) finS=Math.min(finS, video.duration);
+      if(finS-iniS>=3){
+        crearTarjeta({ inicio:iniS, fin:finS, punt:70, ciclo:cicloN });
+        logLinea('⚠️ Ciclo '+cicloN+' sin datos de audio: dejé 1 clip del tramo '+fmt(iniS)+'–'+fmt(finS)+' para que no quedara vacío.');
+      } else {
+        logLinea('⚠️ Ciclo '+cicloN+' sin datos de audio y sin tramo suficiente para dejar un clip.');
+      }
+      pintarStats();
+      return;
+    }
     var media=suma/n, umbral=Math.max(media*1.7, 0.03);
     var picos=[];
     for(s=Math.floor(w0); s<Math.min(w1, energia.length); s++){ if(energia[s]!=null && energia[s]>=umbral) picos.push({sec:s, e:energia[s]}); }
@@ -4342,6 +4357,14 @@ var REGISTRO_URL = "";
       for(var j=0;j<elegidos.length;j++){ if(Math.abs(elegidos[j].sec-p.sec)<durMin){ ok=false; break; } }
       if(ok) elegidos.push(p);
     }
+    var respaldo=false;
+    if(!elegidos.length){
+      /* 1.49: audio parejo (ningun pico pasa el umbral): sale por
+         lo menos el segundo de mayor energia de la ventana. */
+      var mejor=null;
+      for(s=Math.floor(w0); s<Math.min(w1, energia.length); s++){ if(energia[s]!=null && (!mejor || energia[s]>mejor.e)) mejor={sec:s, e:energia[s]}; }
+      if(mejor){ elegidos=[mejor]; respaldo=true; }
+    }
     elegidos.sort(function(a,b){ return a.sec-b.sec; });
     elegidos.forEach(function(p){
       var inicio=Math.max(w0, p.sec-2);
@@ -4349,8 +4372,10 @@ var REGISTRO_URL = "";
       if(finClip-inicio<durMin) finClip=Math.min(video.duration|| (inicio+durMin), inicio+durMin);
       if(finClip-inicio<3) return;
       var punt=Math.max(40, Math.min(99, Math.round(55 + (p.e/Math.max(umbral,0.0001)-1)*30 + p.e*40)));
-      crearTarjeta({ inicio:inicio, fin:finClip, punt:punt, ciclo:Math.floor(w0/((parseInt(cfg['vc-intervalo'],10)||5)*60))+1 });
+      crearTarjeta({ inicio:inicio, fin:finClip, punt:punt, ciclo:cicloN });
     });
+    var hechosN=clipsHechos.length-antes;
+    logLinea('✅ Ciclo '+cicloN+' cerrado: '+hechosN+' clip(s)'+(respaldo && hechosN ? ' · salió el momento más fuerte del ciclo' : '')+'.');
     pintarStats();
   }
   function cerrarPreview(card){
@@ -4741,9 +4766,9 @@ var REGISTRO_URL = "";
     el('vc-galeria-vacio').style.display='none';
     var card=document.createElement('div'); card.className='vc360-clip';
     card.innerHTML='<div class="foto"><img src="https://i.ytimg.com/vi/'+ytIdActual+'/hqdefault.jpg" alt=""><span class="punt">'+c.punt+'</span></div>'+
-      '<div class="cuerpo"><h5>Clip manual · '+fmt(c.inicio)+'</h5>'+
+      '<div class="cuerpo"><h5>'+(c.auto?'Momento del ciclo · ':'Clip manual · ')+fmt(c.inicio)+'</h5>'+
       '<div class="meta">'+(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+'</div>'+
-      '<span class="vc360-chip">'+leerCfg()['vc-cat']+'</span><span class="vc360-chip" data-estado-chip>Manual</span>'+
+      '<span class="vc360-chip">'+leerCfg()['vc-cat']+'</span><span class="vc360-chip" data-estado-chip>'+(c.auto?'Automático':'Manual')+'</span>'+
       '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-guardar="1">💾 Guardar</button><button type="button" data-quitar="1">✖</button></div><div class="vc360-preview" data-preview hidden></div></div>';
     card.querySelector('[data-ver]').addEventListener('click', function(){
       verYoutubeEnTarjeta(card, this, c);
@@ -4751,14 +4776,14 @@ var REGISTRO_URL = "";
     card.querySelector('[data-aprobar]').addEventListener('click', function(){
       var chip=card.querySelector('[data-estado-chip]');
       var ap=chip.textContent!=='Aprobado';
-      chip.textContent=ap?'Aprobado':'Manual';
+      chip.textContent=ap?'Aprobado':(c.auto?'Automático':'Manual');
       this.textContent=ap?'✓ Aprobado':'✓ Aprobar';
       if(card._vc){ card._vc.aprobado=ap; persistirGaleria(); }
     });
     card.querySelector('[data-guardar]').addEventListener('click', function(){
       var btnG=this;
-      var detalle=(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+' · clip manual del panel Nuevo live (link de YouTube)';
-      var ficha={ tipo:'En vivo IA', titulo:'Clip manual · '+fmt(c.inicio), detalle:detalle, motivo:'✂️ Clip manual (link)', player:'', ts:Date.now(), parsed:{ kind:'yt', id:ytIdActual, t0:Math.floor(c.inicio), t1:Math.ceil(c.fin) } };
+      var detalle=(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+' · clip '+(c.auto?'automático':'manual')+' del panel Nuevo live (link de YouTube)';
+      var ficha={ tipo:'En vivo IA', titulo:(c.auto?'Momento del ciclo · ':'Clip manual · ')+fmt(c.inicio), detalle:detalle, motivo:(c.auto?'🤖 Clip automático (link)':'✂️ Clip manual (link)'), player:'', ts:Date.now(), parsed:{ kind:'yt', id:ytIdActual, t0:Math.floor(c.inicio), t1:Math.ceil(c.fin) } };
       var ok=false;
       try{
         if(typeof window.mcAddClip==='function'){ window.mcAddClip(ficha); ok=true; }
@@ -4783,8 +4808,8 @@ var REGISTRO_URL = "";
       card.remove(); clipsManualesYt=Math.max(0, clipsManualesYt-1); pintarStats(); persistirGaleria();
       if(!el('vc-galeria').children.length) el('vc-galeria-vacio').style.display='block';
     });
-    card._vc={ kind:'yt', yt:ytIdActual, inicio:c.inicio, fin:c.fin, punt:c.punt };
-    agregarTextosIA(card, { punt:c.punt, dur:(c.fin-c.inicio), rango:fmt(c.inicio)+'–'+fmt(c.fin), cat:leerCfg()['vc-cat'], manual:true });
+    card._vc={ kind:'yt', yt:ytIdActual, inicio:c.inicio, fin:c.fin, punt:c.punt, auto:!!c.auto };
+    agregarTextosIA(card, { punt:c.punt, dur:(c.fin-c.inicio), rango:fmt(c.inicio)+'–'+fmt(c.fin), cat:leerCfg()['vc-cat'], manual:!c.auto });
     el('vc-galeria').appendChild(card);
     clipsManualesYt++;
     pintarStats();
@@ -4806,7 +4831,7 @@ var REGISTRO_URL = "";
         if(d && d.kind==='nube'){ crearTarjetaNube(d); return; }
         if(d && d.kind==='yt' && d.yt){
           ytIdActual=d.yt;
-          crearTarjetaYt({ inicio:d.inicio, fin:d.fin, punt:d.punt||90 });
+          crearTarjetaYt({ inicio:d.inicio, fin:d.fin, punt:d.punt||90, auto:!!d.auto });
         }
       });
     }catch(e){}
@@ -4821,7 +4846,7 @@ var REGISTRO_URL = "";
     ytIdActual=m ? m[1] : '';
     procSeg=0; cicloProc=1; siguienteCorte=60;
     el('vc-manual').style.display='block'; el('vc-cerrar').style.display='inline-block';
-    estado('▶ El proceso está corriendo AQUÍ y el video arranca solo: mira los contadores subir — tiempo procesado, contenido capturado — y los ciclos cerrándose abajo (el primero cierra al minuto). Cuando quieras un clip AL MOMENTO, usa «Crear clip manual · Últimos» aquí arriba: sale en la galería enseguida. El corte automático de un link de YouTube no lo puede hacer una página (YouTube no lo permite a ninguna); aquí ves el proceso corriendo y los momentos quedan anotados abajo, y con «Marcar clip» sacas tus clips al momento, guardados con su rango exacto.');
+    estado('▶ El proceso está corriendo AQUÍ y el video arranca solo: mira los contadores subir — tiempo procesado, contenido capturado — y los ciclos cerrándose abajo (el primero cierra al minuto). Al cerrar cada ciclo cae UNA tarjeta automática de ese ciclo en la galería, con su enlace y su rango exacto. Cuando quieras un clip AL MOMENTO, usa «Crear clip manual · Últimos» aquí arriba: sale en la galería enseguida. El corte de archivo de un link de YouTube no lo puede hacer una página (YouTube no lo permite a ninguna); la tarjeta guarda el enlace con el rango para verlo aquí mismo y guardarlo en Mis clips.');
     scanEstado('El video está arrancando solo…');
     var intentos=0;
     var espera=setInterval(function(){
@@ -4841,7 +4866,13 @@ var REGISTRO_URL = "";
                 el('vc-stat-capturado').textContent=fmt(procSeg);
                 var iv=(parseInt(el('vc-intervalo').value,10)||5)*60;
                 if(procSeg>=siguienteCorte){
-                  logLinea('✅ Ciclo '+cicloProc+' cerrado: '+fmt(siguienteCorte)+' capturados · momentos anotados en el registro.');
+                  var corteFin=siguienteCorte, corteIni=Math.max(0, siguienteCorte-iv);
+                  if(autoOn()){
+                    crearTarjetaYt({ inicio:corteIni, fin:corteFin, punt:90, auto:true });
+                    logLinea('✅ Ciclo '+cicloProc+' cerrado: '+fmt(corteFin)+' capturados · 1 clip automático del ciclo en la galería.');
+                  } else {
+                    logLinea('⏸️ Ciclo '+cicloProc+' cerrado sin clip automático: la extracción automática está apagada (los manuales siguen).');
+                  }
                   cicloProc++;
                   siguienteCorte+=iv;
                 }
@@ -5062,7 +5093,16 @@ var REGISTRO_URL = "";
     var durMax=parseInt(cfg['vc-durmax'],10)||50;
     var suma=0, n=0, s;
     for(s=w0; s<w1; s++){ if(kickEnergia[s]!=null){ suma+=kickEnergia[s]; n++; } }
-    if(!n) return;
+    if(!n){
+      /* 1.49: sin datos de audio el ciclo de Kick tampoco cierra
+         vacio: aviso claro y 1 clip del tramo, si se puede. */
+      logLinea('⚠️ Ciclo '+kickCicloN+' de Kick sin datos de audio: no pude medir los momentos.');
+      try{
+        var iniK=w0, finK=Math.min(w1, w0+40);
+        if(finK-iniK>=5) crearClipKick(iniK, finK, 70, 'Momento del ciclo · '+fmt(iniK));
+      }catch(e){}
+      return;
+    }
     var media=suma/n, umbral=Math.max(media*1.7, 0.03);
     var picos=[];
     for(s=w0; s<w1; s+=10){
@@ -5085,6 +5125,7 @@ var REGISTRO_URL = "";
       var punt=Math.max(40, Math.min(99, Math.round(55 + (p.e/Math.max(umbral,0.0001)-1)*30 + p.e*40)));
       crearClipKick(ini, fin, punt, 'Momento fuerte · '+fmt(ini));
     }
+    logLinea('✅ Ciclo '+kickCicloN+' de Kick: '+hechos.length+' clip(s) en la galería.');
   }
   function crearClipKick(ini, fin, punt, titulo){
     var m=segPara(ini, fin);
