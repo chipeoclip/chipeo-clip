@@ -320,6 +320,28 @@
   }
   @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
+<style id="cc146-limpia">
+  /* ===== 1.46 LIMPIA · NEGRA CON AZUL (solo presentación) =====
+     Fondo negro plano en toda la página, tarjetas oscuras y UN
+     solo acento: el celeste #38bdf8. El rojo queda solo para
+     Cerrar live / grabando. Ninguna función cambia. */
+  :root{--bg:#000000;--card:#0a0c0f;--card2:#10151b;--celeste:#38bdf8;--celeste2:#38bdf8;--line:rgba(56,189,248,.22);--muted:#9fb3c8;--muted2:#8fa3bb}
+  body{background:#000000}
+  .app{background:#000000}
+  aside{background:#050607;border-right:1px solid rgba(56,189,248,.25)}
+  nav .ni.on{background:rgba(56,189,248,.16);box-shadow:0 0 0 1px #38bdf8;color:#fff}
+  .license{background:#0a0c0f;border-color:rgba(56,189,248,.25)}
+  .license .bar i{background:#38bdf8}
+  .btn-grad{background:#38bdf8;color:#03131d}
+  .sponsors-top{background:#0a0c0f;border-color:rgba(56,189,248,.25);color:#d6ecff}
+  .stat,.panel,.card{background:#0a0c0f;border-color:rgba(56,189,248,.20)}
+  .link{background:#050607;border-color:rgba(56,189,248,.30)}
+  .btn-file,.cbtn{background:#10151b;border-color:rgba(56,189,248,.28)}
+  .player,.screen{background:#000000;border-color:rgba(56,189,248,.25)}
+  .estado-vivo{background:#0a0c0f;border-color:rgba(56,189,248,.25)}
+  .oknote{background:#07131a;border-color:rgba(56,189,248,.35);color:#d9f2ff}
+  #btn-puntos{background:#10151b;border-color:rgba(56,189,248,.35)}
+</style>
 </head>
 <body>
 <div class="app">
@@ -574,39 +596,53 @@
     <style>
       .vc360-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin-top:8px}
       .vc360-grid label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:700}
-      .vc360-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
-      .vc360-stat{background:#0a1230;border:1px solid #22336e;border-radius:12px;padding:10px;text-align:center}
-      .vc360-stat b{display:block;font-size:20px;color:#38bdf8}
-      .vc360-stat span{font-size:12px;opacity:.85}
-      .vc360-drop{display:block;border:2px dashed #2b3f7d;border-radius:12px;padding:18px;text-align:center;cursor:pointer;margin-top:8px}
+      .vc360-stats{display:flex;gap:8px 20px;flex-wrap:wrap;align-items:baseline;background:#050607;border:1px solid rgba(56,189,248,.25);border-radius:12px;padding:9px 14px;margin-top:12px}
+      .vc360-stat{background:transparent;border:0;border-radius:0;padding:0;text-align:left;display:flex;gap:6px;align-items:baseline}
+      .vc360-stat b{display:inline;font-size:16px;color:#38bdf8}
+      .vc360-stat span{font-size:12px;opacity:.75}
+      .vc360-drop{display:block;border:1px dashed rgba(56,189,248,.45);border-radius:12px;padding:12px;text-align:center;cursor:pointer;margin-top:4px;font-size:13.5px}
       .vc360-drop:hover{border-color:#38bdf8}
-      .vc360-prog{height:10px;background:#0a1230;border:1px solid #22336e;border-radius:99px;overflow:hidden;margin-top:10px;display:none}
+      .vc360-prog{height:10px;background:#050607;border:1px solid rgba(56,189,248,.3);border-radius:99px;overflow:hidden;margin-top:10px;display:none}
       .vc360-prog i{display:block;height:100%;width:0%;background:#38bdf8;transition:width .3s}
       .vc360-gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-top:8px}
-      .vc360-clip{background:#0a1230;border:1px solid #22336e;border-radius:12px;overflow:hidden}
+      .vc360-clip{background:#050607;border:1px solid rgba(56,189,248,.25);border-radius:12px;overflow:hidden}
       .vc360-clip img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#000}
       .vc360-clip .cuerpo{padding:8px}
-      .vc360-clip .punt{position:absolute;top:6px;left:6px;background:#a3e635;color:#0a1230;font-weight:900;border-radius:8px;padding:2px 7px;font-size:13px}
+      .vc360-clip .punt{position:absolute;top:6px;left:6px;background:#38bdf8;color:#03131d;font-weight:900;border-radius:8px;padding:2px 7px;font-size:13px}
       .vc360-clip .foto{position:relative}
       .vc360-clip h5{margin:0 0 4px;font-size:14px}
       .vc360-clip .meta{font-size:12px;opacity:.85}
-      .vc360-chip{display:inline-block;background:#16265c;border:1px solid #2b3f7d;border-radius:99px;padding:1px 8px;font-size:11px;margin:2px 2px 0 0}
-      .vc360-acts{display:flex;gap:6px;margin-top:8px}
-      .vc360-acts button{flex:1;cursor:pointer;font-weight:800;border-radius:8px;border:1px solid #2b3f7d;background:#16265c;color:#e8eefc;padding:6px 4px;font-size:12px}
+      .vc360-chip{display:inline-block;background:#10151b;border:1px solid rgba(56,189,248,.3);border-radius:99px;padding:1px 8px;font-size:11px;margin:2px 2px 0 0;opacity:.85}
+      .vc360-acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+      .vc360-acts button{flex:1;cursor:pointer;font-weight:700;border-radius:8px;border:1px solid rgba(56,189,248,.25);background:transparent;color:#cfe6f5;padding:5px 3px;font-size:11.5px;min-height:34px}
+      .vc360-acts button[data-ver]{flex:2.2;background:#38bdf8;color:#03131d;border-color:transparent;font-weight:900;font-size:13px}
       .vc360-preview{margin-top:10px;background:#000;border:1px solid #2b3f7d;border-radius:10px;overflow:hidden}
       .vc360-preview[hidden]{display:none}
       .vc360-preview video,.vc360-preview iframe{width:100%;aspect-ratio:16/9;display:block;border:0;background:#000}
       .vc-step{display:flex;gap:6px;align-items:stretch}
       .vc-step input{flex:1;min-width:0}
       .vc-step-btns{display:flex;flex-direction:column;gap:4px}
-      .vc-step-btns button{flex:1;background:#16265c;border:1px solid #2b3f7d;color:#ffffff;border-radius:8px;cursor:pointer;font-size:15px;line-height:1;padding:6px 14px;font-weight:900;min-height:27px}
+      .vc-step-btns button{flex:1;background:#10151b;border:1px solid rgba(56,189,248,.35);color:#ffffff;border-radius:8px;cursor:pointer;font-size:15px;line-height:1;padding:6px 14px;font-weight:900;min-height:27px}
       .vc-step-btns button:active{background:#38bdf8;color:#0a1230}
       #vc360-card select.sel{-webkit-appearance:none;appearance:none;background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;padding-right:30px}
+      /* ===== 1.46 LIMPIA · En vivo tipo Direct AI (negro + azul) ===== */
+      #vc360-card{max-width:880px;margin-left:auto;margin-right:auto;background:#050607;border:1px solid rgba(56,189,248,.30);box-shadow:none}
+      #vc360-card h3{font-size:20px}
+      #vc-start{background:#38bdf8;color:#03131d;border-color:transparent;font-size:15px;padding:12px 20px}
+      #vc-cerrar{border-color:rgba(248,113,113,.55)}
+      .vc146-fold{border:1px solid rgba(56,189,248,.25);border-radius:12px;margin-top:12px;background:#050607}
+      .vc146-fold>summary{cursor:pointer;font-weight:800;font-size:14px;padding:11px 12px;color:#d9f2ff}
+      .vc146-fold .vc360-grid{padding:0 12px 12px}
+      #vc-log{max-height:180px;overflow:auto;padding:0 12px 10px;font-size:13px}
+      #vc-manual .chip{padding:6px 11px;font-size:12.5px;min-height:34px}
+      #vc-manual .btn-file{padding:7px 10px;font-size:12.5px;min-height:34px}
+      .vc146-legal{font-size:12px;opacity:.6;line-height:1.5}
+      .vc360-preview{border-color:rgba(56,189,248,.3)}
       @media (max-width:640px){.vc360-grid{grid-template-columns:1fr}}
     </style>
     <div class="card" id="vc360-card">
-      <h3>🤖 Nuevo live — Clips con IA</h3>
-      <div class="opts">Pega el enlace de un live (YouTube, Twitch, Kick...) o de un video, o sube un archivo. La IA lo analiza por ciclos y saca los clips sola, con el zoom acomodado al formato que elijas. <b>Todo se ve aquí mismo</b>: el video, el avance del análisis y cada clip cuando sale.</div>
+      <h3>Nuevo live — Clips con IA</h3>
+      <div class="opts" style="font-size:14px;opacity:.8">Pega el enlace, marca el permiso y dale a Empezar. Los clips salen aquí mismo.</div>
       <div style="margin-top:10px">
         <label style="display:block;font-size:13px;font-weight:700;margin-bottom:4px">Enlace del live o del video</label>
         <input class="link" id="vc-link" type="text" placeholder="https://www.youtube.com/watch?v=..." style="width:100%">
@@ -622,16 +658,23 @@
         <label style="display:flex;gap:6px;align-items:center;font-size:13px;font-weight:700;cursor:pointer"><input type="checkbox" id="vc-auto" checked> ⚡ Extracción automática</label>
         <span class="opts" id="vc-hint">Si es un live, se analiza cada 5 min · 3 clips por ciclo</span>
       </div>
-      <div class="opts" style="margin-top:14px;font-weight:800">O SUBE UN VIDEO GRABADO</div>
+      <details class="vc146-fold" id="vc-subir-wrap">
+        <summary>o sube un video grabado</summary>
+        <div style="padding:0 12px 12px">
       <label class="vc360-drop" id="vc-drop">Arrastra un video aquí o haz clic (MP4, MKV, MOV, WEBM...)
         <input id="vc-file" type="file" accept="video/*,.mkv,.webm" style="display:none">
       </label>
+        </div>
+      </details>
       <div class="opts" id="vc-filename" style="margin-top:4px"></div>
       <div id="vc-playerwrap" style="display:none;margin-top:12px">
         <video id="vc-video" controls playsinline style="width:100%;border-radius:12px;background:#000"></video>
         <div class="vc360-prog" id="vc-progwrap"><i id="vc-prog"></i></div>
         <div class="opts" id="vc-scan-estado" style="margin-top:6px"></div>
-        <div class="opts" id="vc-log" style="margin-top:4px"></div>
+        <details class="vc146-fold" id="vc-log-wrap">
+          <summary>Registro</summary>
+          <div class="opts" id="vc-log" style="margin-top:4px"></div>
+        </details>
       </div>
       <div class="vc360-stats">
         <div class="vc360-stat"><b id="vc-stat-tiempo">0:00</b><span>Tiempo procesado</span></div>
@@ -653,9 +696,10 @@
           <button type="button" class="btn-file" id="vc-marca-ini" style="cursor:pointer;font-weight:800">⏵ Marcar inicio</button>
           <button type="button" class="btn-file" id="vc-marca-fin" style="cursor:pointer;font-weight:800">⏹ Marcar fin</button>
         </div>
-        <div class="opts" style="margin-top:4px">El clip manual NO necesita la extracción automática: marcas el inicio y el fin, y sale.</div>
+        <div class="opts" style="margin-top:4px;font-size:13px;opacity:.75">El clip manual no necesita la extracción automática.</div>
       </div>
-      <div class="opts" style="margin-top:14px;font-weight:800">OPCIONES PARA ESTE PROCESO</div>
+      <details class="vc146-fold" id="vc-opciones-wrap">
+        <summary>Opciones para este proceso</summary>
       <div class="vc360-grid">
         <label>Clips por ciclo
           <input class="inp" id="vc-clips" type="number" min="1" max="20" value="3">
@@ -699,8 +743,9 @@
           </select>
         </label>
       </div>
-      <div class="opts" style="margin-top:10px">Se procesan fuentes públicas o autorizadas. La app no evita DRM ni restricciones de acceso. Eres responsable de tener los derechos de los videos que cortes.</div>
-      <div class="opts" style="margin-top:14px;font-weight:800">🎬 CLIPS GENERADOS</div>
+      </details>
+      <div class="opts vc146-legal" style="margin-top:10px">Se procesan fuentes públicas o autorizadas. La app no evita DRM ni restricciones de acceso. Eres responsable de tener los derechos de los videos que cortes.</div>
+      <div class="opts" style="margin-top:14px;font-weight:800">CLIPS GENERADOS</div>
       <div class="vc360-gal" id="vc-galeria"></div>
       <div class="oknote" id="vc-galeria-vacio" style="display:block">Todavía no hay clips de este proceso. Cuando el análisis saque un clip, aparece aquí mismo, con su foto, su puntuación y su rango.</div>
     </div>
