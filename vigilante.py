@@ -144,6 +144,11 @@ def preparar():
         pass
     correr([sys.executable, "-m", "pip", "install", "-q",
             "yt-dlp", "opencv-python"], timeout=600)
+    # v18: faster-whisper para los subtitulos quemados. Best-effort:
+    # si no se instala, el motor lo intenta al cortar el primer clip
+    # y si tampoco puede, el clip sale sin subtitulos.
+    correr([sys.executable, "-m", "pip", "install", "-q",
+            "faster-whisper"], timeout=600)
     if not shutil.which("node"):
         log("AVISO: falta Node.js (nodejs.org, boton verde LTS).")
         log("Sin el, YouTube puede fallar.")

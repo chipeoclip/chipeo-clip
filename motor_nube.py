@@ -19,6 +19,29 @@ import subprocess
 import sys
 import wave
 
+# --- v18: audio, subtitulos, brutos y marca de agua ---
+# Audio: el live de YouTube (HLS) trae el audio ATRASADO respecto
+# a la boca; al cortar se adelanta el audio este tanto (segundos)
+# para que la voz caiga con los labios. Medido: el corte no mete
+# desfase (0.000 s), el desfase viene de la fuente; la correccion
+# por movimiento de boca en la fuente dio 0.1-0.3 s (metodo ruidoso,
+# sin un numero exacto fiable), asi que se usa 0.2 s y se deja
+# ajustable aqui. Si un live sale con el audio adelantado, se baja
+# este numero; si sigue atrasado, se sube.
+AUDIO_ADELANTO_S = 0.2
+# Brutos: tope de disco para los tramos de 10 min guardados.
+BRUTOS_MAX_GB = 150
+# Marca de agua (imagen DEL USUARIO, nunca el logo de ChipeoClip):
+# ancho en pixeles en el clip, y margen a la esquina.
+MARCA_ANCHO_V = 200
+MARCA_ANCHO_H = 150
+MARCA_MARGEN = 30
+# Subtitulos quemados: tamano de letra y margen inferior.
+SUBS_FUENTE_V = 64
+SUBS_FUENTE_H = 44
+SUBS_MARGEN_V = 120
+SUBS_MARGEN_H = 50
+
 def correr(cmd, **kw):
     # vivo=True: no se captura la salida, se ve en vivo en la
     # ventana (barra de progreso de yt-dlp). Sin el, todo queda
@@ -935,29 +958,322 @@ def subir_a_github(salida_dir, job, subidos):
     except Exception as e:
         print("no se pudo subir a GitHub:", str(e)[:150])
 
+_WHISPER = None
+_WHISPER_FALLO = False
+
+def _modelo_whisper():
+    """Carga faster-whisper (modelo base) una sola vez por corrida.
+    Si no esta instalado, intenta instalarlo con pip; si no se
+    puede (o no baja el modelo), devuelve None: el clip sale sin
+    subtitulos, nunca se pierde el clip."""
+    global _WHISPER, _WHISPER_FALLO
+    if _WHISPER is not None:
+        return _WHISPER
+    if _WHISPER_FALLO:
+        return None
+    try:
+        from faster_whisper import WhisperModel
+    except Exception:
+        try:
+            print("instalando faster-whisper para los subtitulos...")
+            correr([sys.executable, "-m", "pip", "install", "-q",
+                    "--disable-pip-version-check", "faster-whisper"],
+                   timeout=600)
+            from faster_whisper import WhisperModel
+        except Exception as e:
+            print("no se pudo instalar faster-whisper:", str(e)[:120])
+            _WHISPER_FALLO = True
+            return None
+    try:
+        print("cargando modelo Whisper base (solo la primera vez)...")
+        _WHISPER = WhisperModel("base", device="cpu",
+                                compute_type="int8", cpu_threads=2,
+                                num_workers=1)
+    except Exception as e:
+        print("no se pudo cargar Whisper:", str(e)[:150])
+        _WHISPER_FALLO = True
+        return None
+    return _WHISPER
+
+def _ass_tiempo(s):
+    s = max(0.0, float(s))
+    h = int(s // 3600)
+    m = int((s % 3600) // 60)
+    sec = s % 60
+    return "%d:%02d:%05.2f" % (h, m, sec)
+
+def _agrupar_palabras(palabras, max_chars=80, max_dur=4.0, max_gap=0.8):
+    """Agrupa las palabras en eventos de subtitulo: se corta cuando
+    hay una pausa, cuando el texto pasa de max_chars o cuando el
+    evento pasa de max_dur segundos."""
+    eventos = []
+    cur = []
+    for w in palabras:
+        if cur:
+            gap = w["start"] - cur[-1]["end"]
+            texto = " ".join(x["text"] for x in cur)
+            dur = w["end"] - cur[0]["start"]
+            if (gap > max_gap or len(texto) + 1 + len(w["text"]) > max_chars
+                    or dur > max_dur):
+                eventos.append(cur)
+                cur = []
+        cur.append(w)
+    if cur:
+        eventos.append(cur)
+    return eventos
+
+def transcribir_ass(fuente, ini, fin, trabajo, numero, formato):
+    """Transcribe el audio de [ini, fin] con faster-whisper y
+    escribe un .ass con los tiempos relativos al clip (0 = inicio
+    del clip), ya corridos por AUDIO_ADELANTO_S para que sigan al
+    audio corregido. Devuelve la ruta del .ass o None si no se
+    pudo (sin subtitulos, el clip sale igual)."""
+    modelo = _modelo_whisper()
+    if modelo is None:
+        return None
+    try:
+        import numpy as np
+        wavp = os.path.join(trabajo, "subs-%03d.wav" % numero)
+        correr(["ffmpeg", "-y", "-v", "error", "-ss", str(ini),
+                "-i", fuente, "-t", str(fin - ini),
+                "-vn", "-ac", "1", "-ar", "16000", wavp], timeout=300)
+        import wave as _wave
+        w = _wave.open(wavp, "rb")
+        n = w.getnframes()
+        crudo = w.readframes(n)
+        w.close()
+        try:
+            os.remove(wavp)
+        except Exception:
+            pass
+        audio = np.frombuffer(crudo, dtype="<i2").astype(np.float32) / 32768.0
+        if len(audio) < 1600:
+            return None
+        segmentos, _ = modelo.transcribe(audio, language="es", beam_size=5,
+                                        vad_filter=True, word_timestamps=True)
+        palabras = []
+        for seg in segmentos:
+            for w in (seg.words or []):
+                if not w.word.strip():
+                    continue
+                t0 = max(0.0, w.start - AUDIO_ADELANTO_S)
+                t1 = max(t0 + 0.05, w.end - AUDIO_ADELANTO_S)
+                palabras.append({"start": t0, "end": t1,
+                                 "text": w.word.strip()})
+        if not palabras:
+            return None
+        if formato == "horizontal":
+            ancho, alto = 1280, 720
+            fuente_px, margen_v = SUBS_FUENTE_H, SUBS_MARGEN_H
+        else:
+            ancho, alto = 1080, 1920
+            fuente_px, margen_v = SUBS_FUENTE_V, SUBS_MARGEN_V
+        eventos = _agrupar_palabras(palabras)
+        lineas = []
+        lineas.append("[Script Info]")
+        lineas.append("ScriptType: v4.00+")
+        lineas.append("PlayResX: %d" % ancho)
+        lineas.append("PlayResY: %d" % alto)
+        lineas.append("WrapStyle: 0")
+        lineas.append("ScaledBorderAndShadow: yes")
+        lineas.append("")
+        lineas.append("[V4+ Styles]")
+        lineas.append("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding")
+        lineas.append("Style: Default,Arial,%d,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,3,2,2,40,40,%d,1"
+                      % (fuente_px, margen_v))
+        lineas.append("")
+        lineas.append("[Events]")
+        lineas.append("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text")
+        for ev in eventos:
+            t0 = ev[0]["start"]
+            t1 = ev[-1]["end"]
+            if t1 - t0 < 0.6:
+                t1 = t0 + 0.6
+            texto = " ".join(w["text"] for w in ev)
+            texto = (texto.replace("\\", "\\\\")
+                          .replace("{", "\\{").replace("}", "\\}"))
+            lineas.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s"
+                          % (_ass_tiempo(t0), _ass_tiempo(t1), texto))
+        ruta = os.path.join(trabajo, "subs-%03d.ass" % numero)
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write("\n".join(lineas) + "\n")
+        print("subtitulos listos: %d palabras, %d eventos"
+              % (len(palabras), len(eventos)))
+        return ruta
+    except Exception as e:
+        print("transcripcion fallo:", str(e)[:150])
+        return None
+
+def ruta_marca(cfg, trabajo):
+    """La imagen de la marca de agua DEL USUARIO: (1) la que venga
+    en el cfg (campo marca: ruta de archivo o data URL PNG), o
+    (2) un marca.png junto al motor. Si no hay ninguna, None
+    (el clip sale sin marca). NUNCA el logo de ChipeoClip."""
+    import base64
+    m = (cfg or {}).get("marca")
+    if m:
+        m = str(m).strip()
+        if m.startswith("data:image"):
+            try:
+                b64 = m.split(",", 1)[1]
+                ruta = os.path.join(trabajo, "marca.png")
+                with open(ruta, "wb") as f:
+                    f.write(base64.b64decode(b64))
+                if os.path.getsize(ruta) > 100:
+                    return ruta
+            except Exception:
+                pass
+        elif os.path.isfile(m):
+            return m
+    base = os.path.dirname(os.path.abspath(__file__))
+    cand = os.path.join(base, "marca.png")
+    if os.path.isfile(cand):
+        return cand
+    return None
+
+def _quemar_extras(clip, subs_ass, marca, marca_ancho):
+    """Pasa 2: quema la marca de agua y/o los subtitulos en un clip
+    ya cortado. El clip ya arranca en tiempo 0, asi los subtitulos
+    caen donde deben (con la doble busqueda del corte, el filtro
+    subtitles se desfasa, por eso va en esta segunda pasada).
+    Re-codifica el video (CRF 18) y copia el audio sin tocarlo.
+    Si algo falla, devuelve False y el clip original sigue intacto
+    (sale sin extras, nunca se pierde el clip)."""
+    tmp = clip + ".tmp.mp4"
+    entradas = ["ffmpeg", "-y", "-v", "error", "-i", clip]
+    if marca:
+        entradas += ["-i", marca]
+    partes = []
+    v = "0:v"
+    if marca:
+        partes.append("[1:v]scale=%d:-1[wm]" % marca_ancho)
+        partes.append("[%s][wm]overlay=W-w-%d:H-h-%d[v1]"
+                      % (v, MARCA_MARGEN, MARCA_MARGEN))
+        v = "v1"
+    if subs_ass:
+        nombre = os.path.basename(subs_ass)
+        partes.append("[%s]subtitles='%s'[vout]" % (v, nombre))
+        v = "vout"
+    else:
+        partes.append("[%s]null[vout]" % v)
+    fc = ";".join(partes)
+    kw = {}
+    if subs_ass:
+        kw["cwd"] = os.path.dirname(os.path.abspath(subs_ass))
+    cmd = entradas + ["-filter_complex", fc,
+                      "-map", "[vout]", "-map", "0:a",
+                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                      "-c:a", "copy", "-movflags", "+faststart", tmp]
+    r = correr(cmd, timeout=1200, **kw)
+    if r.returncode == 0 and os.path.exists(tmp) and os.path.getsize(tmp) > 1000:
+        try:
+            os.replace(tmp, clip)
+        except Exception:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+            return False
+        return True
+    try:
+        os.remove(tmp)
+    except Exception:
+        pass
+    return False
+
+def guardar_bruto(chunk, trabajo, job, i, ini_s, fin_s):
+    """Mueve un tramo ya procesado a la carpeta de brutos (junto a
+    _trabajo, dentro de la carpeta del trabajo) y limpia los tramos
+    mas viejos si se pasa del tope. Nunca rompe el flujo: si el
+    movimiento falla, avisa y borra el tramo para no llenar el
+    disco."""
+    import shutil, time
+    brutos = os.path.join(os.path.dirname(os.path.abspath(trabajo)), "brutos")
+    try:
+        os.makedirs(brutos, exist_ok=True)
+    except Exception:
+        pass
+    fecha = time.strftime("%Y%m%d")
+    nombre = "%s_%s_tramo%03d_min%d-%d.mp4" % (job, fecha, i,
+                                              ini_s // 60, fin_s // 60)
+    destino = os.path.join(brutos, nombre)
+    try:
+        shutil.move(chunk, destino)
+        print("bruto guardado:", destino)
+    except Exception as e:
+        print("no se pudo guardar el bruto:", str(e)[:120])
+        try:
+            os.remove(chunk)
+        except Exception:
+            pass
+        return
+    limpiar_brutos(brutos)
+
+def limpiar_brutos(brutos):
+    """Borra los tramos mas viejos hasta volver bajo BRUTOS_MAX_GB."""
+    try:
+        tope = BRUTOS_MAX_GB * 1024 ** 3
+        archivos = []
+        total = 0
+        for n in os.listdir(brutos):
+            p = os.path.join(brutos, n)
+            if os.path.isfile(p):
+                try:
+                    st = os.stat(p)
+                    archivos.append((st.st_mtime, p, st.st_size))
+                    total += st.st_size
+                except Exception:
+                    pass
+        if total <= tope:
+            return
+        archivos.sort()
+        for _, p, tam in archivos:
+            if total <= tope:
+                break
+            try:
+                os.remove(p)
+                total -= tam
+                print("bruto viejo borrado (tope):", os.path.basename(p))
+            except Exception:
+                pass
+    except Exception as e:
+        print("limpieza de brutos fallo:", str(e)[:120])
+
 def _cortar_ffmpeg(fuente, ini, fin, vf, destino):
     """Un corte con ffmpeg: doble busqueda (rapida hasta 5 s
     antes y exacta desde ahi, el corte directo por keyframe
     desincroniza el audio en fuentes HLS/live) y re-muestreo
     que alinea el audio. Calidad: CRF 18, lanczos, audio
-    AAC 192k. Devuelve True si el archivo quedo bien."""
+    AAC 192k. Ademas adelanta el audio AUDIO_ADELANTO_S con
+    atrim (el live trae el audio atrasado respecto a la boca;
+    atrim recorta el inicio del audio, NO es un adelay, asi
+    que la opcion -t no lo anula). Devuelve True si el
+    archivo quedo bien."""
     pre = max(0, ini - 5)
+    af = "aresample=async=1:min_hard_comp=0.1"
+    if AUDIO_ADELANTO_S > 0:
+        af = ("atrim=start=%s,asetpts=PTS-STARTPTS,%s"
+              % (AUDIO_ADELANTO_S, af))
     r = correr(["ffmpeg", "-y", "-v", "error",
                 "-ss", str(pre), "-i", fuente,
                 "-ss", str(ini - pre), "-t", str(fin - ini),
                 "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
                 "-crf", "18", "-c:a", "aac", "-b:a", "192k",
-                "-af", "aresample=async=1:min_hard_comp=0.1",
+                "-af", af,
                 "-movflags", "+faststart", destino], timeout=1200)
     return r.returncode == 0 and os.path.exists(destino)
 
-def cortar_un_clip(fuente, ini, fin, trabajo, formato, salida_dir, numero, base, punt, cat):
+def cortar_un_clip(fuente, ini, fin, trabajo, formato, salida_dir, numero, base, punt, cat, subs="si", marca=None):
     """Corta UN clip (vertical u horizontal) de [ini, fin] de un
     archivo ya bajado, con el zoom en la persona, calidad de
     fuente hasta 4K y audio sincronizado. En vertical el
     recorte SIGUE a la persona durante todo el clip
     (seguir_persona); si el seguimiento no se puede aplicar,
-    cae al recorte fijo de siempre. Devuelve la ficha del
+    cae al recorte fijo de siempre. v18: si subs no es "no",
+    transcribe el audio y quema los subtitulos; si hay marca
+    (imagen del usuario), la quema abajo a la derecha; ambas
+    cosas en una segunda pasada para que los subtitulos caigan
+    en su tiempo. Devuelve la ficha del
     clip o None si el corte fallo."""
     nombre = "clip-%03d.mp4" % numero
     destino = os.path.join(salida_dir, nombre)
@@ -996,6 +1312,23 @@ def cortar_un_clip(fuente, ini, fin, trabajo, formato, salida_dir, numero, base,
     if not ok:
         print("el corte del clip %d fallo" % numero)
         return None
+    # --- v18: subtitulos y marca de agua (segunda pasada) ---
+    subs_ass = None
+    if str(subs).lower() not in ("no", "0", "false", ""):
+        subs_ass = transcribir_ass(fuente, ini, fin, trabajo, numero, formato)
+    if subs_ass or marca:
+        ancho_marca = MARCA_ANCHO_V if formato != "horizontal" else MARCA_ANCHO_H
+        if _quemar_extras(destino, subs_ass, marca, ancho_marca):
+            print("clip %d: extras quemados (subs=%s, marca=%s)"
+                  % (numero, bool(subs_ass), bool(marca)))
+        else:
+            print("clip %d: no se pudieron quemar los extras, sale sin ellos"
+                  % numero)
+    if subs_ass:
+        try:
+            os.remove(subs_ass)
+        except Exception:
+            pass
     correr(["ffmpeg", "-y", "-v", "error", "-ss", "1", "-i", destino,
             "-frames:v", "1", "-q:v", "3",
             os.path.join(salida_dir, "clip-%03d.jpg" % numero)],
@@ -1045,6 +1378,8 @@ def procesar_tramo(fuente, trabajo, salida_dir, cfg, clips, numero, base):
     dur_min = int(cfg.get("durmin", 25))
     dur_max = int(cfg.get("durmax", 50))
     formato = cfg.get("formato", "vertical")
+    marca = ruta_marca(cfg, trabajo)
+    subs = cfg.get("subs", "si")
     pr = correr(["ffprobe", "-v", "error", "-show_entries",
                  "format=duration", "-of", "json", fuente])
     dur_total = float(json.loads(pr.stdout)["format"]["duration"])
@@ -1074,7 +1409,8 @@ def procesar_tramo(fuente, trabajo, salida_dir, cfg, clips, numero, base):
                 clip = cortar_un_clip(fuente, ini, fin, trabajo, formato,
                                       salida_dir, numero, base,
                                       puntuar(energia, ini, fin),
-                                      cfg.get("cat", "general"))
+                                      cfg.get("cat", "general"),
+                                      subs=subs, marca=marca)
                 if clip:
                     clips.append(clip)
         t += intervalo
@@ -1098,7 +1434,9 @@ def main_manual(url, cfg, salida_dir, trabajo):
     clip = cortar_un_clip(fuente, 0, fin - ini, trabajo,
                           cfg.get("formato", "vertical"),
                           salida_dir, 1, ini, 95,
-                          cfg.get("cat", "general"))
+                          cfg.get("cat", "general"),
+                          subs=cfg.get("subs", "si"),
+                          marca=ruta_marca(cfg, trabajo))
     clips = [clip] if clip else []
     guardar_resultado(salida_dir, url, clips, fin - ini, True)
     print("LISTO MANUAL: %d clips" % len(clips))
@@ -1106,8 +1444,9 @@ def main_manual(url, cfg, salida_dir, trabajo):
 def main_live(url, cfg, salida_dir, trabajo):
     """Un live se guarda de 10 en 10 minutos: se baja cada tramo,
     se le sacan sus clips en cuanto sale, se suben al release y
-    se borra el tramo (para no llenar el disco). Sigue hasta que
-    el live termina o lo paran con Ctrl+C."""
+    el tramo se GUARDA en la carpeta de brutos (para no llenar el
+    disco, los mas viejos se borran solos al pasar el tope).
+    Sigue hasta que el live termina o lo paran con Ctrl+C."""
     import time
     job = os.path.basename(os.path.normpath(salida_dir))
     clips = []
@@ -1128,10 +1467,7 @@ def main_live(url, cfg, salida_dir, trabajo):
                 numero, _ = procesar_tramo(chunk, trabajo, salida_dir, cfg, clips, numero, ini_s)
                 guardar_resultado(salida_dir, url, clips, dur, True)
                 subir_a_github(salida_dir, job, subidos)
-                try:
-                    os.remove(chunk)
-                except Exception:
-                    pass
+                guardar_bruto(chunk, trabajo, job, i, ini_s, int(dur))
             print("LIVE TERMINADO: %d clips" % len(clips))
             return
         chunk = descargar_tramo(url, trabajo, ini_s, fin_s, i)
@@ -1158,10 +1494,7 @@ def main_live(url, cfg, salida_dir, trabajo):
                 numero, _ = procesar_tramo(chunk, trabajo, salida_dir, cfg, clips, numero, ini_s)
                 guardar_resultado(salida_dir, url, clips, fin_s)
                 subir_a_github(salida_dir, job, subidos)
-                try:
-                    os.remove(chunk)
-                except Exception:
-                    pass
+                guardar_bruto(chunk, trabajo, job, i, ini_s, fin_s)
                 i += 1
                 reintentos = 0
                 continue
@@ -1172,10 +1505,7 @@ def main_live(url, cfg, salida_dir, trabajo):
         numero, _ = procesar_tramo(chunk, trabajo, salida_dir, cfg, clips, numero, ini_s)
         guardar_resultado(salida_dir, url, clips, fin_s)
         subir_a_github(salida_dir, job, subidos)
-        try:
-            os.remove(chunk)
-        except Exception:
-            pass
+        guardar_bruto(chunk, trabajo, job, i, ini_s, fin_s)
         print("TRAMO %d LISTO: %d clips en total" % (i, len(clips)))
         i += 1
 
