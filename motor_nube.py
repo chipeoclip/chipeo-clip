@@ -262,14 +262,20 @@ def _pot(carpeta):
         if not os.path.exists(os.path.join(srv, "build", "main.js")):
             if os.path.exists(base):
                 shutil.rmtree(base, ignore_errors=True)
-            r = correr(["git", "clone", "--single-branch", "--branch",
-                        "1.3.1", "--depth", "1",
-                        "https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git",
-                        base], timeout=180)
-            if r.returncode != 0:
-                print("POT: no se pudo clonar el servidor:",
-                      (r.stderr or "")[-200:])
-                return False
+            # Copia incluida en el paquete (sin git) si existe:
+            incluido = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bgutil")
+            if os.path.exists(os.path.join(incluido, "server", "package.json")):
+                print("POT: usando copia incluida del servidor")
+                shutil.copytree(incluido, base)
+            else:
+                r = correr(["git", "clone", "--single-branch", "--branch",
+                            "1.3.1", "--depth", "1",
+                            "https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git",
+                            base], timeout=180)
+                if r.returncode != 0:
+                    print("POT: no se pudo clonar el servidor:",
+                          (r.stderr or "")[-200:])
+                    return False
             r = correr(["npm", "ci"], cwd=srv, timeout=600)
             if r.returncode != 0:
                 print("POT: npm ci fallo:", (r.stderr or "")[-300:])
