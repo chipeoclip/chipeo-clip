@@ -390,7 +390,7 @@ def descargar(url, carpeta):
                          "-o", salida, url]
                 try:
                     r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra_pasada + args + resto,
-                               timeout=300)
+                               timeout=1800)
                 except Exception as e:
                     print("intento", etiqueta, "cliente", cliente or "defecto", "formato",
                           formato[:30], "se quedo pegado:",
