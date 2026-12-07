@@ -642,6 +642,12 @@
       /* 1.50: la vista previa del clip sale en vertical 9:16, como un Reel */
       .vc360-preview video,.vc360-preview iframe{width:100%;aspect-ratio:9/16;display:block;border:0;background:#000}
       .vc360-preview video{object-fit:cover}
+      /* 1.51: ZOOM CON SEGUIMIENTO — el lienzo 9:16 llena la pantalla;
+         en YouTube el reproductor va con zoom y panea despacio */
+      .vc360-preview canvas{width:100%;aspect-ratio:9/16;display:block;background:#000}
+      .vc360-preview .yt-zoom{position:relative;width:100%;aspect-ratio:9/16;overflow:hidden;background:#000}
+      .vc360-preview .yt-zoom iframe{position:absolute;top:0;height:100%;aspect-ratio:16/9;border:0;background:#000;animation:vc-pan 16s ease-in-out infinite alternate}
+      @keyframes vc-pan{from{left:-40%}to{left:-176%}}
       .vc-step{display:flex;gap:6px;align-items:stretch}
       .vc-step input{flex:1;min-width:0}
       .vc-step-btns{display:flex;flex-direction:column;gap:4px}
@@ -4316,7 +4322,7 @@ var REGISTRO_URL = "";
      movimiento (diferencia media entre cuadros consecutivos).
      El audio queda SOLO de respaldo, para cuando la fuente no
      deja ver los cuadros (canvas bloqueado por origen sin CORS). */
-  var movimiento=[], movCv=null, movCtx=null, movPrev=null, movDisponible=true;
+  var movimiento=[], movimientoCol=[], movColActual=0.5, movCv=null, movCtx=null, movPrev=null, movDisponible=true;
   function muestrearMovimiento(){
     if(!movDisponible) return null;
     try{
@@ -4330,8 +4336,13 @@ var REGISTRO_URL = "";
       var diff=null;
       if(movPrev){
         var suma=0, n=0;
-        for(var i=0; i<d.length; i+=16){ suma+=Math.abs(d[i]-movPrev[i]); n++; }
+        var col=new Array(64); for(var k=0;k<64;k++) col[k]=0;
+        for(var y=0;y<36;y++) for(var x=0;x<64;x++){ var ii=(y*64+x)*4; var dd=Math.abs(d[ii]-movPrev[ii]); col[x]+=dd; suma+=dd; n++; }
         diff=(suma/n)/255;
+        /* 1.51: columna con más movimiento (0..1 de izquierda a
+           derecha): es donde está la persona que se mueve. */
+        var bi=0; for(var x2=1;x2<64;x2++){ if(col[x2]>col[bi]) bi=x2; }
+        movColActual=(bi+0.5)/64;
       }
       movPrev=d;
       return diff;
@@ -4405,7 +4416,12 @@ var REGISTRO_URL = "";
         if(finClip-inicio<durMin) finClip=Math.min(video.duration|| (inicio+durMin), inicio+durMin);
         if(finClip-inicio<3) return;
         var punt=Math.max(40, Math.min(99, Math.round(55 + (p.m/Math.max(umbralM,0.0001)-1)*30 + p.m*40)));
-        crearTarjeta({ inicio:inicio, fin:finClip, punt:punt, ciclo:cicloN, visual:true });
+        /* 1.51: el clip guarda DÓNDE se movía la gente (movX 0..1),
+           para que la miniatura y la vista previa apunten ahí. */
+        var mx=0.5, mn=0, mc=0, s3;
+        for(s3=Math.floor(inicio); s3<=Math.floor(finClip); s3++){ if(movimientoCol[s3]!=null){ mc+=movimientoCol[s3]; mn++; } }
+        if(mn) mx=mc/mn;
+        crearTarjeta({ inicio:inicio, fin:finClip, punt:punt, ciclo:cicloN, visual:true, movX:mx });
       });
       var hechosM=clipsHechos.length-antes;
       logLinea('✅ Ciclo '+cicloN+' cerrado: '+hechosM+' clip(s) · por movimiento 🏃'+(respaldoM && hechosM ? ' · salió el momento de más movimiento del ciclo' : '')+'.');
@@ -4452,6 +4468,7 @@ var REGISTRO_URL = "";
       try{ pv.pause(); if(pv._hls) pv._hls.destroy(); pv.removeAttribute('src'); pv.load(); }catch(e){}
       card._previewVideo=null;
     }
+    if(card._previewRaf){ try{ cancelAnimationFrame(card._previewRaf); }catch(e){} card._previewRaf=null; }
     if(box){ box.innerHTML=''; box.hidden=true; }
     if(btn) btn.textContent='▶ Ver';
   }
@@ -4465,19 +4482,57 @@ var REGISTRO_URL = "";
     if(!box.hidden){ cerrarPreview(card); return; }
     cerrarOtrasPreviews(card);
     box.hidden=false; box.innerHTML='';
+    /* 1.51: ZOOM CON SEGUIMIENTO CORPORAL: el clip se dibuja en un
+       lienzo 9:16 que recorta el cuadro y sigue a la persona que se
+       mueve (la columna con más movimiento). El video real queda
+       chiquito y escondido y solo pone el sonido. */
     var pv=document.createElement('video');
-    pv.controls=true; pv.playsInline=true; pv.preload='auto'; pv.muted=false;
-    box.appendChild(pv); card._previewVideo=pv;
+    pv.playsInline=true; pv.preload='auto'; pv.muted=false;
+    pv.style.cssText='position:absolute;width:1px;height:1px;opacity:0;pointer-events:none';
+    var pc=document.createElement('canvas'); pc.width=270; pc.height=480;
+    box.appendChild(pc); box.appendChild(pv); card._previewVideo=pv;
     btn.textContent='⏸ Cerrar vista';
-    var iniciado=false;
+    var iniciado=false, conZoom=true;
+    var sc=document.createElement('canvas'); sc.width=64; sc.height=36;
+    var sctx=sc.getContext('2d', { willReadFrequently:true });
+    var pctx=pc.getContext('2d');
+    var prev=null, cx=(card._clip && card._clip.movX!=null) ? card._clip.movX : 0.5;
+    function cuadro(){
+      if(!card._previewVideo) return;
+      if(conZoom){
+        try{
+          sctx.drawImage(pv, 0, 0, 64, 36);
+          var d=sctx.getImageData(0, 0, 64, 36).data;
+          if(prev){
+            var col=new Array(64); for(var k=0;k<64;k++) col[k]=0;
+            for(var y=0;y<36;y++) for(var x=0;x<64;x++){ var ii=(y*64+x)*4; col[x]+=Math.abs(d[ii]-prev[ii]); }
+            var bi=0, tot=0; for(var x2=0;x2<64;x2++){ tot+=col[x2]; if(col[x2]>col[bi]) bi=x2; }
+            if(tot>0) cx+=((bi+0.5)/64 - cx)*0.08;
+          }
+          prev=d;
+          var vw=pv.videoWidth||16, vh=pv.videoHeight||9;
+          var sw=vh*9/16*0.92, sh=vh;
+          if(sw>vw){ sw=vw; sh=sw*16/9; }
+          var sx=Math.max(0, Math.min(vw-sw, cx*vw-sw/2)), sy=(vh-sh)/2;
+          pctx.drawImage(pv, sx, sy, sw, sh, 0, 0, pc.width, pc.height);
+        }catch(e){
+          /* La fuente no deja leer los cuadros: se enseña el video
+             normal llenando el cuadro 9:16. */
+          conZoom=false; pc.remove(); pv.style.cssText=''; pv.controls=true;
+        }
+      }
+      card._previewRaf=requestAnimationFrame(cuadro);
+    }
     function arrancar(){
       if(iniciado) return; iniciado=true;
       try{ pv.currentTime=Math.max(0, inicio||0); }catch(e){}
       var pr=pv.play(); if(pr && pr.catch) pr.catch(function(){});
+      card._previewRaf=requestAnimationFrame(cuadro);
     }
     pv.addEventListener('timeupdate', function(){
       if(fin && pv.currentTime>=fin){ pv.pause(); btn.textContent='▶ Ver otra vez'; }
     });
+    pc.addEventListener('click', function(){ if(pv.paused){ pv.play(); } else { pv.pause(); } });
     if(/\.m3u8(\?|#|$)/i.test(src) && window.Hls && Hls.isSupported() && !(pv.canPlayType && pv.canPlayType('application/vnd.apple.mpegurl'))){
       var hls=new Hls(); pv._hls=hls; hls.loadSource(src); hls.attachMedia(pv);
       hls.on(Hls.Events.MANIFEST_PARSED, arrancar);
@@ -4493,11 +4548,15 @@ var REGISTRO_URL = "";
     if(!box.hidden){ cerrarPreview(card); return; }
     cerrarOtrasPreviews(card);
     box.hidden=false; box.innerHTML='';
+    /* 1.51: el reproductor de YouTube llena el cuadro 9:16 con zoom
+       (se recortan los lados) y panea despacio de lado a lado, para
+       que la persona quede grande a pantalla completa. */
+    var zw=document.createElement('div'); zw.className='yt-zoom';
     var ifr=document.createElement('iframe');
     ifr.src='https://www.youtube.com/embed/'+ytIdActual+'?start='+Math.max(0,Math.floor(c.inicio))+'&end='+Math.max(1,Math.ceil(c.fin))+'&autoplay=1&playsinline=1&rel=0';
     ifr.setAttribute('allow','autoplay; encrypted-media; picture-in-picture');
     ifr.setAttribute('allowfullscreen','');
-    box.appendChild(ifr);
+    zw.appendChild(ifr); box.appendChild(zw);
     btn.textContent='⏸ Cerrar vista';
     scanEstado('Viendo el clip dentro de su propia tarjeta: el live principal de arriba sigue corriendo y no se interrumpió.');
   }
@@ -4600,7 +4659,7 @@ var REGISTRO_URL = "";
       var card=cards[i], c=card._clip; i++;
       var onSeek=function(){
         v.removeEventListener('seeked', onSeek);
-        try{ var vw=v.videoWidth||320, vh=v.videoHeight||180, sw, sh; if(vw/vh>9/16){ sw=vh*9/16; sh=vh; } else { sh=vw*16/9; sw=vw; } var sx=(vw-sw)/2, sy=(vh-sh)/2; ctx.drawImage(v,sx,sy,sw,sh,0,0,cv.width,cv.height); card.querySelector('img').src=cv.toDataURL('image/jpeg',0.7); }catch(e){}
+        try{ var vw=v.videoWidth||320, vh=v.videoHeight||180, sw, sh; if(vw/vh>9/16){ sw=vh*9/16; sh=vh; } else { sh=vw*16/9; sw=vw; } var cxF=(c.movX!=null?c.movX:0.5); var sx=Math.max(0, Math.min(vw-sw, cxF*vw-sw/2)), sy=(vh-sh)/2; ctx.drawImage(v,sx,sy,sw,sh,0,0,cv.width,cv.height); card.querySelector('img').src=cv.toDataURL('image/jpeg',0.7); }catch(e){}
         paso();
       };
       v.addEventListener('seeked', onSeek);
@@ -4646,7 +4705,7 @@ var REGISTRO_URL = "";
       var e=energiaAhora();
       if(energia[sec]==null || e>energia[sec]) energia[sec]=e;
       var mv=muestrearMovimiento();
-      if(mv!=null) movimiento[sec]=Math.max(movimiento[sec]||0, mv);
+      if(mv!=null){ movimiento[sec]=Math.max(movimiento[sec]||0, mv); movimientoCol[sec]=movColActual; }
       var iv=(parseInt(el('vc-intervalo').value,10)||5)*60;
       var ciclo=Math.floor(t/iv);
       if(cicloActual===-1) cicloActual=ciclo;
@@ -4764,7 +4823,7 @@ var REGISTRO_URL = "";
     fetch('https://noembed.com/embed?url='+encodeURIComponent(url)).then(function(r){ return r.json(); }).then(function(j){ if(j && j.title) scanEstado('Video: «'+j.title+'»'+(j.author_name ? ' · '+j.author_name : '')); }).catch(function(){});
     return true;
   }
-  var ytPlayer=null, ytTicker=null, procSeg=0, cicloProc=1, ytIdActual='', siguienteCorte=60;
+  var ytPlayer=null, ytTicker=null, procSeg=0, cicloProc=1, ytIdActual='', siguienteCorte=60, corteAnterior=0, ytBasePuesta=false;
   function crearTarjetaYt(c){
     el('vc-galeria-vacio').style.display='none';
     var card=document.createElement('div'); card.className='vc360-clip';
@@ -4847,7 +4906,7 @@ var REGISTRO_URL = "";
   function procesarYoutube(){
     var m=(el('vc-link').value||'').match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/live\/)([A-Za-z0-9_-]{6,})/);
     ytIdActual=m ? m[1] : '';
-    procSeg=0; cicloProc=1; siguienteCorte=60;
+    procSeg=0; cicloProc=1; siguienteCorte=60; corteAnterior=0; ytBasePuesta=false;
     el('vc-manual').style.display='block'; el('vc-cerrar').style.display='inline-block';
     estado('▶ El proceso está corriendo AQUÍ y el video arranca solo: mira los contadores subir — tiempo procesado, contenido capturado — y los ciclos cerrándose abajo (el primero cierra al minuto). Al cerrar cada ciclo cae UNA tarjeta automática de ese ciclo en la galería, con su enlace y su rango exacto. Cuando quieras un clip AL MOMENTO, usa «Crear clip manual · Últimos» aquí arriba: sale en la galería enseguida. El corte de archivo de un link de YouTube no lo puede hacer una página (YouTube no lo permite a ninguna); la tarjeta guarda el enlace con el rango para verlo aquí mismo y guardarlo en Mis clips.');
     scanEstado('El video está arrancando solo…');
@@ -4864,18 +4923,28 @@ var REGISTRO_URL = "";
             if(ev.data===1){
               if(ytTicker) return;
               ytTicker=setInterval(function(){
-                procSeg++;
+                /* 1.51: el tiempo es el REAL del video de YouTube
+                   (si YouTube retoma el video por la hora 11:57, los
+                   clips salen de ahí, no desde 0:00). */
+                var tReal=null;
+                try{ if(ytPlayer && ytPlayer.getCurrentTime) tReal=Math.floor(ytPlayer.getCurrentTime()); }catch(e){}
+                if(tReal==null || tReal<0){ procSeg++; }
+                else {
+                  if(!ytBasePuesta){ ytBasePuesta=true; corteAnterior=tReal; siguienteCorte=tReal+60; }
+                  procSeg=tReal;
+                }
                 el('vc-stat-tiempo').textContent=fmt(procSeg);
                 el('vc-stat-capturado').textContent=fmt(procSeg);
                 var iv=(parseInt(el('vc-intervalo').value,10)||5)*60;
                 if(procSeg>=siguienteCorte){
-                  var corteFin=siguienteCorte, corteIni=Math.max(0, siguienteCorte-iv);
+                  var corteFin=siguienteCorte, corteIni=Math.max(0, corteAnterior);
                   if(autoOn()){
                     crearTarjetaYt({ inicio:corteIni, fin:corteFin, punt:90, auto:true });
                     logLinea('✅ Ciclo '+cicloProc+' cerrado: '+fmt(corteFin)+' capturados · 1 clip automático del ciclo en la galería.');
                   } else {
                     logLinea('⏸️ Ciclo '+cicloProc+' cerrado sin clip automático: la extracción automática está apagada (los manuales siguen).');
                   }
+                  corteAnterior=corteFin;
                   cicloProc++;
                   siguienteCorte+=iv;
                 }
