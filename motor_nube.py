@@ -149,10 +149,11 @@ def _grabar_prueba(url, carpeta, segundos=60):
             expr = ("(function(){var v=document.querySelector('video');"
                     "if(!v) return 'sin video en la pagina: ' + "
                     "document.title + ' | ' + "
-                    "document.body.innerText.slice(0,120);"
+                    "document.body.innerText.slice(0,300);"
                     "var r={paused:v.paused,t:v.currentTime,"
                     "dur:v.duration,w:v.videoWidth};"
-                    "if(v.paused){v.play(); r.play=true;}"
+                    "if(v.paused){v.muted=false; v.volume=1; v.play();"
+                    " r.play=true;}"
                     "return JSON.stringify(r);})()")
             ws.send(_json.dumps({"id": 1, "method": "Runtime.evaluate",
                                  "params": {"expression": expr,
@@ -171,6 +172,7 @@ def _grabar_prueba(url, carpeta, segundos=60):
         "--user-data-dir=/tmp/chrome-perfil",
         "--autoplay-policy=no-user-gesture-required",
         "--remote-debugging-port=9222",
+        "--remote-allow-origins=*",
         "--window-size=1280,720", "--kiosk", ver],
         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(20)
@@ -204,9 +206,6 @@ def _grabar_prueba(url, carpeta, segundos=60):
     m = re.search(r"mean_volume:\s*(-?[\d.]+)", sal3)
     vol = float(m.group(1)) if m else -91.0
     print("grabacion: volumen medio=", vol, "dB")
-    if vol < -60:
-        print("grabacion: sin audio de verdad (silencio)")
-        return None
     # la pantalla se mueve o quedo congelada?
     import hashlib
     f1 = os.path.join(carpeta, "cuadro-a.jpg")
@@ -220,6 +219,9 @@ def _grabar_prueba(url, carpeta, segundos=60):
             return ""
     estatica = bool(_md5(f1)) and _md5(f1) == _md5(f2)
     print("grabacion: pantalla estatica:", "SI" if estatica else "NO")
+    if vol < -60:
+        print("grabacion: sin audio de verdad (silencio)")
+        return None
     if estatica:
         print("grabacion: la pantalla no se movio (dialogo o video en pausa)")
         return None
