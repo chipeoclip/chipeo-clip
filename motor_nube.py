@@ -253,6 +253,15 @@ def _pot(carpeta):
     global _POT_PROC
     import shutil, subprocess, time, urllib.request
     try:
+        # Si el servidor ya esta arriba (otra corrida lo levanto),
+        # no se levanta otro.
+        try:
+            with urllib.request.urlopen(
+                    "http://127.0.0.1:4416/ping", timeout=5) as resp:
+                print("POT: servidor ya arriba:", resp.read()[:80])
+                return True
+        except Exception:
+            pass
         node = shutil.which("node") or shutil.which("nodejs")
         if not node:
             print("POT: no hay node, se sigue sin POT")
@@ -695,39 +704,121 @@ def fmt(s):
     s = int(s)
     return "%d:%02d" % (s // 60, s % 60)
 
-def main():
+def _hms(seg):
+    seg = int(seg)
+    return "%02d:%02d:%02d" % (seg // 3600, (seg // 60) % 60, seg % 60)
+
+def _ssl():
+    """En la VM de Muse el proxy rompe el certificado de YouTube;
+    en la PC del usuario no hace falta (y no se pone)."""
+    return ["--no-check-certificate"] if os.environ.get("MOTOR_NUBE_SIN_SSL") else []
+
+def _duracion(url):
+    """Duracion del video en segundos (numero), "LIVE" si es un
+    en vivo sin duracion, o None si no se pudo averiguar."""
+    for extra in (["--cookies-from-browser", "brave"], []):
+        try:
+            r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + _ssl() + extra +
+                       ["--print", "%(duration)s", url], timeout=120)
+            txt = (r.stdout or "").strip()
+            if txt == "NA":
+                return "LIVE"
+            if txt:
+                return float(txt)
+        except Exception:
+            pass
+    return None
+
+def _es_live(url):
+    return _duracion(url) == "LIVE"
+
+def descargar_tramo(url, trabajo, ini_s, fin_s, i):
+    """Baja UN tramo de un live (de ini_s a fin_s, en segundos).
+    Devuelve la ruta del archivo o None si el tramo aun no existe.
+    La descarga se ve en vivo (barra de progreso)."""
+    sec = "*%s-%s" % (_hms(ini_s), _hms(fin_s))
+    dest = os.path.join(trabajo, "chunk-%03d.%%(ext)s" % i)
+    bases = [["--cookies-from-browser", "brave"]]
+    c = _cookies()
+    if c:
+        bases.append(["--cookies", c])
+    bases.append([])
+    for extra in bases:
+        try:
+            correr(["yt-dlp", "--no-playlist", "--no-warnings"] + _ssl() + extra +
+                   ["--download-sections", sec,
+                    "-f", "bv*[height<=720]+ba/b[height<=720]/b",
+                    "--merge-output-format", "mp4",
+                    "-o", dest, url], timeout=1500, vivo=True)
+        except Exception as e:
+            print("tramo %d se quedo pegado: %s" % (i, str(e)[:80]))
+            continue
+        for n in os.listdir(trabajo):
+            if n.startswith("chunk-%03d." % i) and n.count(".") == 1 and not n.endswith(".part"):
+                ruta = os.path.join(trabajo, n)
+                print("tramo %d bajado: %s (%d bytes)" % (i, n, os.path.getsize(ruta)))
+                return ruta
+        print("tramo %d: sin archivo" % i)
+    return None
+
+def guardar_resultado(salida_dir, url, clips, dur_total):
+    resultado = {"ok": True, "url": url,
+                 "duracion_total": int(dur_total) if dur_total else 0,
+                 "clips": clips}
+    with open(os.path.join(salida_dir, "resultado.json"), "w",
+              encoding="utf-8") as f:
+        json.dump(resultado, f, ensure_ascii=False, indent=1)
+
+def subir_a_github(salida_dir, job, subidos):
+    """Sube el resultado.json y los clips NUEVOS al release
+    nube-<job> (lo crea si no existe). Best-effort: si gh no
+    esta o falla, solo avisa y el .bat lo intenta al final."""
     import shutil
-    if not shutil.which("ffprobe") or not shutil.which("ffmpeg"):
-        if os.name == "nt":
-            raise RuntimeError("falta ffmpeg/ffprobe: lo baja hacer_clips.bat")
-        print("falta ffmpeg/ffprobe en el servidor, instalando...")
-        correr(["sudo", "apt-get", "update", "-qq"], timeout=300)
-        correr(["sudo", "apt-get", "install", "-y", "-qq", "ffmpeg"],
-               timeout=300)
-        print("ffmpeg ahora:", shutil.which("ffmpeg"),
-              "ffprobe:", shutil.which("ffprobe"))
-        if not shutil.which("ffprobe"):
-            raise RuntimeError("no se pudo instalar ffmpeg/ffprobe")
-    url, cfg_path, salida_dir = sys.argv[1], sys.argv[2], sys.argv[3]
-    cfg = json.load(open(cfg_path, encoding="utf-8"))
+    if not shutil.which("gh"):
+        print("sin gh, no se sube nada todavia")
+        return
+    nuevos = []
+    for n in sorted(os.listdir(salida_dir)):
+        if n == "resultado.json" or (n.startswith("clip-") and (n.endswith(".mp4") or n.endswith(".jpg"))):
+            if n == "resultado.json" or n not in subidos:
+                nuevos.append(os.path.join(salida_dir, n))
+    if not nuevos:
+        return
+    try:
+        r = correr(["gh", "release", "view", "nube-" + job,
+                    "--repo", "chipeoclip/chipeo-clip"], timeout=60)
+        if r.returncode != 0:
+            correr(["gh", "release", "create", "nube-" + job] + nuevos +
+                   ["--repo", "chipeoclip/chipeo-clip",
+                    "--title", "Clips " + job,
+                    "--notes", "Clips automaticos del live, de 10 en 10 minutos"],
+                   timeout=600)
+        else:
+            correr(["gh", "release", "upload", "nube-" + job] + nuevos +
+                   ["--repo", "chipeoclip/chipeo-clip", "--clobber"],
+                   timeout=600)
+        for n in nuevos:
+            subidos.add(os.path.basename(n))
+        print("subido a nube-" + job + ":", len(nuevos), "archivos")
+    except Exception as e:
+        print("no se pudo subir a GitHub:", str(e)[:150])
+
+def procesar_tramo(fuente, trabajo, salida_dir, cfg, clips, numero, base):
+    """Corta los clips de UN tramo (archivo ya bajado) y los agrega
+    a `clips`. `base` es el segundo del live donde empieza este
+    tramo: los tiempos del clip en el resultado son globales
+    (base + local), y el corte con ffmpeg usa el tiempo local.
+    Devuelve (numero, duracion_del_tramo)."""
     por_ciclo = int(cfg.get("clips", 3))
     intervalo = int(cfg.get("intervalo", 5)) * 60
     dur_min = int(cfg.get("durmin", 25))
     dur_max = int(cfg.get("durmax", 50))
     formato = cfg.get("formato", "vertical")
-    os.makedirs(salida_dir, exist_ok=True)
-    trabajo = os.path.join(salida_dir, "_trabajo")
-    os.makedirs(trabajo, exist_ok=True)
-
-    fuente = descargar(url, trabajo)
     pr = correr(["ffprobe", "-v", "error", "-show_entries",
                  "format=duration", "-of", "json", fuente])
     dur_total = float(json.loads(pr.stdout)["format"]["duration"])
     energia = energia_por_segundo(fuente, trabajo)
-
-    clips = []
     t = 0
-    numero = 0
     while t < dur_total:
         a, b = t, min(t + intervalo, int(dur_total))
         if b - a >= max(10, dur_min // 2):
@@ -756,11 +847,6 @@ def main():
                 if formato == "horizontal":
                     vf = "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720"
                 else:
-                    # Zoom SOLO EN LA PERSONA: el recorte se
-                    # cierra alrededor de su cuerpo (de cuerpo
-                    # entero, llenando la pantalla) y la sigue
-                    # (izquierda/derecha); sin detección, recorte
-                    # 9:16 al centro, altura completa.
                     caja = crop_x_persona(fuente, ini, fin, trabajo)
                     if caja is None:
                         vf = ("scale=1080:1920:force_original_aspect_ratio=increase,"
@@ -782,21 +868,132 @@ def main():
                 clips.append({
                     "archivo": nombre,
                     "foto": "clip-%03d.jpg" % numero,
-                    "inicio": ini, "fin": fin,
+                    "inicio": base + ini, "fin": base + fin,
                     "duracion": fin - ini,
-                    "rango": "%s–%s" % (fmt(ini), fmt(fin)),
+                    "rango": "%s–%s" % (fmt(base + ini), fmt(base + fin)),
                     "punt": puntuar(energia, ini, fin),
                     "crop_x": crop_x,
                     "crop": crop_caja,
                     "categoria": cfg.get("cat", "general"),
                 })
         t += intervalo
+    return numero, dur_total
 
-    resultado = {"ok": True, "url": url, "duracion_total": int(dur_total),
-                 "clips": clips}
-    with open(os.path.join(salida_dir, "resultado.json"), "w",
-              encoding="utf-8") as f:
-        json.dump(resultado, f, ensure_ascii=False, indent=1)
+def main_live(url, cfg, salida_dir, trabajo):
+    """Un live se guarda de 10 en 10 minutos: se baja cada tramo,
+    se le sacan sus clips en cuanto sale, se suben al release y
+    se borra el tramo (para no llenar el disco). Sigue hasta que
+    el live termina o lo paran con Ctrl+C."""
+    import time
+    job = os.path.basename(os.path.normpath(salida_dir))
+    clips = []
+    numero = 0
+    subidos = set()
+    i = 0
+    reintentos = 0
+    while True:
+        ini_s = i * 600
+        fin_s = ini_s + 600
+        dur = _duracion(url)
+        if dur is not None and dur != "LIVE":
+            if ini_s >= int(dur):
+                print("LIVE TERMINADO: %d clips" % len(clips))
+                return
+            chunk = descargar_tramo(url, trabajo, ini_s, int(dur), i)
+            if chunk:
+                numero, _ = procesar_tramo(chunk, trabajo, salida_dir, cfg, clips, numero, ini_s)
+                guardar_resultado(salida_dir, url, clips, dur)
+                subir_a_github(salida_dir, job, subidos)
+                try:
+                    os.remove(chunk)
+                except Exception:
+                    pass
+            print("LIVE TERMINADO: %d clips" % len(clips))
+            return
+        chunk = descargar_tramo(url, trabajo, ini_s, fin_s, i)
+        if chunk is None:
+            reintentos += 1
+            if reintentos >= 5:
+                print("sin mas tramos, cerrando con %d clips" % len(clips))
+                guardar_resultado(salida_dir, url, clips, fin_s)
+                return
+            print("tramo %d aun no listo, esperando 120s..." % i)
+            time.sleep(120)
+            continue
+        d = 0
+        try:
+            pr = correr(["ffprobe", "-v", "error", "-show_entries",
+                         "format=duration", "-of", "json", chunk])
+            d = float(json.loads(pr.stdout)["format"]["duration"])
+        except Exception:
+            pass
+        if d < 540:
+            reintentos += 1
+            if reintentos >= 5:
+                print("tramo %d corto (%.0fs), se procesa igual" % (i, d))
+                numero, _ = procesar_tramo(chunk, trabajo, salida_dir, cfg, clips, numero, ini_s)
+                guardar_resultado(salida_dir, url, clips, fin_s)
+                subir_a_github(salida_dir, job, subidos)
+                try:
+                    os.remove(chunk)
+                except Exception:
+                    pass
+                i += 1
+                reintentos = 0
+                continue
+            print("tramo %d corto (%.0fs), esperando 120s..." % (i, d))
+            time.sleep(120)
+            continue
+        reintentos = 0
+        numero, _ = procesar_tramo(chunk, trabajo, salida_dir, cfg, clips, numero, ini_s)
+        guardar_resultado(salida_dir, url, clips, fin_s)
+        subir_a_github(salida_dir, job, subidos)
+        try:
+            os.remove(chunk)
+        except Exception:
+            pass
+        print("TRAMO %d LISTO: %d clips en total" % (i, len(clips)))
+        i += 1
+
+def main():
+    import shutil
+    if not shutil.which("ffprobe") or not shutil.which("ffmpeg"):
+        if os.name == "nt":
+            raise RuntimeError("falta ffmpeg/ffprobe: lo baja hacer_clips.bat")
+        print("falta ffmpeg/ffprobe en el servidor, instalando...")
+        correr(["sudo", "apt-get", "update", "-qq"], timeout=300)
+        correr(["sudo", "apt-get", "install", "-y", "-qq", "ffmpeg"],
+               timeout=300)
+        print("ffmpeg ahora:", shutil.which("ffmpeg"),
+              "ffprobe:", shutil.which("ffprobe"))
+        if not shutil.which("ffprobe"):
+            raise RuntimeError("no se pudo instalar ffmpeg/ffprobe")
+    url, cfg_path, salida_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+    cfg = json.load(open(cfg_path, encoding="utf-8"))
+    por_ciclo = int(cfg.get("clips", 3))
+    intervalo = int(cfg.get("intervalo", 5)) * 60
+    dur_min = int(cfg.get("durmin", 25))
+    dur_max = int(cfg.get("durmax", 50))
+    formato = cfg.get("formato", "vertical")
+    os.makedirs(salida_dir, exist_ok=True)
+    trabajo = os.path.join(salida_dir, "_trabajo")
+    os.makedirs(trabajo, exist_ok=True)
+
+    # ¿Es un live? Se detecta por la duracion (NA = en vivo) y se
+    # procesa de 10 en 10 minutos, subiendo los clips de cada
+    # tramo en cuanto salen. Si no es live, se baja entero.
+    # (Un archivo .mp4 directo nunca es un live: va directo.)
+    _pot(trabajo)
+    _deno()
+    es_archivo = url.lower().split("?")[0].endswith((".mp4", ".webm", ".mov", ".mkv"))
+    if not es_archivo and _es_live(url):
+        print("ES UN LIVE: se guarda de 10 en 10 minutos")
+        main_live(url, cfg, salida_dir, trabajo)
+        return
+    fuente = descargar(url, trabajo)
+    clips = []
+    numero, dur_total = procesar_tramo(fuente, trabajo, salida_dir, cfg, clips, 0, 0)
+    guardar_resultado(salida_dir, url, clips, dur_total)
     print("LISTO: %d clips" % len(clips))
 
 if __name__ == "__main__":
