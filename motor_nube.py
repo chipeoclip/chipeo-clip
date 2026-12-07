@@ -147,11 +147,16 @@ def _grabar_prueba(url, carpeta, segundos=60):
             ws = websocket.create_connection(
                 pag["webSocketDebuggerUrl"], timeout=15)
             expr = ("(function(){var v=document.querySelector('video');"
-                    "if(!v) return 'sin video en la pagina: ' + "
-                    "document.title + ' | ' + "
-                    "document.body.innerText.slice(0,300);"
-                    "var r={paused:v.paused,t:v.currentTime,"
-                    "dur:v.duration,w:v.videoWidth};"
+                    "var tit=document.title;"
+                    "var txt=document.body.innerText.slice(0,200);"
+                    "if(!v) return JSON.stringify({video:'no hay',"
+                    "titulo:tit,texto:txt});"
+                    "var err=v.error?{codigo:v.error.code,"
+                    "mensaje:v.error.message}:null;"
+                    "var r={pausa:v.paused,t:v.currentTime,dur:v.duration,"
+                    "w:v.videoWidth,red:v.networkState, listo:v.readyState,"
+                    "fuente:(v.currentSrc||'').slice(0,120),error:err,"
+                    "titulo:tit,texto:txt};"
                     "if(v.paused){v.muted=false; v.volume=1; v.play();"
                     " r.play=true;}"
                     "return JSON.stringify(r);})()")
@@ -162,7 +167,7 @@ def _grabar_prueba(url, carpeta, segundos=60):
             ws.close()
             print("grabacion: CDP dice:",
                   str(resp.get("result", {}).get("result", {})
-                      .get("value", "?"))[:300])
+                      .get("value", "?"))[:700])
         except Exception as e:
             print("grabacion: CDP no pudo revisar:", str(e)[:200])
     env = dict(os.environ, DISPLAY=":99")
