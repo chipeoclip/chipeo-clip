@@ -568,6 +568,16 @@ def fmt(s):
     return "%d:%02d" % (s // 60, s % 60)
 
 def main():
+    import shutil
+    if not shutil.which("ffprobe") or not shutil.which("ffmpeg"):
+        print("falta ffmpeg/ffprobe en el servidor, instalando...")
+        correr(["sudo", "apt-get", "update", "-qq"], timeout=300)
+        correr(["sudo", "apt-get", "install", "-y", "-qq", "ffmpeg"],
+               timeout=300)
+        print("ffmpeg ahora:", shutil.which("ffmpeg"),
+              "ffprobe:", shutil.which("ffprobe"))
+        if not shutil.which("ffprobe"):
+            raise RuntimeError("no se pudo instalar ffmpeg/ffprobe")
     url, cfg_path, salida_dir = sys.argv[1], sys.argv[2], sys.argv[3]
     cfg = json.load(open(cfg_path, encoding="utf-8"))
     por_ciclo = int(cfg.get("clips", 3))
