@@ -29,7 +29,9 @@ def _cobalt(url, carpeta):
     que sí, porque la descarga la hace él, no el runner.
     Devuelve la ruta del archivo o None."""
     import json as _json
+    import socket
     import urllib.request
+    socket.setdefaulttimeout(90)
     for base in ("https://co.evolved.ws/",):
         try:
             datos = _json.dumps({"url": url, "videoQuality": "720",
@@ -38,7 +40,7 @@ def _cobalt(url, carpeta):
             req = urllib.request.Request(base, data=datos, headers={
                 "Accept": "application/json",
                 "Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=120) as r:
+            with urllib.request.urlopen(req, timeout=45) as r:
                 d = _json.loads(r.read().decode())
             link = d.get("url")
             if d.get("status") in ("tunnel", "redirect") and link:
@@ -62,12 +64,6 @@ def _grabar_prueba(url, carpeta, segundos=60):
     lo graba con ffmpeg, 60 s de prueba. Devuelve la ruta del
     archivo si tiene video Y audio, o None."""
     import shutil, subprocess, time
-    chrome = (shutil.which("google-chrome") or shutil.which("chromium")
-              or shutil.which("chromium-browser")
-              or shutil.which("google-chrome-stable"))
-    if not chrome or not shutil.which("Xvfb") or not shutil.which("ffmpeg"):
-        print("grabacion: falta chrome/xvfb/ffmpeg")
-        return None
     def sh(cmd, timeout=120):
         try:
             r = subprocess.run(cmd, shell=True, capture_output=True,
@@ -75,13 +71,51 @@ def _grabar_prueba(url, carpeta, segundos=60):
             return r.returncode, (r.stdout + r.stderr)[-300:]
         except Exception as e:
             return -1, str(e)[:200]
+    def _faltan():
+        faltan = []
+        if not any(shutil.which(b) for b in ("google-chrome", "chromium",
+                    "chromium-browser", "google-chrome-stable")):
+            faltan.append("chrome")
+        if not shutil.which("Xvfb"):
+            faltan.append("xvfb")
+        if not shutil.which("ffmpeg"):
+            faltan.append("ffmpeg")
+        return faltan
+    chrome = (shutil.which("google-chrome") or shutil.which("chromium")
+              or shutil.which("chromium-browser")
+              or shutil.which("google-chrome-stable"))
+    faltan = _faltan()
+    print("grabacion: faltan al inicio:", faltan if faltan else "ninguna")
+    if faltan:
+        pkgs = ["pulseaudio"]
+        if "xvfb" in faltan:
+            pkgs.append("xvfb")
+        if "ffmpeg" in faltan:
+            pkgs.append("ffmpeg")
+        sh("sudo apt-get update -qq && sudo apt-get install -y -qq "
+           + " ".join(pkgs), 300)
+        if "chrome" in faltan:
+            sh("curl -sL -o /tmp/chrome.deb "
+               "https://dl.google.com/linux/direct/"
+               "google-chrome-stable_current_amd64.deb "
+               "&& sudo apt-get install -y /tmp/chrome.deb", 300)
+        faltan = _faltan()
+        print("grabacion: faltan despues de instalar:",
+              faltan if faltan else "ninguna")
+        if faltan:
+            return None
+        chrome = (shutil.which("google-chrome") or shutil.which("chromium")
+                  or shutil.which("chromium-browser")
+                  or shutil.which("google-chrome-stable"))
+    if not chrome or not shutil.which("Xvfb") or not shutil.which("ffmpeg"):
+        print("grabacion: falta chrome/xvfb/ffmpeg")
+        return None
     # para YouTube, el embed con autoplay arranca solo y sin distracciones
     ver = url
     if "youtube.com/watch" in url and "v=" in url:
         vid = url.split("v=")[1].split("&")[0].split("#")[0]
         ver = "https://www.youtube.com/embed/%s?autoplay=1&mute=0" % vid
     sh("pkill -f 'Xvfb :99' || true", 10)
-    sh("sudo apt-get update -qq && sudo apt-get install -y -qq pulseaudio", 300)
     sh("pulseaudio -D --exit-idle-time=-1 || true", 30)
     sh("pactl load-module module-null-sink sink_name=virt || true", 30)
     sh("pactl set-default-sink virt || true", 30)
