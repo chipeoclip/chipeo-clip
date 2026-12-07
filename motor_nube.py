@@ -327,8 +327,14 @@ def descargar(url, carpeta):
                 resto = ["-f", formato,
                          "--merge-output-format", "mp4",
                          "-o", salida, url]
-                r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra_pasada + args + resto,
-                           timeout=3600)
+                try:
+                    r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra_pasada + args + resto,
+                               timeout=300)
+                except Exception as e:
+                    print("intento", etiqueta, "cliente", cliente or "defecto", "formato",
+                          formato[:30], "se quedo pegado:",
+                          str(e)[:100])
+                    continue
                 for n in os.listdir(carpeta):
                     # Solo vale el archivo final (fuente.mp4): los
                     # pedazos (fuente.f398.mp4) y los .part no cuentan.
