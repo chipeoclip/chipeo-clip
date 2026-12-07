@@ -20,6 +20,12 @@ import sys
 import wave
 
 def correr(cmd, **kw):
+    # vivo=True: no se captura la salida, se ve en vivo en la
+    # ventana (barra de progreso de yt-dlp). Sin el, todo queda
+    # guardado y la pantalla se ve parada aunque este bajando.
+    vivo = kw.pop("vivo", False)
+    if vivo:
+        return subprocess.run(cmd, text=True, **kw)
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 def _cobalt(url, carpeta):
@@ -276,11 +282,14 @@ def _pot(carpeta):
                     print("POT: no se pudo clonar el servidor:",
                           (r.stderr or "")[-200:])
                     return False
-            r = correr(["npm", "ci"], cwd=srv, timeout=600)
+            # En Windows npm/npx son .cmd y no arrancan directo:
+            # hay que llamarlos por cmd /c (si no, WinError 2).
+            _pref = ["cmd", "/c"] if os.name == "nt" else []
+            r = correr(_pref + ["npm", "ci"], cwd=srv, timeout=600)
             if r.returncode != 0:
                 print("POT: npm ci fallo:", (r.stderr or "")[-300:])
                 return False
-            r = correr(["npx", "tsc"], cwd=srv, timeout=300)
+            r = correr(_pref + ["npx", "tsc"], cwd=srv, timeout=300)
             if r.returncode != 0:
                 print("POT: tsc fallo:", (r.stderr or "")[-300:])
                 return False
@@ -483,7 +492,7 @@ def descargar(url, carpeta):
                          "-o", salida, url]
                 try:
                     r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra_pasada + args + resto,
-                               timeout=1800)
+                               timeout=1800, vivo=True)
                 except Exception as e:
                     print("intento", etiqueta, "cliente", cliente or "defecto", "formato",
                           formato[:30], "se quedo pegado:",
