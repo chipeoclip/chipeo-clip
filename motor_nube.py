@@ -367,7 +367,7 @@ def descargar(url, carpeta):
             print("descarga directa fallo:", str(_e)[:200])
     salida = os.path.join(carpeta, "fuente.%(ext)s")
     extra = ["--no-check-certificate"] if os.environ.get("MOTOR_NUBE_SIN_SSL") else []
-    resto = ["-f", "bv*[height<=720]+ba/b[height<=720]/b",
+    resto = ["-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
              "--merge-output-format", "mp4",
              "-o", salida, url]
 def _cookies():
@@ -526,11 +526,11 @@ def descargar(url, carpeta):
     # segundo fuerza audio m4a (el 140 de siempre), el
     # tercero audio webm, el cuarto un solo archivo
     # combinado y el quinto cualquier cosa que sirva.
-    formatos = ("bv*[height<=720]+ba/b[height<=720]/b",
-                "bv*[height<=720]+ba[ext=m4a]/b[height<=720]/b",
-                "bv*[height<=720]+ba[ext=webm]/b[height<=720]/b",
-                "b[height<=720]/b",
-                "bestvideo[height<=720]+bestaudio/best[height<=720]/best")
+    formatos = ("bv*[height<=1080]+ba/b[height<=1080]/b",
+                "bv*[height<=1080]+ba[ext=m4a]/b[height<=1080]/b",
+                "bv*[height<=1080]+ba[ext=webm]/b[height<=1080]/b",
+                "b[height<=1080]/b",
+                "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best")
     # YouTube bloquea la descarga desde servidores (GitHub
     # Actions: «Sign in to confirm you're not a bot»). Ningún
     # cliente solo basta siempre, así que se prueban varios en
@@ -747,7 +747,7 @@ def descargar_tramo(url, trabajo, ini_s, fin_s, i):
         try:
             correr(["yt-dlp", "--no-playlist", "--no-warnings"] + _ssl() + extra +
                    ["--download-sections", sec,
-                    "-f", "bv*[height<=720]+ba/b[height<=720]/b",
+                    "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
                     "--merge-output-format", "mp4",
                     "-o", dest, url], timeout=1500, vivo=True)
         except Exception as e:
@@ -845,21 +845,28 @@ def procesar_tramo(fuente, trabajo, salida_dir, cfg, clips, numero, base):
                 crop_x = None
                 crop_caja = None
                 if formato == "horizontal":
-                    vf = "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720"
+                    vf = "scale=1280:720:flags=lanczos:force_original_aspect_ratio=increase,crop=1280:720"
                 else:
                     caja = crop_x_persona(fuente, ini, fin, trabajo)
                     if caja is None:
-                        vf = ("scale=1080:1920:force_original_aspect_ratio=increase,"
+                        vf = ("scale=1080:1920:flags=lanczos:force_original_aspect_ratio=increase,"
                               "crop=1080:1920")
                     else:
                         x, y, cw, ch, cx_frac = caja
-                        vf = "crop=%d:%d:%d:%d,scale=1080:1920" % (cw, ch, x, y)
+                        vf = "crop=%d:%d:%d:%d,scale=1080:1920:flags=lanczos" % (cw, ch, x, y)
                         crop_x = cx_frac
                         crop_caja = [x, y, cw, ch]
+                # Doble busqueda: rapida hasta 5 s antes del corte y
+                # exacta desde ahi (el corte directo por keyframe
+                # desincroniza el audio en fuentes HLS/live); el
+                # re-muestreo alinea el audio con el video.
+                pre = max(0, ini - 5)
                 correr(["ffmpeg", "-y", "-v", "error",
-                        "-ss", str(ini), "-i", fuente, "-t", str(fin - ini),
+                        "-ss", str(pre), "-i", fuente,
+                        "-ss", str(ini - pre), "-t", str(fin - ini),
                         "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
-                        "-crf", "21", "-c:a", "aac", "-b:a", "160k",
+                        "-crf", "18", "-c:a", "aac", "-b:a", "192k",
+                        "-af", "aresample=async=1:min_hard_comp=0.1",
                         "-movflags", "+faststart", destino], timeout=1200)
                 correr(["ffmpeg", "-y", "-v", "error", "-ss", "1", "-i", destino,
                         "-frames:v", "1", "-q:v", "3",
