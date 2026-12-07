@@ -515,6 +515,32 @@ def descargar(url, carpeta):
     # para no adivinar a ciegas si vuelve a fallar.
     clientes = ("android", "ios", "tv", "web_embedded", "tv_embedded", None)
     extra_sin_cookies = [x for x in extra if x != "--cookies" and (not x.endswith("cookies.txt"))]
+    # NUEVO (PC): probar las cookies del NAVEGADOR instalado
+    # (Brave, Chrome, Edge...). La sesion viva del navegador
+    # suele ser mas valida que el archivo exportado, y YouTube
+    # la acepta aunque el cookies.txt ya este quemado. Se sondea
+    # con --list-formats (rapido) y solo el navegador que
+    # devuelva formatos reales pasa al intento completo.
+    import re as _re2
+    navegador_ok = None
+    for _nav in ("brave", "chrome", "edge", "chromium", "firefox", "opera", "vivaldi"):
+        try:
+            _lf = correr(["yt-dlp", "--no-playlist", "--no-warnings",
+                          "--cookies-from-browser", _nav,
+                          "--list-formats", url], timeout=90)
+            _out = _lf.stdout or ""
+            if _re2.search(r"(?m)^\d+\s+(mp4|webm|m4a|opus)\b", _out):
+                navegador_ok = _nav
+                print("navegador con formatos reales:", _nav)
+                break
+            print("navegador", _nav, "sin formatos reales")
+        except Exception as _e:
+            print("navegador", _nav, "no disponible:", str(_e)[:80])
+    if navegador_ok:
+        ruta, err = intentar(extra_sin_cookies + ["--cookies-from-browser", navegador_ok],
+                            "NAVEGADOR " + navegador_ok.upper())
+        if ruta:
+            return ruta
     ruta, err = intentar(extra, "CON COOKIES")
     if ruta:
         return ruta
