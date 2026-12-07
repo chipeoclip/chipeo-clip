@@ -1,4 +1,10 @@
 name: Motor en la nube ChipeoClip
+
+# Este es el motor que hace que la PAGINA trabaje sola:
+# recibe el link, baja el video, lo analiza por ciclos y corta
+# los clips automaticos. Corre en los servidores de GitHub
+# (gratis en repos publicos), sin la computadora de nadie.
+
 on:
   workflow_dispatch:
     inputs:
@@ -27,6 +33,11 @@ jobs:
         run: |
           pip install -q yt-dlp opencv-python-headless numpy
           curl -sL -o yunet.onnx "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+      - name: Poner las cookies de YouTube (para que no pida verificar que no es un bot)
+        env:
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+        run: |
+          if [ -n "$YT_COOKIES" ]; then printf '%s' "$YT_COOKIES" > cookies.txt; echo "cookies puestas"; else echo "sin cookies (YouTube puede bloquear la descarga)"; fi
       - name: Cortar los clips
         env:
           LINK: ${{ inputs.url }}
