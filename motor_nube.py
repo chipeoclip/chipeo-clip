@@ -232,6 +232,86 @@ def _grabar_prueba(url, carpeta, segundos=60):
         return None
     return out
 
+_POT_PROC = None
+
+def _pot(carpeta):
+    """Servidor de PO token (prueba de origen de YouTube):
+    YouTube ahora pide un token que solo sale de resolver el
+    reto BotGuard en un navegador de verdad; sin el, aunque
+    las cookies sean buenas, solo devuelve las miniaturas
+    (storyboards) y ningun formato de video. Se levanta el
+    servidor bgutil (Node) en el puerto 4416 y se instala el
+    plugin de yt-dlp, que pide el token solo. Todo es
+    best-effort: si algo falla, se sigue sin POT y se anota.
+    Devuelve True si el servidor responde."""
+    global _POT_PROC
+    import shutil, subprocess, time, urllib.request
+    try:
+        node = shutil.which("node") or shutil.which("nodejs")
+        if not node:
+            print("POT: no hay node, se sigue sin POT")
+            return False
+        try:
+            v = subprocess.run([node, "--version"], capture_output=True,
+                               text=True, timeout=15).stdout.strip()
+            print("POT: node", v)
+        except Exception:
+            pass
+        base = os.path.join(carpeta, "bgutil")
+        srv = os.path.join(base, "server")
+        if not os.path.exists(os.path.join(srv, "build", "main.js")):
+            if os.path.exists(base):
+                shutil.rmtree(base, ignore_errors=True)
+            r = correr(["git", "clone", "--single-branch", "--branch",
+                        "1.3.1", "--depth", "1",
+                        "https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git",
+                        base], timeout=180)
+            if r.returncode != 0:
+                print("POT: no se pudo clonar el servidor:",
+                      (r.stderr or "")[-200:])
+                return False
+            r = correr(["npm", "ci"], cwd=srv, timeout=600)
+            if r.returncode != 0:
+                print("POT: npm ci fallo:", (r.stderr or "")[-300:])
+                return False
+            r = correr(["npx", "tsc"], cwd=srv, timeout=300)
+            if r.returncode != 0:
+                print("POT: tsc fallo:", (r.stderr or "")[-300:])
+                return False
+        try:
+            r = correr([sys.executable, "-m", "pip", "install", "-q",
+                        "bgutil-ytdlp-pot-provider"], timeout=240)
+            print("POT: plugin pip rc=", r.returncode)
+            r2 = correr([sys.executable, "-m", "pip", "show",
+                         "bgutil-ytdlp-pot-provider"], timeout=60)
+            for ln in (r2.stdout or "").splitlines():
+                if ln.startswith("Version:"):
+                    print("POT: plugin", ln.strip())
+        except Exception as e:
+            print("POT: no se pudo instalar el plugin:", str(e)[:150])
+            return False
+        log = open(os.path.join(carpeta, "pot.log"), "wb")
+        _POT_PROC = subprocess.Popen(
+            [node, "build/main.js", "--port", "4416"], cwd=srv,
+            stdout=log, stderr=subprocess.STDOUT)
+        for _ in range(30):
+            time.sleep(2)
+            try:
+                with urllib.request.urlopen(
+                        "http://127.0.0.1:4416/ping", timeout=5) as resp:
+                    print("POT: servidor arriba:", resp.read()[:80])
+                    return True
+            except Exception:
+                if _POT_PROC.poll() is not None:
+                    print("POT: el servidor se murio al arrancar")
+                    return False
+                continue
+        print("POT: el servidor no respondio a tiempo")
+        return False
+    except Exception as e:
+        print("POT: fallo general:", str(e)[:200])
+        return False
+
 def descargar(url, carpeta):
     # Un archivo de video directo (.mp4, .webm...) se baja tal cual,
     # sin yt-dlp: a un enlace directo yt-dlp le manda las cookies de
@@ -366,6 +446,8 @@ def descargar(url, carpeta):
     if d:
         os.environ["PATH"] = os.path.dirname(d) + os.pathsep + os.environ.get("PATH", "")
         print("deno listo:", d)
+    pot = _pot(carpeta)
+    print("POT activo:", pot)
     # Se intenta en dos pasadas: primero CON las cookies de
     # la sesión y después SIN ellas (solo deno). En la #9 se
     # vio que con las cookies YouTube solo devolvía las
