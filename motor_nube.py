@@ -65,9 +65,18 @@ def descargar(url, carpeta):
     if cookies:
         extra = extra + ["--cookies", cookies]
         print("usando cookies de YouTube:", cookies)
-    resto = ["-f", "bv*[height<=720]+ba/b[height<=720]/b",
-             "--merge-output-format", "mp4",
-             "-o", salida, url]
+    # Formatos en fila: el primero es el de siempre; los
+    # demás son respaldos porque YouTube a veces sirve el
+    # audio en un codec nuevo (iamf Opus) que yt-dlp no
+    # reconoce y entonces «bv+ba» no encuentra nada. El
+    # segundo fuerza audio m4a (el 140 de siempre), el
+    # tercero audio webm, el cuarto un solo archivo
+    # combinado y el quinto cualquier cosa que sirva.
+    formatos = ("bv*[height<=720]+ba/b[height<=720]/b",
+                "bv*[height<=720]+ba[ext=m4a]/b[height<=720]/b",
+                "bv*[height<=720]+ba[ext=webm]/b[height<=720]/b",
+                "b[height<=720]/b",
+                "bestvideo[height<=720]+bestaudio/best[height<=720]/best")
     # YouTube bloquea la descarga desde servidores (GitHub
     # Actions: «Sign in to confirm you're not a bot»). Ningún
     # cliente solo basta siempre, así que se prueban varios en
@@ -79,15 +88,23 @@ def descargar(url, carpeta):
     for cliente in clientes:
         args = (["--extractor-args", "youtube:player_client=" + cliente]
                 if cliente else [])
-        r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra + args + resto,
-                   timeout=3600)
-        for n in os.listdir(carpeta):
-            if n.startswith("fuente."):
-                print("descarga OK con cliente:", cliente or "defecto")
-                return os.path.join(carpeta, n)
-        ultimo_err = (r.stderr or "")[-400:]
-        print("intento cliente", cliente or "defecto", "fallo:",
-              ultimo_err[-200:].replace("\n", " "))
+        for formato in formatos:
+            resto = ["-f", formato,
+                     "--merge-output-format", "mp4",
+                     "-o", salida, url]
+            r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra + args + resto,
+                       timeout=3600)
+            for n in os.listdir(carpeta):
+                # Solo vale el archivo final (fuente.mp4): los
+                # pedazos (fuente.f398.mp4) y los .part no cuentan.
+                if n.startswith("fuente.") and n.count(".") == 1 and not n.endswith(".part"):
+                    print("descarga OK con cliente:", cliente or "defecto",
+                          "formato:", formato)
+                    return os.path.join(carpeta, n)
+            ultimo_err = (r.stderr or "")[-400:]
+            print("intento cliente", cliente or "defecto", "formato",
+                  formato[:30], "fallo:",
+                  ultimo_err[-200:].replace("\n", " "))
     raise RuntimeError("yt-dlp no descargo: " + ultimo_err)
 
 def energia_por_segundo(fuente, carpeta):
