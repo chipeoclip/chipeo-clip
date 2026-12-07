@@ -761,8 +761,8 @@ def descargar_tramo(url, trabajo, ini_s, fin_s, i):
         print("tramo %d: sin archivo" % i)
     return None
 
-def guardar_resultado(salida_dir, url, clips, dur_total):
-    resultado = {"ok": True, "url": url,
+def guardar_resultado(salida_dir, url, clips, dur_total, terminado=False):
+    resultado = {"ok": True, "url": url, "terminado": terminado,
                  "duracion_total": int(dur_total) if dur_total else 0,
                  "clips": clips}
     with open(os.path.join(salida_dir, "resultado.json"), "w",
@@ -902,7 +902,7 @@ def main_live(url, cfg, salida_dir, trabajo):
             chunk = descargar_tramo(url, trabajo, ini_s, int(dur), i)
             if chunk:
                 numero, _ = procesar_tramo(chunk, trabajo, salida_dir, cfg, clips, numero, ini_s)
-                guardar_resultado(salida_dir, url, clips, dur)
+                guardar_resultado(salida_dir, url, clips, dur, True)
                 subir_a_github(salida_dir, job, subidos)
                 try:
                     os.remove(chunk)
@@ -915,7 +915,7 @@ def main_live(url, cfg, salida_dir, trabajo):
             reintentos += 1
             if reintentos >= 5:
                 print("sin mas tramos, cerrando con %d clips" % len(clips))
-                guardar_resultado(salida_dir, url, clips, fin_s)
+                guardar_resultado(salida_dir, url, clips, fin_s, True)
                 return
             print("tramo %d aun no listo, esperando 120s..." % i)
             time.sleep(120)
@@ -993,7 +993,7 @@ def main():
     fuente = descargar(url, trabajo)
     clips = []
     numero, dur_total = procesar_tramo(fuente, trabajo, salida_dir, cfg, clips, 0, 0)
-    guardar_resultado(salida_dir, url, clips, dur_total)
+    guardar_resultado(salida_dir, url, clips, dur_total, True)
     print("LISTO: %d clips" % len(clips))
 
 if __name__ == "__main__":

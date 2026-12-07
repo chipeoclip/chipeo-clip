@@ -4746,7 +4746,7 @@ var REGISTRO_URL = "";
      dueño. Cuando está puesta, los links de YouTube/Kick/Twitch se
      mandan a la nube (GitHub Actions) y los clips AUTOMÁTICOS
      salen solos en la galería, sin la PC de nadie. */
-  var MOTOR_NUBE='';
+  var MOTOR_NUBE='https://chipeo-motor.micharelventura.workers.dev/';
   var clipsServidor=0, clipsServVistos={}, pollMotorT=null;
   function cfgMotor(){
     var c=leerCfg();
@@ -4791,11 +4791,23 @@ var REGISTRO_URL = "";
     persistirGaleria();
   }
   var nubePollT=null;
-  function arrancarNube(url){
+  /* destino: 'nube' = el motor en GitHub (gratis, sin tu PC;
+     NO sirve para YouTube, que lo bloquea) o 'pc' = tu PC
+     (hay que tenerla prendida y el vigilante corriendo; es
+     la que sí baja YouTube). El sondeo sigue mientras el
+     resultado diga terminado=false (live en curso) y para
+     cuando el motor marca terminado=true. */
+  function arrancarNube(url, destino){
+    destino=destino||'nube';
     var cfg=cfgMotor();
-    estado('☁️ Mandé el link al MOTOR EN LA NUBE: está bajando el video y cortando los clips automáticos con tus ajustes. Van a salir SOLOS aquí en la galería (puede tardar unos minutos según lo largo que sea el video). No tienes que hacer más nada.');
-    scanEstado('Motor en la nube: trabajando…');
-    fetch(MOTOR_NUBE, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ url:url, cfg:cfg }) })
+    if(destino==='pc'){
+      estado('💻 Mandé el link a TU PC: si está prendida y el vigilante corriendo, baja el video y corta los clips automáticos con tus ajustes. Van a salir SOLOS aquí en la galería. Si la PC está apagada, el pedido queda en cola hasta que la prendas.');
+      scanEstado('Motor en tu PC: esperando…');
+    } else {
+      estado('☁️ Mandé el link al MOTOR EN LA NUBE: está bajando el video y cortando los clips automáticos con tus ajustes. Van a salir SOLOS aquí en la galería (puede tardar unos minutos según lo largo que sea el video). No tienes que hacer más nada.');
+      scanEstado('Motor en la nube: trabajando…');
+    }
+    fetch(MOTOR_NUBE, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ url:url, cfg:cfg, destino:destino }) })
     .then(function(r){ return r.json(); })
     .then(function(j){
       if(!j.ok) throw new Error(j.error||'error');
@@ -4806,6 +4818,7 @@ var REGISTRO_URL = "";
         fetch('https://api.github.com/repos/chipeoclip/chipeo-clip/releases/tags/nube-'+job)
         .then(function(r){ if(!r.ok) throw new Error('aun no'); return r.json(); })
         .then(function(rel){
+          intentos=0;
           var assets={};
           (rel.assets||[]).forEach(function(a){ assets[a.name]=a.browser_download_url; });
           function pintar(res){
@@ -4814,27 +4827,33 @@ var REGISTRO_URL = "";
             total.forEach(function(cl){
               crearTarjetaNube({ id:'nube-'+job+'-'+cl.archivo, titulo:'Clip automático · '+cl.rango, dur:cl.duracion, rango:cl.rango, punt:cl.punt, categoria:cl.categoria||'general', mp4:assets[cl.archivo]||'', foto:assets[cl.foto]||'', archivo:cl.archivo });
             });
-            clearInterval(nubePollT); nubePollT=null;
-            estado('✅ El motor en la nube terminó: '+total.length+' clips automáticos en la galería, listos para ver y bajar. Y no se borran.');
-            scanEstado('Motor en la nube: terminado · '+total.length+' clips.');
+            if(res && res.terminado){
+              clearInterval(nubePollT); nubePollT=null;
+              estado('✅ El motor terminó: '+total.length+' clips automáticos en la galería, listos para ver y bajar. Y no se borran.');
+              scanEstado('Motor: terminado · '+total.length+' clips.');
+            } else {
+              scanEstado('Motor: trabajando… '+total.length+' clips hasta ahora.');
+            }
           }
           var resUrl=assets['resultado.json'];
           if(resUrl){
-            fetch(resUrl).then(function(r){ return r.json(); }).then(pintar).catch(function(){ pintar(null); });
-          } else { pintar(null); }
+            fetch(resUrl).then(function(r){ return r.json(); }).then(pintar).catch(function(){ scanEstado('Motor: trabajando… esperando el primer resultado'); });
+          } else {
+            scanEstado('Motor: trabajando… esperando el primer resultado');
+          }
         })
         .catch(function(){
-          scanEstado('Motor en la nube: trabajando… ('+fmt(intentos*20)+' esperando)');
+          scanEstado('Motor: trabajando… ('+fmt(intentos*20)+' esperando)');
           if(intentos>=90){
             clearInterval(nubePollT); nubePollT=null;
-            estado('⏳ El motor en la nube está tardando más de lo normal con ese video. Deja la página abierta o vuelve en un rato: los clips salen en la galería cuando estén.');
+            estado('⏳ El motor está tardando más de lo normal con ese video. Deja la página abierta o vuelve en un rato: los clips salen en la galería cuando estén.');
           }
         });
       }, 20000);
     })
     .catch(function(e){
-      estado('⚠️ El motor en la nube no respondió. El pedido quedó anotado con tus ajustes; inténtalo de nuevo en un momento.');
-      scanEstado('Motor en la nube: sin respuesta.');
+      estado('⚠️ El motor no respondió. El pedido quedó anotado con tus ajustes; inténtalo de nuevo en un momento.');
+      scanEstado('Motor: sin respuesta.');
     });
   }
   function embedYoutube(url){
@@ -5048,6 +5067,7 @@ var REGISTRO_URL = "";
     if(/(youtube\.com|youtu\.be)/i.test(url)){
       embedYoutube(url);
       procesarYoutube();
+      if(MOTOR_NUBE) arrancarNube(url, 'pc');
       return;
     }
     estado('Ese link es de una plataforma que no se deja ver dentro de la página. Pega un link de YouTube o de Kick, un link directo de video (mp4 o m3u8) o sube el archivo aquí abajo.');
@@ -5075,6 +5095,7 @@ var REGISTRO_URL = "";
   function arrancarKick(slug, vodId){
     resetKick();
     if(vodId){
+      if(MOTOR_NUBE){ arrancarNube((el('vc-link').value||'').trim(), 'nube'); return; }
       estado('Ese link es un video GRABADO de Kick: Kick no deja que ninguna página lea sus grabados (lo verifiqué hoy en todas sus rutas oficiales). Si ese canal está EN VIVO ahora, pega el link del canal (kick.com/'+slug+') y sí lo proceso aquí mismo. Y el grabado, si lo subes como archivo aquí abajo, lo corto aquí igual.');
       scanEstado('Kick grabado: la página no lo puede leer.');
       return;
