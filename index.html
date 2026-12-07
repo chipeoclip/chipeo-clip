@@ -2741,15 +2741,21 @@ var REGISTRO_URL = "";
   //   anotado en la ficha). Con link de YouTube la web no puede bajar
   //   ese video: la tarjeta lo dice en una línea y el botón
   //   lo repite al tocarlo, sin fingir una descarga.
-  // · Enviar a mi teléfono: abre el compartir del teléfono
-  //   (navigator.share) con los datos del clip; sin esa
-  //   función, copia los datos y lo dice claro.
+  // · Enviar a mi teléfono: en el teléfono abre el compartir
+  //   (navigator.share) con los datos del clip; en la computadora
+  //   el compartir de Windows no tiene tu teléfono, así que se
+  //   manda directo por WhatsApp a TU número (809-257-6616), que
+  //   sí te llega al teléfono.
   // · WhatsApp: abre el compartir de WhatsApp (wa.me) con el
   //   enlace y los datos del clip listos para enviar.
   function textoClipParaCompartir(c){
     var txt = '🎬 ' + (c.titulo || 'Clip de ChipeoClip');
     if (c.motivo) txt += '\nMotivo de la IA: ' + c.motivo;
-    if (c.parsed && c.parsed.kind === 'yt') txt += '\nVideo: https://www.youtube.com/watch?v=' + c.parsed.id;
+    if (c.parsed && c.parsed.kind === 'yt'){
+      var t0 = (c.parsed.t0!=null?c.parsed.t0:0), t1 = (c.parsed.t1!=null?c.parsed.t1:0);
+      txt += '\nVideo: https://www.youtube.com/watch?v=' + c.parsed.id + '&t=' + Math.floor(t0) + 's';
+      if (t1>t0) txt += '\nTramo: ' + fmt(t0) + '–' + fmt(t1);
+    }
     if (c.parsed && c.parsed.kind === 'file') txt += '\nVideo: ' + c.parsed.url;
     return txt;
   }
@@ -2804,6 +2810,18 @@ var REGISTRO_URL = "";
   function enviarClip(c){
     if (!c) return;
     var txt = textoClipParaCompartir(c);
+    /* 1.52: en la COMPUTADORA el compartir de Windows NO tiene tu
+       teléfono (por eso salía ese panel con TikTok, Discord y
+       Outlook y nada te llegaba). Ahí se manda directo por
+       WhatsApp a TU número, que sí te llega al teléfono. En el
+       teléfono sí se abre el compartir normal, donde sale WhatsApp. */
+    var esMovil = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    if (!esMovil) {
+      var num = (NUMERO_WHATSAPP_SOPORTE || '').replace(/\D/g, '');
+      window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(txt), '_blank');
+      showToast('Te lo mandé por WhatsApp a tu número (809-257-6616): te llega al teléfono.', 4200);
+      return;
+    }
     if (navigator.share) {
       navigator.share({ title: 'ChipeoClip', text: txt }).catch(function(err){
         if (err && err.name === 'AbortError') return; // él mismo cerró el panel
