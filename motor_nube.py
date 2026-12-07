@@ -22,6 +22,39 @@ import wave
 def correr(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
+def _cobalt(url, carpeta):
+    """Plan B para bajar el video: cobalt (un servicio público
+    que lo baja en sus servidores y te da el archivo). Si
+    YouTube no le da nada a yt-dlp desde GitHub, cobalt puede
+    que sí, porque la descarga la hace él, no el runner.
+    Devuelve la ruta del archivo o None."""
+    import json as _json
+    import urllib.request
+    for base in ("https://co.evolved.ws/",):
+        try:
+            datos = _json.dumps({"url": url, "videoQuality": "720",
+                                 "downloadMode": "auto",
+                                 "filenameStyle": "basic"}).encode()
+            req = urllib.request.Request(base, data=datos, headers={
+                "Accept": "application/json",
+                "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                d = _json.loads(r.read().decode())
+            link = d.get("url")
+            if d.get("status") in ("tunnel", "redirect") and link:
+                print("cobalt OK:", d.get("status"))
+                out = os.path.join(carpeta, "fuente.mp4")
+                urllib.request.urlretrieve(link, out)
+                if os.path.exists(out) and os.path.getsize(out) > 0:
+                    return out
+                print("cobalt: el archivo llego vacio")
+            else:
+                print("cobalt", base, "dio:", d.get("status"),
+                      str(d.get("text", ""))[:200])
+        except Exception as e:
+            print("cobalt fallo:", base, str(e)[:200])
+    return None
+
 def descargar(url, carpeta):
     salida = os.path.join(carpeta, "fuente.%(ext)s")
     extra = ["--no-check-certificate"] if os.environ.get("MOTOR_NUBE_SIN_SSL") else []
@@ -160,6 +193,9 @@ def descargar(url, carpeta):
     if ruta:
         return ruta
     ruta, err2 = intentar(extra_sin_cookies, "SIN COOKIES")
+    if ruta:
+        return ruta
+    ruta = _cobalt(url, carpeta)
     if ruta:
         return ruta
     raise RuntimeError("yt-dlp no descargo: " + (err2 or err))
