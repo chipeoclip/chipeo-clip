@@ -28,21 +28,51 @@ def descargar(url, carpeta):
     resto = ["-f", "bv*[height<=720]+ba/b[height<=720]/b",
              "--merge-output-format", "mp4",
              "-o", salida, url]
-    # YouTube a veces bloquea la descarga web desde servidores
-    # (GitHub Actions: «Sign in to confirm you're not a bot» y
-    # la corrida muere en segundos). Probar primero con el
-    # cliente Android, que no pide esa verificación; si falla,
-    # con el cliente web, y por último sin cliente forzado.
-    r = None
-    for args in (["--extractor-args", "youtube:player_client=android"],
-                 ["--extractor-args", "youtube:player_client=web"],
-                 []):
+def _con_impersonate():
+    """¿Se puede fingir ser Chrome real (curl_cffi)? Eso burla
+    el bloqueo de YouTube a servidores. Si falta, instalarlo."""
+    try:
+        import curl_cffi  # noqa: F401
+        return True
+    except Exception:
+        pass
+    try:
+        r = correr([sys.executable, "-m", "pip", "install", "-q", "curl_cffi"],
+                   timeout=300)
+        import curl_cffi  # noqa: F401
+        return r.returncode == 0
+    except Exception:
+        return False
+
+def descargar(url, carpeta):
+    salida = os.path.join(carpeta, "fuente.%(ext)s")
+    extra = ["--no-check-certificate"] if os.environ.get("MOTOR_NUBE_SIN_SSL") else []
+    if _con_impersonate():
+        extra = extra + ["--impersonate", "chrome"]
+    resto = ["-f", "bv*[height<=720]+ba/b[height<=720]/b",
+             "--merge-output-format", "mp4",
+             "-o", salida, url]
+    # YouTube bloquea la descarga desde servidores (GitHub
+    # Actions: «Sign in to confirm you're not a bot»). Ningún
+    # cliente solo basta siempre, así que se prueban varios en
+    # fila (Android, iOS, TV, web embebido, TV embebido y el
+    # de defecto) y se anota qué dio cada uno en el registro,
+    # para no adivinar a ciegas si vuelve a fallar.
+    clientes = ("android", "ios", "tv", "web_embedded", "tv_embedded", None)
+    ultimo_err = ""
+    for cliente in clientes:
+        args = (["--extractor-args", "youtube:player_client=" + cliente]
+                if cliente else [])
         r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra + args + resto,
                    timeout=3600)
         for n in os.listdir(carpeta):
             if n.startswith("fuente."):
+                print("descarga OK con cliente:", cliente or "defecto")
                 return os.path.join(carpeta, n)
-    raise RuntimeError("yt-dlp no descargo: " + ((r.stderr or "")[-400:] if r else ""))
+        ultimo_err = (r.stderr or "")[-400:]
+        print("intento cliente", cliente or "defecto", "fallo:",
+              ultimo_err[-200:].replace("\n", " "))
+    raise RuntimeError("yt-dlp no descargo: " + ultimo_err)
 
 def energia_por_segundo(fuente, carpeta):
     wavp = os.path.join(carpeta, "audio.wav")
