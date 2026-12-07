@@ -122,15 +122,61 @@ def _grabar_prueba(url, carpeta, segundos=60):
     subprocess.Popen("Xvfb :99 -screen 0 1280x720x24", shell=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(2)
+    def _cdp_revisar():
+        """Pregunta al navegador si el video existe y si suena; si esta
+        en pausa, le da play. Imprime lo que ve."""
+        try:
+            import sys as _sys
+            import json as _json
+            import urllib.request
+            subprocess.run([_sys.executable, "-m", "pip", "install", "-q",
+                            "websocket-client"], capture_output=True,
+                           timeout=120)
+            import websocket
+            with urllib.request.urlopen(
+                    "http://localhost:9222/json", timeout=15) as r:
+                paginas = _json.loads(r.read().decode())
+            pag = None
+            for p in paginas:
+                if p.get("type") == "page" and "youtube" in p.get("url", ""):
+                    pag = p
+                    break
+            if not pag:
+                print("grabacion: CDP no ve la pagina de YouTube")
+                return
+            ws = websocket.create_connection(
+                pag["webSocketDebuggerUrl"], timeout=15)
+            expr = ("(function(){var v=document.querySelector('video');"
+                    "if(!v) return 'sin video en la pagina: ' + "
+                    "document.title + ' | ' + "
+                    "document.body.innerText.slice(0,120);"
+                    "var r={paused:v.paused,t:v.currentTime,"
+                    "dur:v.duration,w:v.videoWidth};"
+                    "if(v.paused){v.play(); r.play=true;}"
+                    "return JSON.stringify(r);})()")
+            ws.send(_json.dumps({"id": 1, "method": "Runtime.evaluate",
+                                 "params": {"expression": expr,
+                                            "returnByValue": True}}))
+            resp = _json.loads(ws.recv())
+            ws.close()
+            print("grabacion: CDP dice:",
+                  str(resp.get("result", {}).get("result", {})
+                      .get("value", "?"))[:300])
+        except Exception as e:
+            print("grabacion: CDP no pudo revisar:", str(e)[:200])
     env = dict(os.environ, DISPLAY=":99")
     nav = subprocess.Popen([chrome, "--no-sandbox", "--disable-dev-shm-usage",
         "--no-first-run", "--no-default-browser-check",
         "--disable-popup-blocking",
         "--user-data-dir=/tmp/chrome-perfil",
         "--autoplay-policy=no-user-gesture-required",
+        "--remote-debugging-port=9222",
         "--window-size=1280,720", "--kiosk", ver],
         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(12)
+    time.sleep(20)
+    rc, sal = sh("pactl list sink-inputs short", 30)
+    print("grabacion: entradas de audio:", sal.strip()[:200] or "ninguna")
+    _cdp_revisar()
     out = os.path.join(carpeta, "fuente.mp4")
     sh("DISPLAY=:99 ffmpeg -y -f x11grab -video_size 1280x720 -framerate 30 "
        "-i :99 -f pulse -i virt.monitor -t %d -c:v libx264 -preset veryfast "
@@ -160,6 +206,22 @@ def _grabar_prueba(url, carpeta, segundos=60):
     print("grabacion: volumen medio=", vol, "dB")
     if vol < -60:
         print("grabacion: sin audio de verdad (silencio)")
+        return None
+    # la pantalla se mueve o quedo congelada?
+    import hashlib
+    f1 = os.path.join(carpeta, "cuadro-a.jpg")
+    f2 = os.path.join(carpeta, "cuadro-b.jpg")
+    sh("ffmpeg -y -v error -ss 5 -i %s -frames:v 1 %s" % (out, f1), 60)
+    sh("ffmpeg -y -v error -ss 55 -i %s -frames:v 1 %s" % (out, f2), 60)
+    def _md5(p):
+        try:
+            return hashlib.md5(open(p, "rb").read()).hexdigest()
+        except Exception:
+            return ""
+    estatica = bool(_md5(f1)) and _md5(f1) == _md5(f2)
+    print("grabacion: pantalla estatica:", "SI" if estatica else "NO")
+    if estatica:
+        print("grabacion: la pantalla no se movio (dialogo o video en pausa)")
         return None
     return out
 
