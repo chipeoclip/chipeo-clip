@@ -100,15 +100,42 @@ def descargar(url, carpeta):
     if d:
         os.environ["PATH"] = os.path.dirname(d) + os.pathsep + os.environ.get("PATH", "")
         print("deno listo:", d)
-    # Lista de formatos que YouTube sirve aquí (con las
-    # cookies): si vuelve a fallar, el registro muestra
-    # exactamente qué había disponible.
-    try:
-        lf = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra +
-                    ["--list-formats", url], timeout=180)
-        print("FORMATOS:\n" + ((lf.stdout or "")[:2500]))
-    except Exception as e:
-        print("no se pudo listar formatos:", e)
+    # Se intenta en dos pasadas: primero CON las cookies de
+    # la sesión y después SIN ellas (solo deno). En la #9 se
+    # vio que con las cookies YouTube solo devolvía las
+    # miniaturas de la historia (storyboards), cero formatos
+    # de video/audio; puede que la sesión sea el problema y
+    # que anónimo con deno sí sirva. Cada pasada lista los
+    # formatos en el registro para ver qué dio YouTube.
+    def intentar(extra_pasada, etiqueta):
+        try:
+            lf = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra_pasada +
+                        ["--list-formats", url], timeout=180)
+            print("FORMATOS " + etiqueta + ":\n" + ((lf.stdout or "")[:2500]))
+        except Exception as e:
+            print("no se pudo listar formatos " + etiqueta + ":", e)
+        ultimo = ""
+        for cliente in clientes:
+            args = (["--extractor-args", "youtube:player_client=" + cliente]
+                    if cliente else [])
+            for formato in formatos:
+                resto = ["-f", formato,
+                         "--merge-output-format", "mp4",
+                         "-o", salida, url]
+                r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra_pasada + args + resto,
+                           timeout=3600)
+                for n in os.listdir(carpeta):
+                    # Solo vale el archivo final (fuente.mp4): los
+                    # pedazos (fuente.f398.mp4) y los .part no cuentan.
+                    if n.startswith("fuente.") and n.count(".") == 1 and not n.endswith(".part"):
+                        print("descarga OK", etiqueta, "con cliente:", cliente or "defecto",
+                              "formato:", formato)
+                        return os.path.join(carpeta, n), ""
+                ultimo = (r.stderr or "")[-400:]
+                print("intento", etiqueta, "cliente", cliente or "defecto", "formato",
+                      formato[:30], "fallo:",
+                      ultimo[-200:].replace("\n", " "))
+        return None, ultimo
     # Formatos en fila: el primero es el de siempre; los
     # demás son respaldos porque YouTube a veces sirve el
     # audio en un codec nuevo (iamf Opus) que yt-dlp no
@@ -128,28 +155,14 @@ def descargar(url, carpeta):
     # de defecto) y se anota qué dio cada uno en el registro,
     # para no adivinar a ciegas si vuelve a fallar.
     clientes = ("android", "ios", "tv", "web_embedded", "tv_embedded", None)
-    ultimo_err = ""
-    for cliente in clientes:
-        args = (["--extractor-args", "youtube:player_client=" + cliente]
-                if cliente else [])
-        for formato in formatos:
-            resto = ["-f", formato,
-                     "--merge-output-format", "mp4",
-                     "-o", salida, url]
-            r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra + args + resto,
-                       timeout=3600)
-            for n in os.listdir(carpeta):
-                # Solo vale el archivo final (fuente.mp4): los
-                # pedazos (fuente.f398.mp4) y los .part no cuentan.
-                if n.startswith("fuente.") and n.count(".") == 1 and not n.endswith(".part"):
-                    print("descarga OK con cliente:", cliente or "defecto",
-                          "formato:", formato)
-                    return os.path.join(carpeta, n)
-            ultimo_err = (r.stderr or "")[-400:]
-            print("intento cliente", cliente or "defecto", "formato",
-                  formato[:30], "fallo:",
-                  ultimo_err[-200:].replace("\n", " "))
-    raise RuntimeError("yt-dlp no descargo: " + ultimo_err)
+    extra_sin_cookies = [x for x in extra if x != "--cookies" and (not x.endswith("cookies.txt"))]
+    ruta, err = intentar(extra, "CON COOKIES")
+    if ruta:
+        return ruta
+    ruta, err2 = intentar(extra_sin_cookies, "SIN COOKIES")
+    if ruta:
+        return ruta
+    raise RuntimeError("yt-dlp no descargo: " + (err2 or err))
 
 def energia_por_segundo(fuente, carpeta):
     wavp = os.path.join(carpeta, "audio.wav")
