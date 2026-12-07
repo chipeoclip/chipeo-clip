@@ -138,11 +138,11 @@ def _grabar_prueba(url, carpeta, segundos=60):
                 paginas = _json.loads(r.read().decode())
             pag = None
             for p in paginas:
-                if p.get("type") == "page" and "youtube" in p.get("url", ""):
+                if p.get("type") == "page" and p.get("url", "").startswith("http"):
                     pag = p
                     break
             if not pag:
-                print("grabacion: CDP no ve la pagina de YouTube")
+                print("grabacion: CDP no ve la pagina del video")
                 return
             ws = websocket.create_connection(
                 pag["webSocketDebuggerUrl"], timeout=15)
@@ -233,6 +233,34 @@ def _grabar_prueba(url, carpeta, segundos=60):
     return out
 
 def descargar(url, carpeta):
+    # Un archivo de video directo (.mp4, .webm...) se baja tal cual,
+    # sin yt-dlp: a un enlace directo yt-dlp le manda las cookies de
+    # YouTube y Google lo rechaza con 403, y ademas no hace falta.
+    import re as _re
+    _m = _re.search(r"\.(mp4|webm|mov|mkv)(\?|#|$)", url, _re.I)
+    if _m:
+        try:
+            import urllib.request
+            _ext = _m.group(1).lower()
+            _dest = os.path.join(carpeta, "fuente." + _ext)
+            _req = urllib.request.Request(url, headers={
+                "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                               "AppleWebKit/537.36 (KHTML, like Gecko) "
+                               "Chrome/120.0 Safari/537.36")})
+            with urllib.request.urlopen(_req, timeout=120) as _r, \
+                    open(_dest, "wb") as _f:
+                while True:
+                    _trozo = _r.read(1024 * 1024)
+                    if not _trozo:
+                        break
+                    _f.write(_trozo)
+            if os.path.getsize(_dest) > 100000:
+                print("descarga directa OK:", _dest,
+                      os.path.getsize(_dest), "bytes")
+                return _dest
+            print("descarga directa salio chica, se sigue con yt-dlp")
+        except Exception as _e:
+            print("descarga directa fallo:", str(_e)[:200])
     salida = os.path.join(carpeta, "fuente.%(ext)s")
     extra = ["--no-check-certificate"] if os.environ.get("MOTOR_NUBE_SIN_SSL") else []
     resto = ["-f", "bv*[height<=720]+ba/b[height<=720]/b",
@@ -298,6 +326,34 @@ def _deno():
         return None
 
 def descargar(url, carpeta):
+    # Un archivo de video directo (.mp4, .webm...) se baja tal cual,
+    # sin yt-dlp: a un enlace directo yt-dlp le manda las cookies de
+    # YouTube y Google lo rechaza con 403, y ademas no hace falta.
+    import re as _re
+    _m = _re.search(r"\.(mp4|webm|mov|mkv)(\?|#|$)", url, _re.I)
+    if _m:
+        try:
+            import urllib.request
+            _ext = _m.group(1).lower()
+            _dest = os.path.join(carpeta, "fuente." + _ext)
+            _req = urllib.request.Request(url, headers={
+                "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                               "AppleWebKit/537.36 (KHTML, like Gecko) "
+                               "Chrome/120.0 Safari/537.36")})
+            with urllib.request.urlopen(_req, timeout=120) as _r, \
+                    open(_dest, "wb") as _f:
+                while True:
+                    _trozo = _r.read(1024 * 1024)
+                    if not _trozo:
+                        break
+                    _f.write(_trozo)
+            if os.path.getsize(_dest) > 100000:
+                print("descarga directa OK:", _dest,
+                      os.path.getsize(_dest), "bytes")
+                return _dest
+            print("descarga directa salio chica, se sigue con yt-dlp")
+        except Exception as _e:
+            print("descarga directa fallo:", str(_e)[:200])
     salida = os.path.join(carpeta, "fuente.%(ext)s")
     extra = ["--no-check-certificate"] if os.environ.get("MOTOR_NUBE_SIN_SSL") else []
     if _con_impersonate():
