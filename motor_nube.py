@@ -55,6 +55,69 @@ def _cobalt(url, carpeta):
             print("cobalt fallo:", base, str(e)[:200])
     return None
 
+def _grabar_prueba(url, carpeta, segundos=60):
+    """Plan C: grabar el video mientras suena en el navegador del
+    servidor, por si YouTube deja VERLO aunque no deje BAJARLO.
+    Abre el video en Chrome (pantalla virtual + audio virtual) y
+    lo graba con ffmpeg, 60 s de prueba. Devuelve la ruta del
+    archivo si tiene video Y audio, o None."""
+    import shutil, subprocess, time
+    chrome = (shutil.which("google-chrome") or shutil.which("chromium")
+              or shutil.which("chromium-browser")
+              or shutil.which("google-chrome-stable"))
+    if not chrome or not shutil.which("Xvfb") or not shutil.which("ffmpeg"):
+        print("grabacion: falta chrome/xvfb/ffmpeg")
+        return None
+    def sh(cmd, timeout=120):
+        try:
+            r = subprocess.run(cmd, shell=True, capture_output=True,
+                               text=True, timeout=timeout)
+            return r.returncode, (r.stdout + r.stderr)[-300:]
+        except Exception as e:
+            return -1, str(e)[:200]
+    # para YouTube, el embed con autoplay arranca solo y sin distracciones
+    ver = url
+    if "youtube.com/watch" in url and "v=" in url:
+        vid = url.split("v=")[1].split("&")[0].split("#")[0]
+        ver = "https://www.youtube.com/embed/%s?autoplay=1&mute=0" % vid
+    sh("pkill -f 'Xvfb :99' || true", 10)
+    sh("sudo apt-get update -qq && sudo apt-get install -y -qq pulseaudio", 300)
+    sh("pulseaudio -D --exit-idle-time=-1 || true", 30)
+    sh("pactl load-module module-null-sink sink_name=virt || true", 30)
+    sh("pactl set-default-sink virt || true", 30)
+    subprocess.Popen("Xvfb :99 -screen 0 1280x720x24", shell=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2)
+    env = dict(os.environ, DISPLAY=":99")
+    nav = subprocess.Popen([chrome, "--no-sandbox", "--disable-dev-shm-usage",
+        "--autoplay-policy=no-user-gesture-required",
+        "--window-size=1280,720", "--kiosk", ver],
+        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(12)
+    out = os.path.join(carpeta, "fuente.mp4")
+    sh("DISPLAY=:99 ffmpeg -y -f x11grab -video_size 1280x720 -framerate 30 "
+       "-i :99 -f pulse -i virt.monitor -t %d -c:v libx264 -preset veryfast "
+       "-crf 23 -c:a aac -b:a 128k %s" % (segundos, out),
+       timeout=segundos + 90)
+    try:
+        nav.terminate()
+    except Exception:
+        pass
+    sh("pkill -f 'Xvfb :99' || true; pkill pulseaudio || true", 30)
+    if not os.path.exists(out) or os.path.getsize(out) < 100000:
+        print("grabacion: el archivo salio vacio o no existe")
+        return None
+    rc, sal = sh("ffprobe -v error -show_entries stream=codec_type "
+                 "-of csv %s" % out, 60)
+    tiene_video = "video" in sal
+    tiene_audio = "audio" in sal
+    print("grabacion: video=", tiene_video, "audio=", tiene_audio,
+          "tamano=", os.path.getsize(out))
+    if tiene_video and tiene_audio:
+        return out
+    print("grabacion: falta video o audio")
+    return None
+
 def descargar(url, carpeta):
     salida = os.path.join(carpeta, "fuente.%(ext)s")
     extra = ["--no-check-certificate"] if os.environ.get("MOTOR_NUBE_SIN_SSL") else []
@@ -197,6 +260,10 @@ def descargar(url, carpeta):
         return ruta
     ruta = _cobalt(url, carpeta)
     if ruta:
+        return ruta
+    ruta = _grabar_prueba(url, carpeta)
+    if ruta:
+        print("grabacion OK: usando el video grabado con audio")
         return ruta
     raise RuntimeError("yt-dlp no descargo: " + (err2 or err))
 
