@@ -1,0 +1,40 @@
+CHIPEROCLIP - MOTOR EN TU PC (para YouTube)
+============================================
+PASO 1: Instala Python de python.org.
+  - Abre el instalador y MARCA la casilla "Add python.exe to PATH"
+    antes de darle a Install Now.
+PASO 1b: Instala Node.js de nodejs.org (boton verde LTS).
+  YouTube ahora lo pide para bajar videos. Sin Node no arranca.
+PASO 2: Crea la carpeta C:\ChipeoClip\motor y mete ahi todo lo del zip.
+  (Si quieres, puede ser otro disco: D:\ChipeoClip\motor, E:\...,
+  donde sea. El programa corre desde su propia carpeta.)
+PASO 3: Copia tu cookies.txt a esa misma carpeta (el que sacaste con
+  la extension Get cookies.txt LOCALLY en YouTube).
+PASO 4: Doble clic a hacer_clips.bat. La primera vez baja ffmpeg,
+  instala yt-dlp y te pide conectar GitHub (se abre el navegador).
+PASO 5: Pega el link de YouTube, espera, y al final te da el link
+  del release con los clips.
+Los clips salen de 30 a 90 segundos, 3 por cada 5 minutos de video.
+EN VIVO: si el link es un live, se guarda de 10 en 10 minutos y
+  cada tramo sube sus clips en cuanto salen (no hay que esperar
+  a que el live termine). Cada tramo se borra despues de cortarlo,
+  para no llenar el disco.
+PASO 6 (para que la PAGINA lo haga sola): deja corriendo el
+  VIGILANTE con doble clic a vigilante.bat y deja esa ventana
+  ABIERTA. Despues pega el link en la pagina (En vivo) y dale a
+  Empezar: el link cae en la cola, el vigilante lo recoge, corta
+  los clips y la pagina los muestra sola en la galeria.
+  Para pararlo: Ctrl+C en su ventana y dale a la Y.
+PASO 7 (para que arranque SOLO aunque no estes): corre
+  instalar_vigilante.bat UNA vez. Desde ahi, el vigilante
+  arranca solo cada vez que prendas la PC, y si se cierra
+  por algo, se vuelve a abrir solo en 10 segundos.
+La PC tiene que estar prendida mientras trabaja.
+
+ACTUALIZACION AUTOMATICA (desde v17): ya NO hay que bajar zips
+del chat. Cuando Muse mande un motor nuevo, el vigilante lo ve
+solo, lo baja y se reinicia con la version nueva. Tu no haces
+nada. Los archivos .bat casi nunca cambian; si alguno cambia,
+Muse te avisa y te manda solo ese archivo.
+VERSION DEL MOTOR: v17 (seguimiento de persona + actualizacion
+automatica). El numero esta en motor_version.txt.

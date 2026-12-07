@@ -1,0 +1,291 @@
+# ============================================================
+#  ChipeoClip · VIGILANTE (tu PC trabaja sola)
+#  ----------------------------------------------------------
+#  Este programa se queda corriendo en tu PC mirando la cola
+#  de trabajos (carpeta cola/ del repo). Cuando pegas un link
+#  en la pagina, el link cae en la cola; el vigilante lo
+#  recoge, corre el motor (baja el video y corta los clips)
+#  y sube los clips al release nube-<trabajo>, y la pagina
+#  los muestra sola en la galeria.
+#  La PC tiene que estar prendida y este programa corriendo.
+#  Uso: doble clic a vigilante.bat (o python vigilante.py).
+#  Para pararlo: Ctrl+C en su ventana.
+# ============================================================
+import base64
+import json
+import os
+import py_compile
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+REPO = "chipeoclip/chipeo-clip"
+# Version del motor (v17 = seguimiento v16 + actualizacion automatica).
+# El archivo motor_version.txt en el repo manda: si el numero de
+# alla es mayor que el de aqui, el vigilante baja solo los archivos
+# nuevos y se reinicia. Asi ya no hay que bajar zips del chat.
+VERSION_MOTOR = 17
+URL_BASE = "https://raw.githubusercontent.com/chipeoclip/chipeo-clip/main/"
+ARCHIVOS_ACTUALIZABLES = ["motor_nube.py", "vigilante.py",
+                          "motor_version.txt", "LEEME_PC.txt"]
+
+def log(*a):
+    print(time.strftime("[%H:%M:%S]"), *a, flush=True)
+
+def correr(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+# ---------------------------------------------------------------
+#  ACTUALIZACION AUTOMATICA DEL MOTOR
+#  El vigilante mira el numero de version en el repo (archivo
+#  motor_version.txt). Si el numero de alla es mayor que el de
+#  aqui, baja solos los archivos nuevos y se reinicia: el .bat
+#  lo vuelve a abrir en 10 segundos ya con la version nueva.
+#  Solo se actualiza cuando NO hay un trabajo corriendo (al
+#  principio de cada vuelta, antes de mirar la cola).
+#  Los .bat no se actualizan solos porque Windows los esta
+#  leyendo mientras corren; casi nunca cambian.
+# ---------------------------------------------------------------
+def version_local():
+    """Lee motor_version.txt junto al vigilante. Si no existe
+    (version vieja), devuelve 0 para que se actualice."""
+    base = os.path.dirname(os.path.abspath(__file__))
+    try:
+        with open(os.path.join(base, "motor_version.txt"),
+                  encoding="utf-8") as f:
+            return int(f.read().strip())
+    except Exception:
+        return 0
+
+def bajar_texto_repo(nombre):
+    """Baja un archivo de texto del repo. Primero por internet
+    directo; si eso falla, con gh (que ya esta conectado)."""
+    try:
+        req = urllib.request.Request(URL_BASE + nombre,
+                                     headers={"User-Agent": "ChipeoClip"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.read().decode("utf-8")
+    except Exception:
+        pass
+    try:
+        r = correr(["gh", "api",
+                    "repos/%s/contents/%s" % (REPO, nombre),
+                    "--jq", ".content"], timeout=60)
+        if r.returncode == 0 and r.stdout.strip():
+            return base64.b64decode("".join(r.stdout.split())).decode("utf-8")
+    except Exception:
+        pass
+    return None
+
+def version_remota():
+    txt = bajar_texto_repo("motor_version.txt")
+    if txt is None:
+        return None
+    try:
+        return int(txt.strip())
+    except Exception:
+        return None
+
+def actualizar_motor():
+    """Si hay version nueva en el repo, la baja y devuelve True
+    para que el vigilante se reinicie. Si no hay nada nuevo o
+    algo falla, devuelve False y sigue con la version actual."""
+    local = version_local()
+    remota = version_remota()
+    if remota is None:
+        return False
+    if remota <= local:
+        return False
+    log("Hay motor nuevo: v%d -> v%d. Bajandolo solo..." % (local, remota))
+    base = os.path.dirname(os.path.abspath(__file__))
+    temporales = []
+    try:
+        for nombre in ARCHIVOS_ACTUALIZABLES:
+            txt = bajar_texto_repo(nombre)
+            if txt is None or not txt.strip():
+                log("no pude bajar", nombre, "- sigo con la version actual")
+                raise RuntimeError("bajada incompleta")
+            tmp = os.path.join(base, nombre + ".nuevo")
+            with open(tmp, "w", encoding="utf-8", newline="") as f:
+                f.write(txt)
+            if nombre.endswith(".py"):
+                py_compile.compile(tmp, doraise=True)
+            temporales.append((tmp, os.path.join(base, nombre)))
+        for tmp, destino in temporales:
+            os.replace(tmp, destino)
+    except Exception as e:
+        log("la actualizacion fallo:", str(e)[:100], "- sigo con la actual")
+        for tmp, _ in temporales:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+        return False
+    log("Motor actualizado a v%d. Reiniciando..." % remota)
+    return True
+
+def preparar():
+    """Deja el PATH como lo deja hacer_clips.bat: ffmpeg de la
+    carpeta, Scripts de Python, y yt-dlp/OpenCV instalados."""
+    base = os.path.dirname(os.path.abspath(__file__))
+    ff = os.path.join(base, "ffmpeg", "bin")
+    if os.path.isdir(ff):
+        os.environ["PATH"] = ff + os.pathsep + os.environ.get("PATH", "")
+    try:
+        r = correr([sys.executable, "-c",
+                    "import sysconfig; print(sysconfig.get_path('scripts'))"])
+        scripts = (r.stdout or "").strip()
+        if scripts and os.path.isdir(scripts):
+            os.environ["PATH"] = scripts + os.pathsep + os.environ.get("PATH", "")
+    except Exception:
+        pass
+    correr([sys.executable, "-m", "pip", "install", "-q",
+            "yt-dlp", "opencv-python"], timeout=600)
+    if not shutil.which("node"):
+        log("AVISO: falta Node.js (nodejs.org, boton verde LTS).")
+        log("Sin el, YouTube puede fallar.")
+    if not shutil.which("gh"):
+        log("AVISO: falta gh (GitHub CLI). Corre hacer_clips.bat")
+        log("una vez para que lo instale y lo conecte.")
+    if not shutil.which("ffmpeg"):
+        log("AVISO: falta ffmpeg. Corre hacer_clips.bat una vez")
+        log("para que lo baje a esta carpeta.")
+
+def listar_cola():
+    """Lista los trabajos de cola/ (nombre y sha). Si la carpeta
+    no existe todavia (nadie mando nada), devuelve []."""
+    r = correr(["gh", "api", "repos/%s/contents/cola" % REPO], timeout=60)
+    if r.returncode != 0:
+        return []
+    try:
+        datos = json.loads(r.stdout)
+    except Exception:
+        return []
+    if isinstance(datos, dict):
+        return []
+    return [{"nombre": d["name"], "sha": d["sha"]}
+            for d in datos
+            if d.get("name", "").startswith("job-")
+            and d.get("name", "").endswith(".json")]
+
+def bajar_trabajo(item):
+    r = correr(["gh", "api", "repos/%s/contents/cola/%s" % (REPO, item["nombre"])],
+               timeout=60)
+    if r.returncode != 0:
+        return None
+    try:
+        datos = json.loads(r.stdout)
+        txt = base64.b64decode(datos["content"]).decode("utf-8")
+        return json.loads(txt)
+    except Exception:
+        return None
+
+def borrar_trabajo(item):
+    """Toma el trabajo (lo borra de la cola para que nadie mas
+    lo procese)."""
+    r = correr(["gh", "api", "-X", "DELETE",
+                "repos/%s/contents/cola/%s" % (REPO, item["nombre"]),
+                "-f", "message=tomado %s" % item["nombre"],
+                "-f", "sha=%s" % item["sha"]], timeout=60)
+    return r.returncode == 0
+
+def subir(salida_dir, job):
+    """Sube resultado.json + clips al release nube-<job>
+    (lo crea si no existe)."""
+    archivos = [os.path.join(salida_dir, n)
+                for n in sorted(os.listdir(salida_dir))
+                if n == "resultado.json"
+                or (n.startswith("clip-")
+                    and (n.endswith(".mp4") or n.endswith(".jpg")))]
+    if not archivos:
+        log("sin clips que subir")
+        return False
+    r = correr(["gh", "release", "view", "nube-" + job, "--repo", REPO],
+               timeout=60)
+    if r.returncode != 0:
+        r = correr(["gh", "release", "create", "nube-" + job] + archivos +
+                   ["--repo", REPO, "--title", "Clips " + job,
+                    "--notes", "Clips automaticos hechos en la PC de ChipeoClip"],
+                   timeout=600)
+    else:
+        r = correr(["gh", "release", "upload", "nube-" + job] + archivos +
+                   ["--repo", REPO, "--clobber"], timeout=600)
+    if r.returncode != 0:
+        log("no se pudo subir el release")
+        return False
+    log("subido a nube-" + job + ":", len(archivos), "archivos")
+    return True
+
+def procesar(trabajo):
+    job = trabajo.get("job") or ("manual-%d" % int(time.time()))
+    url = trabajo.get("url", "")
+    cfg = trabajo.get("cfg") or {}
+    log("TRABAJO", job, ":", url[:80])
+    base = os.path.dirname(os.path.abspath(__file__))
+    salida = os.path.join(base, "salida", job)
+    os.makedirs(salida, exist_ok=True)
+    cfg_path = os.path.join(salida, "cfg.json")
+    cfg_out = {"clips": int(cfg.get("clips", 3)),
+               "intervalo": int(cfg.get("intervalo", 5)),
+               "durmin": int(cfg.get("durmin", 30)),
+               "durmax": int(cfg.get("durmax", 90)),
+               "formato": cfg.get("formato", "vertical"),
+               "cat": cfg.get("categoria", "general")}
+    # Clip manual (marcado en la pagina): el rango va dentro
+    # del cfg y el motor lo corta solo (1-2 min). El puente
+    # pasa el cfg tal cual, sin tocarlo.
+    if "manual_ini" in cfg and "manual_fin" in cfg:
+        cfg_out["manual_ini"] = float(cfg["manual_ini"])
+        cfg_out["manual_fin"] = float(cfg["manual_fin"])
+    with open(cfg_path, "w", encoding="utf-8") as f:
+        json.dump(cfg_out, f)
+    # El motor sube solos los clips de cada tramo (live); al
+    # final se sube todo lo que quede (videos grabados).
+    r = subprocess.run([sys.executable, os.path.join(base, "motor_nube.py"),
+                        url, cfg_path, salida])
+    if r.returncode != 0:
+        log("EL MOTOR FALLO con", url[:80])
+    subir(salida, job)
+    log("trabajo", job, "terminado")
+
+def main():
+    preparar()
+    log("VIGILANTE listo (motor v%d). Mirando la cola cada 30 segundos."
+        % version_local())
+    log("Pega un link en la pagina y los clips salen solos.")
+    log("Si Muse manda un motor nuevo, se actualiza solo.")
+    while True:
+        try:
+            # Actualizacion automatica: solo cuando no hay trabajo
+            # corriendo. Si bajo algo nuevo, se cierra y el .bat
+            # lo reabre en 10 segundos ya actualizado.
+            if actualizar_motor():
+                return
+            trabajos = []
+            for item in listar_cola():
+                datos = bajar_trabajo(item)
+                if not datos:
+                    log("no pude leer", item["nombre"])
+                    continue
+                trabajos.append((item, datos))
+            # Los manuales primero: son un solo corte (1-2 min) y
+            # el usuario los esta esperando; los automaticos del
+            # live pueden tardar horas.
+            trabajos.sort(key=lambda t: 0
+                          if (t[1].get("cfg") or {}).get("manual_ini") is not None
+                          else 1)
+            for item, trabajo in trabajos:
+                log("encontre", item["nombre"])
+                if borrar_trabajo(item):
+                    procesar(trabajo)
+                else:
+                    log("no pude tomar", item["nombre"], "- lo intento luego")
+        except Exception as e:
+            log("error mirando la cola:", str(e)[:150])
+        time.sleep(30)
+
+if __name__ == "__main__":
+    main()
