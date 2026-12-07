@@ -124,6 +124,9 @@ def _grabar_prueba(url, carpeta, segundos=60):
     time.sleep(2)
     env = dict(os.environ, DISPLAY=":99")
     nav = subprocess.Popen([chrome, "--no-sandbox", "--disable-dev-shm-usage",
+        "--no-first-run", "--no-default-browser-check",
+        "--disable-popup-blocking",
+        "--user-data-dir=/tmp/chrome-perfil",
         "--autoplay-policy=no-user-gesture-required",
         "--window-size=1280,720", "--kiosk", ver],
         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -147,10 +150,18 @@ def _grabar_prueba(url, carpeta, segundos=60):
     tiene_audio = "audio" in sal
     print("grabacion: video=", tiene_video, "audio=", tiene_audio,
           "tamano=", os.path.getsize(out))
-    if tiene_video and tiene_audio:
-        return out
-    print("grabacion: falta video o audio")
-    return None
+    if not (tiene_video and tiene_audio):
+        print("grabacion: falta video o audio")
+        return None
+    rc3, sal3 = sh("ffmpeg -i %s -af volumedetect -f null -" % out, 90)
+    import re
+    m = re.search(r"mean_volume:\s*(-?[\d.]+)", sal3)
+    vol = float(m.group(1)) if m else -91.0
+    print("grabacion: volumen medio=", vol, "dB")
+    if vol < -60:
+        print("grabacion: sin audio de verdad (silencio)")
+        return None
+    return out
 
 def descargar(url, carpeta):
     salida = os.path.join(carpeta, "fuente.%(ext)s")
