@@ -367,7 +367,7 @@ def descargar(url, carpeta):
             print("descarga directa fallo:", str(_e)[:200])
     salida = os.path.join(carpeta, "fuente.%(ext)s")
     extra = ["--no-check-certificate"] if os.environ.get("MOTOR_NUBE_SIN_SSL") else []
-    resto = ["-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
+    resto = ["-f", "bv*[height<=2160]+ba/b[height<=2160]/b",
              "--merge-output-format", "mp4",
              "-o", salida, url]
 def _cookies():
@@ -526,11 +526,11 @@ def descargar(url, carpeta):
     # segundo fuerza audio m4a (el 140 de siempre), el
     # tercero audio webm, el cuarto un solo archivo
     # combinado y el quinto cualquier cosa que sirva.
-    formatos = ("bv*[height<=1080]+ba/b[height<=1080]/b",
-                "bv*[height<=1080]+ba[ext=m4a]/b[height<=1080]/b",
-                "bv*[height<=1080]+ba[ext=webm]/b[height<=1080]/b",
-                "b[height<=1080]/b",
-                "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best")
+    formatos = ("bv*[height<=2160]+ba/b[height<=2160]/b",
+                "bv*[height<=2160]+ba[ext=m4a]/b[height<=2160]/b",
+                "bv*[height<=2160]+ba[ext=webm]/b[height<=2160]/b",
+                "b[height<=2160]/b",
+                "bestvideo[height<=2160]+bestaudio/best[height<=2160]/best")
     # YouTube bloquea la descarga desde servidores (GitHub
     # Actions: «Sign in to confirm you're not a bot»). Ningún
     # cliente solo basta siempre, así que se prueban varios en
@@ -747,7 +747,7 @@ def descargar_tramo(url, trabajo, ini_s, fin_s, i):
         try:
             correr(["yt-dlp", "--no-playlist", "--no-warnings"] + _ssl() + extra +
                    ["--download-sections", sec,
-                    "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
+                    "-f", "bv*[height<=2160]+ba/b[height<=2160]/b",
                     "--merge-output-format", "mp4",
                     "-o", dest, url], timeout=1500, vivo=True)
         except Exception as e:
