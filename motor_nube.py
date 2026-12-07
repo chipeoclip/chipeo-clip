@@ -692,6 +692,138 @@ def crop_x_persona(fuente, ini, fin, carpeta):
     except Exception:
         return None
 
+def seguir_persona(fuente, ini, fin, carpeta):
+    """Seguimiento DE VERDAD: detecta la cara cada 2 s durante
+    el clip y devuelve el recorte vertical con su posicion
+    (x, y) en cada momento, para que el recorte SIGA a la
+    persona en vez de quedarse fijo donde estaba al empezar
+    el clip. Devuelve (ancho, alto, puntos, cx_med) donde
+    puntos es [(t, x, y), ...] con t en segundos desde el
+    inicio del clip, o None si no se detecta a nadie
+    (respaldo: recorte 9:16 al centro, altura completa).
+    Si en un cuadro no se ve cara, se mantiene la ultima
+    posicion conocida; si el clip empieza sin cara, se usa
+    la primera que aparece (nunca se salta al centro). Las
+    posiciones se suavizan con promedio de 3 muestras para
+    que el recorte no brinque con un falso positivo ni con
+    un cambio de plano."""
+    det = detector_caras()
+    if det is None:
+        return None
+    try:
+        import cv2
+        pr = correr(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                     "-show_entries", "stream=width,height",
+                     "-of", "json", fuente])
+        st = json.loads(pr.stdout)["streams"][0]
+        w, h = int(st["width"]), int(st["height"])
+        dur = max(1, fin - ini)
+        # Una sola llamada a ffmpeg saca un cuadro cada 2 s.
+        for n in os.listdir(carpeta):
+            if n.startswith("seg-") and n.endswith(".jpg"):
+                try:
+                    os.remove(os.path.join(carpeta, n))
+                except Exception:
+                    pass
+        correr(["ffmpeg", "-y", "-v", "error", "-ss", str(ini),
+                "-i", fuente, "-t", str(dur),
+                "-vf", "fps=1/2,scale=960:-2", "-q:v", "4",
+                os.path.join(carpeta, "seg-%03d.jpg")], timeout=300)
+        fotos = sorted(n for n in os.listdir(carpeta)
+                       if n.startswith("seg-") and n.endswith(".jpg"))
+        muestras = []  # (cx, cy, cara_h, span) por cuadro
+        for n in fotos:
+            img = cv2.imread(os.path.join(carpeta, n))
+            if img is None:
+                muestras.append(None)
+                continue
+            hh, ww = img.shape[:2]
+            det.setInputSize((ww, hh))
+            _, det_car = det.detect(img)
+            if det_car is None or len(det_car) == 0:
+                muestras.append(None)
+                continue
+            caras = [((float(f[0]) + float(f[2]) / 2) / ww,
+                      (float(f[1]) + float(f[3]) / 2) / hh,
+                      float(f[3]) / hh,
+                      float(f[2]) / ww) for f in det_car]
+            cx = sum(c[0] for c in caras) / len(caras)
+            cy = sum(c[1] for c in caras) / len(caras)
+            cara_h = sorted(c[2] for c in caras)[len(caras) // 2]
+            x0 = min(c[0] - c[3] / 2 for c in caras)
+            x1 = max(c[0] + c[3] / 2 for c in caras)
+            muestras.append((cx, cy, cara_h, x1 - x0))
+        # Limpieza de los cuadros de muestra.
+        for n in fotos:
+            try:
+                os.remove(os.path.join(carpeta, n))
+            except Exception:
+                pass
+        validas = [m for m in muestras if m is not None]
+        if not validas:
+            return None
+        # Huecos sin cara: se mantiene la ultima posicion
+        # conocida; si el clip empieza sin cara, se usa la
+        # primera que aparece.
+        rellenas = []
+        ultima = None
+        for m in muestras:
+            if m is not None:
+                ultima = m
+            rellenas.append(ultima)
+        primera = next(m for m in rellenas if m is not None)
+        rellenas = [m if m is not None else primera for m in rellenas]
+        # Tamano del recorte (fijo en todo el clip): cara
+        # mediana x 7.5 con 15% de aire, como antes.
+        cara_h = sorted(m[2] for m in validas)[len(validas) // 2]
+        span_max = max(m[3] for m in validas)
+        alto = cara_h * 7.5 * 1.15
+        alto = max(0.5, min(1.0, alto))
+        alto = max(alto, span_max * 16 / 9)
+        alto = min(1.0, alto)
+        alto_px = int(alto * h) & ~1
+        ancho_px = int(alto_px * 9 / 16) & ~1
+        # Posicion por cuadro, con suavizado (promedio de 3
+        # muestras) para que el recorte no brinque.
+        puntos = []
+        n_m = len(rellenas)
+        for k in range(n_m):
+            vec = rellenas[max(0, k - 1):min(n_m, k + 2)]
+            cx = sum(m[0] for m in vec) / len(vec)
+            cy = sum(m[1] for m in vec) / len(vec)
+            x = int(cx * w - ancho_px / 2) & ~1
+            x = max(0, min(x, w - ancho_px))
+            y = int(cy * h - alto_px * 0.19) & ~1
+            y = max(0, min(y, h - alto_px))
+            puntos.append((min(k * 2, dur), x, y))
+        # El ultimo punto cubre hasta el final del clip.
+        if puntos[-1][0] < dur:
+            puntos.append((dur, puntos[-1][1], puntos[-1][2]))
+        cx_med = sum(m[0] for m in validas) / len(validas)
+        return (ancho_px, alto_px, puntos, round(cx_med, 3))
+    except Exception:
+        return None
+
+def _expr_interp(puntos, idx):
+    """Expresion ffmpeg que interpola linealmente entre los
+    puntos [(t, x, y), ...] segun el tiempo t del clip.
+    idx=1 para x, idx=2 para y. Se construye como una cadena
+    de if() anidados: if(lt(t,t1), tramo0, if(lt(t,t2),
+    tramo1, ... ultimo_valor))."""
+    n = len(puntos)
+    if n == 1:
+        return str(puntos[0][idx])
+    expr = str(puntos[-1][idx])
+    for i in range(n - 2, -1, -1):
+        t0, t1 = puntos[i][0], puntos[i + 1][0]
+        v0, v1 = puntos[i][idx], puntos[i + 1][idx]
+        if t1 <= t0:
+            seg = str(v1)
+        else:
+            seg = "%d+(%d-%d)*(t-%d)/%d" % (v0, v1, v0, t0, t1 - t0)
+        expr = "if(lt(t,%d),%s,%s)" % (t1, seg, expr)
+    return expr
+
 def puntuar(energia, a, b):
     trozo = energia[a:b]
     if not trozo:
@@ -803,30 +935,12 @@ def subir_a_github(salida_dir, job, subidos):
     except Exception as e:
         print("no se pudo subir a GitHub:", str(e)[:150])
 
-def cortar_un_clip(fuente, ini, fin, trabajo, formato, salida_dir, numero, base, punt, cat):
-    """Corta UN clip (vertical u horizontal) de [ini, fin] de un
-    archivo ya bajado, con el zoom en la persona, calidad de
-    fuente hasta 4K y audio sincronizado. Devuelve la ficha del
-    clip o None si el corte fallo."""
-    nombre = "clip-%03d.mp4" % numero
-    destino = os.path.join(salida_dir, nombre)
-    crop_x = None
-    crop_caja = None
-    if formato == "horizontal":
-        vf = "scale=1280:720:flags=lanczos:force_original_aspect_ratio=increase,crop=1280:720"
-    else:
-        caja = crop_x_persona(fuente, ini, fin, trabajo)
-        if caja is None:
-            vf = ("scale=1080:1920:flags=lanczos:force_original_aspect_ratio=increase,"
-                  "crop=1080:1920")
-        else:
-            x, y, cw, ch, cx_frac = caja
-            vf = "crop=%d:%d:%d:%d,scale=1080:1920:flags=lanczos" % (cw, ch, x, y)
-            crop_x = cx_frac
-            crop_caja = [x, y, cw, ch]
-    # Doble busqueda: rapida hasta 5 s antes del corte y exacta
-    # desde ahi (el corte directo por keyframe desincroniza el
-    # audio en fuentes HLS/live); el re-muestreo alinea el audio.
+def _cortar_ffmpeg(fuente, ini, fin, vf, destino):
+    """Un corte con ffmpeg: doble busqueda (rapida hasta 5 s
+    antes y exacta desde ahi, el corte directo por keyframe
+    desincroniza el audio en fuentes HLS/live) y re-muestreo
+    que alinea el audio. Calidad: CRF 18, lanczos, audio
+    AAC 192k. Devuelve True si el archivo quedo bien."""
     pre = max(0, ini - 5)
     r = correr(["ffmpeg", "-y", "-v", "error",
                 "-ss", str(pre), "-i", fuente,
@@ -835,7 +949,51 @@ def cortar_un_clip(fuente, ini, fin, trabajo, formato, salida_dir, numero, base,
                 "-crf", "18", "-c:a", "aac", "-b:a", "192k",
                 "-af", "aresample=async=1:min_hard_comp=0.1",
                 "-movflags", "+faststart", destino], timeout=1200)
-    if r.returncode != 0 or not os.path.exists(destino):
+    return r.returncode == 0 and os.path.exists(destino)
+
+def cortar_un_clip(fuente, ini, fin, trabajo, formato, salida_dir, numero, base, punt, cat):
+    """Corta UN clip (vertical u horizontal) de [ini, fin] de un
+    archivo ya bajado, con el zoom en la persona, calidad de
+    fuente hasta 4K y audio sincronizado. En vertical el
+    recorte SIGUE a la persona durante todo el clip
+    (seguir_persona); si el seguimiento no se puede aplicar,
+    cae al recorte fijo de siempre. Devuelve la ficha del
+    clip o None si el corte fallo."""
+    nombre = "clip-%03d.mp4" % numero
+    destino = os.path.join(salida_dir, nombre)
+    crop_x = None
+    crop_caja = None
+    seguimiento = False
+    vf = None
+    vf_estatico = None
+    if formato == "horizontal":
+        vf = "scale=1280:720:flags=lanczos:force_original_aspect_ratio=increase,crop=1280:720"
+    else:
+        seg = seguir_persona(fuente, ini, fin, trabajo)
+        if seg is None:
+            vf = ("scale=1080:1920:flags=lanczos:force_original_aspect_ratio=increase,"
+                  "crop=1080:1920")
+        else:
+            cw, ch, puntos, cx_med = seg
+            crop_x = cx_med
+            crop_caja = [puntos[0][1], puntos[0][2], cw, ch]
+            if len(puntos) < 2:
+                vf = "crop=%d:%d:%d:%d,scale=1080:1920:flags=lanczos" % (cw, ch, puntos[0][1], puntos[0][2])
+            else:
+                x_expr = _expr_interp(puntos, 1)
+                y_expr = _expr_interp(puntos, 2)
+                vf = "crop=%d:%d:'%s':'%s',scale=1080:1920:flags=lanczos" % (cw, ch, x_expr, y_expr)
+                vf_estatico = "crop=%d:%d:%d:%d,scale=1080:1920:flags=lanczos" % (cw, ch, puntos[0][1], puntos[0][2])
+                seguimiento = True
+    ok = _cortar_ffmpeg(fuente, ini, fin, vf, destino)
+    if not ok and vf_estatico:
+        # El recorte con seguimiento fallo (expresion muy larga
+        # o ffmpeg viejo): reintento con el recorte fijo en la
+        # posicion inicial, para que el clip salga igual.
+        print("seguimiento fallo en clip %d, reintentando fijo" % numero)
+        ok = _cortar_ffmpeg(fuente, ini, fin, vf_estatico, destino)
+        seguimiento = False
+    if not ok:
         print("el corte del clip %d fallo" % numero)
         return None
     correr(["ffmpeg", "-y", "-v", "error", "-ss", "1", "-i", destino,
@@ -851,6 +1009,7 @@ def cortar_un_clip(fuente, ini, fin, trabajo, formato, salida_dir, numero, base,
         "punt": punt,
         "crop_x": crop_x,
         "crop": crop_caja,
+        "seguimiento": seguimiento,
         "categoria": cat,
     }
 
