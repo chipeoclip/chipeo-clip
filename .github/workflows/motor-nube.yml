@@ -51,4 +51,5 @@ jobs:
           JOB: ${{ inputs.job }}
         run: |
           gh release create "nube-$JOB" salida/resultado.json salida/*.mp4 salida/*.jpg --title "Clips $JOB" --notes "Clips automaticos hechos por el motor en la nube de ChipeoClip"
-gh release delete "nube-$JOB" -y --cleanup-tag || true
+                     gh release delete "nube-$JOB" -y --cleanup-tag || true
+gh release create "nube-$JOB" salida/resultado.json salida/*.mp4 salida/*.jpg --title "Clips $JOB" --notes "Clips automaticos hechos por el motor en la nube de ChipeoClip"
