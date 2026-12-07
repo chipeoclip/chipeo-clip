@@ -25,14 +25,24 @@ def correr(cmd, **kw):
 def descargar(url, carpeta):
     salida = os.path.join(carpeta, "fuente.%(ext)s")
     extra = ["--no-check-certificate"] if os.environ.get("MOTOR_NUBE_SIN_SSL") else []
-    r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra + [
-                "-f", "bv*[height<=720]+ba/b[height<=720]/b",
-                "--merge-output-format", "mp4",
-                "-o", salida, url], timeout=3600)
-    for n in os.listdir(carpeta):
-        if n.startswith("fuente."):
-            return os.path.join(carpeta, n)
-    raise RuntimeError("yt-dlp no descargo: " + (r.stderr or "")[-400:])
+    resto = ["-f", "bv*[height<=720]+ba/b[height<=720]/b",
+             "--merge-output-format", "mp4",
+             "-o", salida, url]
+    # YouTube a veces bloquea la descarga web desde servidores
+    # (GitHub Actions: «Sign in to confirm you're not a bot» y
+    # la corrida muere en segundos). Probar primero con el
+    # cliente Android, que no pide esa verificación; si falla,
+    # con el cliente web, y por último sin cliente forzado.
+    r = None
+    for args in (["--extractor-args", "youtube:player_client=android"],
+                 ["--extractor-args", "youtube:player_client=web"],
+                 []):
+        r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra + args + resto,
+                   timeout=3600)
+        for n in os.listdir(carpeta):
+            if n.startswith("fuente."):
+                return os.path.join(carpeta, n)
+    raise RuntimeError("yt-dlp no descargo: " + ((r.stderr or "")[-400:] if r else ""))
 
 def energia_por_segundo(fuente, carpeta):
     wavp = os.path.join(carpeta, "audio.wav")
@@ -75,9 +85,15 @@ def detector_caras():
 
 def crop_x_persona(fuente, ini, fin, carpeta):
     """Muestrea 5 cuadros del tramo, detecta las caras y devuelve
-    el X del recorte vertical para que el zoom SIGA a la persona
-    (izquierda, centro o derecha, donde esté su cuerpo).
-    Devuelve None si no se detecta a nadie (respaldo: centro)."""
+    el recorte vertical (x, y, ancho, alto, centro_x_frac) en
+    pixeles del video original, que ENCUADRA SOLO A LA PERSONA,
+    de cuerpo entero y llenando la pantalla: la altura del
+    recorte es la altura de la persona (cara x ~7.5) con un poco
+    de aire, NO la altura entera del video. La cara queda cerca
+    del borde de arriba (cabeza arriba, pies abajo). Si hay dos
+    personas separadas, el recorte se abre para abarcarlas.
+    Devuelve None si no se detecta a nadie (respaldo: recorte
+    9:16 al centro, altura completa)."""
     det = detector_caras()
     if det is None:
         return None
@@ -88,9 +104,7 @@ def crop_x_persona(fuente, ini, fin, carpeta):
                      "-of", "json", fuente])
         st = json.loads(pr.stdout)["streams"][0]
         w, h = int(st["width"]), int(st["height"])
-        factor = max(1080 / w, 1920 / h)
-        ancho_esc = int(w * factor)
-        centros = []
+        caras = []  # (cx_frac, cy_frac, alto_cara_frac, ancho_cara_frac)
         dur = max(1, fin - ini)
         for k in range(5):
             t = ini + dur * (k + 0.5) / 5
@@ -103,17 +117,42 @@ def crop_x_persona(fuente, ini, fin, carpeta):
                 continue
             hh, ww = img.shape[:2]
             det.setInputSize((ww, hh))
-            _, caras = det.detect(img)
-            if caras is None:
+            _, det_car = det.detect(img)
+            if det_car is None:
                 continue
-            for f in caras:
-                cx = (float(f[0]) + float(f[2]) / 2) / ww
-                centros.append(cx)
-        if not centros:
+            for f in det_car:
+                caras.append(((float(f[0]) + float(f[2]) / 2) / ww,
+                              (float(f[1]) + float(f[3]) / 2) / hh,
+                              float(f[3]) / hh,
+                              float(f[2]) / ww))
+        if not caras:
             return None
-        centro = sum(centros) / len(centros)
-        x = int(centro * ancho_esc - 540)
-        return max(0, min(x, max(0, ancho_esc - 1080)))
+        # Tamaño de cara típico (mediana, para que un falso
+        # positivo no dispare el zoom) y centro de la persona.
+        caras_ord = sorted(caras, key=lambda c: c[2])
+        cara_h = caras_ord[len(caras_ord) // 2][2]
+        cx = sum(c[0] for c in caras) / len(caras)
+        cy = sum(c[1] for c in caras) / len(caras)
+        # Ancho que abarcan todas las caras (2 personas juntas).
+        x0 = min(c[0] - c[3] / 2 for c in caras)
+        x1 = max(c[0] + c[3] / 2 for c in caras)
+        # Altura de la persona ~ cara x 7.5, con 15% de aire.
+        # Nunca más alta que el video ni más chica que la mitad
+        # (para no ampliar de más y que se vea borroso).
+        alto = cara_h * 7.5 * 1.15
+        alto = max(0.5, min(1.0, alto))
+        # Si hay dos personas separadas, el recorte debe
+        # abarcarlas a lo ancho: alto >= ancho_span * 16/9.
+        alto = max(alto, (x1 - x0) * 16 / 9)
+        alto = min(1.0, alto)
+        alto_px = int(alto * h) & ~1
+        ancho_px = int(alto_px * 9 / 16) & ~1
+        # La cara queda cerca del borde de arriba del recorte.
+        y = int(cy * h - alto_px * 0.19) & ~1
+        y = max(0, min(y, h - alto_px))
+        x = int(cx * w - ancho_px / 2) & ~1
+        x = max(0, min(x, w - ancho_px))
+        return (x, y, ancho_px, alto_px, round(cx, 3))
     except Exception:
         return None
 
@@ -174,19 +213,24 @@ def main():
                 nombre = "clip-%03d.mp4" % numero
                 destino = os.path.join(salida_dir, nombre)
                 crop_x = None
+                crop_caja = None
                 if formato == "horizontal":
                     vf = "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720"
                 else:
-                    # Zoom que LLENA la pantalla y SIGUE a la
-                    # persona: el recorte se mueve a donde esté
-                    # (izquierda/derecha); sin detección, centro.
-                    crop_x = crop_x_persona(fuente, ini, fin, trabajo)
-                    if crop_x is None:
+                    # Zoom SOLO EN LA PERSONA: el recorte se
+                    # cierra alrededor de su cuerpo (de cuerpo
+                    # entero, llenando la pantalla) y la sigue
+                    # (izquierda/derecha); sin detección, recorte
+                    # 9:16 al centro, altura completa.
+                    caja = crop_x_persona(fuente, ini, fin, trabajo)
+                    if caja is None:
                         vf = ("scale=1080:1920:force_original_aspect_ratio=increase,"
                               "crop=1080:1920")
                     else:
-                        vf = ("scale=1080:1920:force_original_aspect_ratio=increase,"
-                              "crop=1080:1920:'max(0,min(%d,iw-1080))':'(ih-1920)/2" % crop_x)
+                        x, y, cw, ch, cx_frac = caja
+                        vf = "crop=%d:%d:%d:%d,scale=1080:1920" % (cw, ch, x, y)
+                        crop_x = cx_frac
+                        crop_caja = [x, y, cw, ch]
                 correr(["ffmpeg", "-y", "-v", "error",
                         "-ss", str(ini), "-i", fuente, "-t", str(fin - ini),
                         "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
@@ -204,6 +248,7 @@ def main():
                     "rango": "%s–%s" % (fmt(ini), fmt(fin)),
                     "punt": puntuar(energia, ini, fin),
                     "crop_x": crop_x,
+                    "crop": crop_caja,
                     "categoria": cfg.get("cat", "general"),
                 })
         t += intervalo
