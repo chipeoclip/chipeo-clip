@@ -803,6 +803,78 @@ def subir_a_github(salida_dir, job, subidos):
     except Exception as e:
         print("no se pudo subir a GitHub:", str(e)[:150])
 
+def cortar_un_clip(fuente, ini, fin, trabajo, formato, salida_dir, numero, base, punt, cat):
+    """Corta UN clip (vertical u horizontal) de [ini, fin] de un
+    archivo ya bajado, con el zoom en la persona, calidad de
+    fuente hasta 4K y audio sincronizado. Devuelve la ficha del
+    clip o None si el corte fallo."""
+    nombre = "clip-%03d.mp4" % numero
+    destino = os.path.join(salida_dir, nombre)
+    crop_x = None
+    crop_caja = None
+    if formato == "horizontal":
+        vf = "scale=1280:720:flags=lanczos:force_original_aspect_ratio=increase,crop=1280:720"
+    else:
+        caja = crop_x_persona(fuente, ini, fin, trabajo)
+        if caja is None:
+            vf = ("scale=1080:1920:flags=lanczos:force_original_aspect_ratio=increase,"
+                  "crop=1080:1920")
+        else:
+            x, y, cw, ch, cx_frac = caja
+            vf = "crop=%d:%d:%d:%d,scale=1080:1920:flags=lanczos" % (cw, ch, x, y)
+            crop_x = cx_frac
+            crop_caja = [x, y, cw, ch]
+    # Doble busqueda: rapida hasta 5 s antes del corte y exacta
+    # desde ahi (el corte directo por keyframe desincroniza el
+    # audio en fuentes HLS/live); el re-muestreo alinea el audio.
+    pre = max(0, ini - 5)
+    r = correr(["ffmpeg", "-y", "-v", "error",
+                "-ss", str(pre), "-i", fuente,
+                "-ss", str(ini - pre), "-t", str(fin - ini),
+                "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
+                "-crf", "18", "-c:a", "aac", "-b:a", "192k",
+                "-af", "aresample=async=1:min_hard_comp=0.1",
+                "-movflags", "+faststart", destino], timeout=1200)
+    if r.returncode != 0 or not os.path.exists(destino):
+        print("el corte del clip %d fallo" % numero)
+        return None
+    correr(["ffmpeg", "-y", "-v", "error", "-ss", "1", "-i", destino,
+            "-frames:v", "1", "-q:v", "3",
+            os.path.join(salida_dir, "clip-%03d.jpg" % numero)],
+           timeout=120)
+    return {
+        "archivo": nombre,
+        "foto": "clip-%03d.jpg" % numero,
+        "inicio": base + ini, "fin": base + fin,
+        "duracion": fin - ini,
+        "rango": "%s–%s" % (fmt(base + ini), fmt(base + fin)),
+        "punt": punt,
+        "crop_x": crop_x,
+        "crop": crop_caja,
+        "categoria": cat,
+    }
+
+def inicio_preciso(energia, centro, a, dur_total, dur):
+    """El clip arranca donde EMPIEZA el momento fuerte (no 30 s
+    antes): se camina hacia atras desde el pico mientras la
+    energia siga alta, y se arranca 5 s antes de ese inicio.
+    Asi el momento cae al principio del clip, no a la mitad."""
+    n = len(energia)
+    if n == 0:
+        return max(a, centro - dur // 3)
+    centro = max(0, min(centro, n - 1))
+    pico = max(energia)
+    media = sum(energia) / n
+    umbral = media + 0.25 * max(0.0, pico - media)
+    i = centro
+    while i > 0 and i > centro - 60 and energia[i - 1] > umbral:
+        i -= 1
+    ini = max(a, i - 5)
+    ini = max(ini, centro - dur + 10)
+    ini = min(ini, centro)
+    ini = min(ini, max(a, int(dur_total) - dur))
+    return max(a, ini)
+
 def procesar_tramo(fuente, trabajo, salida_dir, cfg, clips, numero, base):
     """Corta los clips de UN tramo (archivo ya bajado) y los agrega
     a `clips`. `base` es el segundo del live donde empieza este
@@ -834,57 +906,43 @@ def procesar_tramo(fuente, trabajo, salida_dir, cfg, clips, numero, base):
                 if len(hechos) >= por_ciclo:
                     break
                 dur = min(dur_max, max(dur_min, 90))
-                ini = max(a, min(centro - dur // 3, int(dur_total) - dur))
+                ini = inicio_preciso(energia, centro, a, dur_total, dur)
                 fin = ini + dur
                 if any(not (fin <= h[0] - 5 or ini >= h[1] + 5) for h in hechos):
                     continue
                 hechos.append((ini, fin))
                 numero += 1
-                nombre = "clip-%03d.mp4" % numero
-                destino = os.path.join(salida_dir, nombre)
-                crop_x = None
-                crop_caja = None
-                if formato == "horizontal":
-                    vf = "scale=1280:720:flags=lanczos:force_original_aspect_ratio=increase,crop=1280:720"
-                else:
-                    caja = crop_x_persona(fuente, ini, fin, trabajo)
-                    if caja is None:
-                        vf = ("scale=1080:1920:flags=lanczos:force_original_aspect_ratio=increase,"
-                              "crop=1080:1920")
-                    else:
-                        x, y, cw, ch, cx_frac = caja
-                        vf = "crop=%d:%d:%d:%d,scale=1080:1920:flags=lanczos" % (cw, ch, x, y)
-                        crop_x = cx_frac
-                        crop_caja = [x, y, cw, ch]
-                # Doble busqueda: rapida hasta 5 s antes del corte y
-                # exacta desde ahi (el corte directo por keyframe
-                # desincroniza el audio en fuentes HLS/live); el
-                # re-muestreo alinea el audio con el video.
-                pre = max(0, ini - 5)
-                correr(["ffmpeg", "-y", "-v", "error",
-                        "-ss", str(pre), "-i", fuente,
-                        "-ss", str(ini - pre), "-t", str(fin - ini),
-                        "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
-                        "-crf", "18", "-c:a", "aac", "-b:a", "192k",
-                        "-af", "aresample=async=1:min_hard_comp=0.1",
-                        "-movflags", "+faststart", destino], timeout=1200)
-                correr(["ffmpeg", "-y", "-v", "error", "-ss", "1", "-i", destino,
-                        "-frames:v", "1", "-q:v", "3",
-                        os.path.join(salida_dir, "clip-%03d.jpg" % numero)],
-                       timeout=120)
-                clips.append({
-                    "archivo": nombre,
-                    "foto": "clip-%03d.jpg" % numero,
-                    "inicio": base + ini, "fin": base + fin,
-                    "duracion": fin - ini,
-                    "rango": "%s–%s" % (fmt(base + ini), fmt(base + fin)),
-                    "punt": puntuar(energia, ini, fin),
-                    "crop_x": crop_x,
-                    "crop": crop_caja,
-                    "categoria": cfg.get("cat", "general"),
-                })
+                clip = cortar_un_clip(fuente, ini, fin, trabajo, formato,
+                                      salida_dir, numero, base,
+                                      puntuar(energia, ini, fin),
+                                      cfg.get("cat", "general"))
+                if clip:
+                    clips.append(clip)
         t += intervalo
     return numero, dur_total
+
+def main_manual(url, cfg, salida_dir, trabajo):
+    """Un clip MANUAL: baja SOLO el pedazo [ini, fin] que el
+    usuario marco en la pagina y lo corta como un solo clip
+    vertical. Es rapido (1-2 minutos) y el vigilante lo
+    procesa antes que los automaticos."""
+    ini = float(cfg.get("manual_ini", 0))
+    fin = float(cfg.get("manual_fin", 0))
+    if fin - ini < 3:
+        fin = ini + 3
+    if fin - ini > 300:
+        fin = ini + 300
+    print("CLIP MANUAL: %s-%s" % (fmt(ini), fmt(fin)))
+    fuente = descargar_tramo(url, trabajo, ini, fin, 0)
+    if not fuente:
+        raise RuntimeError("no se pudo bajar el pedazo manual")
+    clip = cortar_un_clip(fuente, 0, fin - ini, trabajo,
+                          cfg.get("formato", "vertical"),
+                          salida_dir, 1, ini, 95,
+                          cfg.get("cat", "general"))
+    clips = [clip] if clip else []
+    guardar_resultado(salida_dir, url, clips, fin - ini, True)
+    print("LISTO MANUAL: %d clips" % len(clips))
 
 def main_live(url, cfg, salida_dir, trabajo):
     """Un live se guarda de 10 en 10 minutos: se baja cada tramo,
@@ -992,6 +1050,11 @@ def main():
     # (Un archivo .mp4 directo nunca es un live: va directo.)
     _pot(trabajo)
     _deno()
+    # Clip manual (marcado en la pagina): solo ese pedazo, sin
+    # ciclos ni espera a que el live termine.
+    if "manual_ini" in cfg and "manual_fin" in cfg:
+        main_manual(url, cfg, salida_dir, trabajo)
+        return
     es_archivo = url.lower().split("?")[0].endswith((".mp4", ".webm", ".mov", ".mkv"))
     if not es_archivo and _es_live(url):
         print("ES UN LIVE: se guarda de 10 en 10 minutos")

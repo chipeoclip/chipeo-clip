@@ -4790,19 +4790,70 @@ var REGISTRO_URL = "";
     pintarStats();
     persistirGaleria();
   }
-  var nubePollT=null;
+  var nubePolls={};
+  /* motorJobActivo: true cuando un trabajo del motor (PC o nube)
+     ya está encargado para este video. Mientras esté activo, la
+     página NO crea sus tarjetas locales de YouTube (esas eran
+     solo un enlace con la foto del video — la misma para todas —
+     y podían caer en un anuncio; el clip de verdad, con su foto
+     del momento, es el que corta el motor y llega por el sondeo). */
+  var motorJobActivo=false;
   /* destino: 'nube' = el motor en GitHub (gratis, sin tu PC;
      NO sirve para YouTube, que lo bloquea) o 'pc' = tu PC
      (hay que tenerla prendida y el vigilante corriendo; es
      la que sí baja YouTube). El sondeo sigue mientras el
      resultado diga terminado=false (live en curso) y para
-     cuando el motor marca terminado=true. */
-  function arrancarNube(url, destino){
+     cuando el motor marca terminado=true. Cada trabajo tiene
+     su propio sondeo, así los manuales no paran a los
+     automáticos ni al revés. */
+  function seguirJob(job, manual){
+    if(nubePolls[job]) return;
+    var intentos=0;
+    nubePolls[job]=setInterval(function(){
+      intentos++;
+      fetch('https://api.github.com/repos/chipeoclip/chipeo-clip/releases/tags/nube-'+job)
+      .then(function(r){ if(!r.ok) throw new Error('aun no'); return r.json(); })
+      .then(function(rel){
+        intentos=0;
+        var assets={};
+        (rel.assets||[]).forEach(function(a){ assets[a.name]=a.browser_download_url; });
+        function pintar(res){
+          var total=(res && res.clips) ? res.clips : [];
+          if(res && res.duracion_total) el('vc-stat-capturado').textContent=fmt(res.duracion_total);
+          total.forEach(function(cl){
+            crearTarjetaNube({ id:'nube-'+job+'-'+cl.archivo, titulo:(manual?'Clip manual · ':'Clip automático · ')+cl.rango, dur:cl.duracion, rango:cl.rango, punt:cl.punt, categoria:cl.categoria||'general', mp4:assets[cl.archivo]||'', foto:assets[cl.foto]||'', archivo:cl.archivo });
+          });
+          if(res && res.terminado){
+            clearInterval(nubePolls[job]); delete nubePolls[job];
+            estado(manual ? '✅ Tu clip manual está en la galería, listo para ver y bajar.' : '✅ El motor terminó: '+total.length+' clips automáticos en la galería, listos para ver y bajar. Y no se borran.');
+            scanEstado(manual ? 'Clip manual: listo.' : 'Motor: terminado · '+total.length+' clips.');
+          } else {
+            scanEstado('Motor: trabajando… '+total.length+' clips hasta ahora.');
+          }
+        }
+        var resUrl=assets['resultado.json'];
+        if(resUrl){
+          fetch(resUrl).then(function(r){ return r.json(); }).then(pintar).catch(function(){ scanEstado('Motor: trabajando… esperando el primer resultado'); });
+        } else {
+          scanEstado('Motor: trabajando… esperando el primer resultado');
+        }
+      })
+      .catch(function(){
+        scanEstado('Motor: trabajando… ('+fmt(intentos*20)+' esperando)');
+        if(intentos>=90){
+          clearInterval(nubePolls[job]); delete nubePolls[job];
+          estado('⏳ El motor está tardando más de lo normal con ese video. Deja la página abierta o vuelve en un rato: los clips salen en la galería cuando estén.');
+        }
+      });
+    }, 20000);
+  }
+  function arrancarNube(url, destino, manual){
     destino=destino||'nube';
     var cfg=cfgMotor();
+    if(manual){ cfg.manual_ini=Math.round(manual.ini); cfg.manual_fin=Math.round(manual.fin); }
     if(destino==='pc'){
-      estado('💻 Mandé el link a TU PC: si está prendida y el vigilante corriendo, baja el video y corta los clips automáticos con tus ajustes. Van a salir SOLOS aquí en la galería. Si la PC está apagada, el pedido queda en cola hasta que la prendas.');
-      scanEstado('Motor en tu PC: esperando…');
+      estado(manual ? '✂️ Pedí tu clip manual a TU PC: lo corta y sale en la galería en 1-2 minutos.' : '💻 Mandé el link a TU PC: si está prendida y el vigilante corriendo, baja el video y corta los clips automáticos con tus ajustes. Van a salir SOLOS aquí en la galería. Si la PC está apagada, el pedido queda en cola hasta que la prendas.');
+      scanEstado(manual ? 'Clip manual: pidiendo…' : 'Motor en tu PC: esperando…');
     } else {
       estado('☁️ Mandé el link al MOTOR EN LA NUBE: está bajando el video y cortando los clips automáticos con tus ajustes. Van a salir SOLOS aquí en la galería (puede tardar unos minutos según lo largo que sea el video). No tienes que hacer más nada.');
       scanEstado('Motor en la nube: trabajando…');
@@ -4811,45 +4862,8 @@ var REGISTRO_URL = "";
     .then(function(r){ return r.json(); })
     .then(function(j){
       if(!j.ok) throw new Error(j.error||'error');
-      var job=j.job, intentos=0;
-      clearInterval(nubePollT);
-      nubePollT=setInterval(function(){
-        intentos++;
-        fetch('https://api.github.com/repos/chipeoclip/chipeo-clip/releases/tags/nube-'+job)
-        .then(function(r){ if(!r.ok) throw new Error('aun no'); return r.json(); })
-        .then(function(rel){
-          intentos=0;
-          var assets={};
-          (rel.assets||[]).forEach(function(a){ assets[a.name]=a.browser_download_url; });
-          function pintar(res){
-            var total=(res && res.clips) ? res.clips : [];
-            if(res && res.duracion_total) el('vc-stat-capturado').textContent=fmt(res.duracion_total);
-            total.forEach(function(cl){
-              crearTarjetaNube({ id:'nube-'+job+'-'+cl.archivo, titulo:'Clip automático · '+cl.rango, dur:cl.duracion, rango:cl.rango, punt:cl.punt, categoria:cl.categoria||'general', mp4:assets[cl.archivo]||'', foto:assets[cl.foto]||'', archivo:cl.archivo });
-            });
-            if(res && res.terminado){
-              clearInterval(nubePollT); nubePollT=null;
-              estado('✅ El motor terminó: '+total.length+' clips automáticos en la galería, listos para ver y bajar. Y no se borran.');
-              scanEstado('Motor: terminado · '+total.length+' clips.');
-            } else {
-              scanEstado('Motor: trabajando… '+total.length+' clips hasta ahora.');
-            }
-          }
-          var resUrl=assets['resultado.json'];
-          if(resUrl){
-            fetch(resUrl).then(function(r){ return r.json(); }).then(pintar).catch(function(){ scanEstado('Motor: trabajando… esperando el primer resultado'); });
-          } else {
-            scanEstado('Motor: trabajando… esperando el primer resultado');
-          }
-        })
-        .catch(function(){
-          scanEstado('Motor: trabajando… ('+fmt(intentos*20)+' esperando)');
-          if(intentos>=90){
-            clearInterval(nubePollT); nubePollT=null;
-            estado('⏳ El motor está tardando más de lo normal con ese video. Deja la página abierta o vuelve en un rato: los clips salen en la galería cuando estén.');
-          }
-        });
-      }, 20000);
+      motorJobActivo=true;
+      seguirJob(j.job, !!manual);
     })
     .catch(function(e){
       estado('⚠️ El motor no respondió. El pedido quedó anotado con tus ajustes; inténtalo de nuevo en un momento.');
@@ -4951,9 +4965,9 @@ var REGISTRO_URL = "";
   function procesarYoutube(){
     var m=(el('vc-link').value||'').match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/live\/)([A-Za-z0-9_-]{6,})/);
     ytIdActual=m ? m[1] : '';
-    procSeg=0; cicloProc=1; siguienteCorte=60; corteAnterior=0; ytBasePuesta=false;
+    procSeg=0; cicloProc=1; siguienteCorte=60; corteAnterior=0; ytBasePuesta=false; motorJobActivo=false;
     el('vc-manual').style.display='block'; el('vc-cerrar').style.display='inline-block';
-    estado('▶ El proceso está corriendo AQUÍ y el video arranca solo: mira los contadores subir — tiempo procesado, contenido capturado — y los ciclos cerrándose abajo (el primero cierra al minuto). Al cerrar cada ciclo cae UNA tarjeta automática de ese ciclo en la galería, con su enlace y su rango exacto. Cuando quieras un clip AL MOMENTO, usa «Crear clip manual · Últimos» aquí arriba: sale en la galería enseguida. El corte de archivo de un link de YouTube no lo puede hacer una página (YouTube no lo permite a ninguna); la tarjeta guarda el enlace con el rango para verlo aquí mismo y guardarlo en Mis clips.');
+    estado('▶ El proceso está corriendo y el video arranca solo: mira los contadores subir — tiempo procesado, contenido capturado — y los ciclos cerrándose abajo (el primero cierra al minuto). Los clips de verdad los corta tu PC y caen solos en la galería, cada uno con su foto del momento. Cuando quieras un clip AL MOMENTO, usa «Crear clip manual · Últimos» o marca inicio y fin: tu PC lo corta y sale en la galería en 1-2 minutos.');
     scanEstado('El video está arrancando solo…');
     var intentos=0;
     var espera=setInterval(function(){
@@ -4984,8 +4998,12 @@ var REGISTRO_URL = "";
                 if(procSeg>=siguienteCorte){
                   var corteFin=siguienteCorte, corteIni=Math.max(0, corteAnterior);
                   if(autoOn()){
-                    crearTarjetaYt({ inicio:corteIni, fin:corteFin, punt:90, auto:true });
-                    logLinea('✅ Ciclo '+cicloProc+' cerrado: '+fmt(corteFin)+' capturados · 1 clip automático del ciclo en la galería.');
+                    if(motorJobActivo){
+                      logLinea('✅ Ciclo '+cicloProc+' cerrado: el clip real viene del motor de tu PC (con su foto del momento), no de la tarjeta de aquí.');
+                    } else {
+                      crearTarjetaYt({ inicio:corteIni, fin:corteFin, punt:90, auto:true });
+                      logLinea('✅ Ciclo '+cicloProc+' cerrado: '+fmt(corteFin)+' capturados · 1 clip automático del ciclo en la galería.');
+                    }
                   } else {
                     logLinea('⏸️ Ciclo '+cicloProc+' cerrado sin clip automático: la extracción automática está apagada (los manuales siguen).');
                   }
@@ -5422,8 +5440,14 @@ var REGISTRO_URL = "";
       if(ytPlayer && ytPlayer.getCurrentTime && ytIdActual){
         var t2=ytPlayer.getCurrentTime(), ini2=Math.max(0, t2-durManual);
         if(t2-ini2<3){ estado('⚠️ Deja correr el video unos segundos antes de marcar el clip.'); return; }
-        crearTarjetaYt({ inicio:ini2, fin:t2, punt:90 });
-        estado('✂️ Clip manual marcado: '+fmt(ini2)+'–'+fmt(t2)+'. Ya cuenta arriba y está en la galería: dale a «Ver» y se abre dentro de esa tarjeta, sin detener el live principal.');
+        if(motorJobActivo){
+          var urlYt=(el('vc-link').value||'').trim() || ('https://www.youtube.com/watch?v='+ytIdActual);
+          arrancarNube(urlYt, 'pc', {ini:ini2, fin:t2});
+          estado('✂️ Clip manual pedido: '+fmt(ini2)+'–'+fmt(t2)+'. Tu PC lo corta y sale en la galería en 1-2 minutos, con su foto de verdad.');
+        } else {
+          crearTarjetaYt({ inicio:ini2, fin:t2, punt:90 });
+          estado('✂️ Clip manual marcado: '+fmt(ini2)+'–'+fmt(t2)+'. Ya cuenta arriba y está en la galería: dale a «Ver» y se abre dentro de esa tarjeta, sin detener el live principal.');
+        }
         return;
       }
       if(!video || !isFinite(video.duration)){ estado('Primero carga un video en el panel.'); return; }
@@ -5449,15 +5473,27 @@ var REGISTRO_URL = "";
       var tF=tiempoActualPanel(), iniM=marcaIni; marcaIni=null;
       if(tF-iniM<3){ estado('⚠️ El fin quedó muy pegado al inicio; deja correr unos segundos más y marca el fin otra vez.'); marcaIni=iniM; return; }
       if(kickActivo){ crearClipKick(iniM, tF, 90, 'Clip manual · '+fmt(iniM)); }
-      else if(ytPlayer && ytPlayer.getCurrentTime && ytIdActual){ crearTarjetaYt({ inicio:iniM, fin:tF, punt:90 }); }
+      else if(ytPlayer && ytPlayer.getCurrentTime && ytIdActual){
+        if(motorJobActivo){
+          var urlYt2=(el('vc-link').value||'').trim() || ('https://www.youtube.com/watch?v='+ytIdActual);
+          arrancarNube(urlYt2, 'pc', {ini:iniM, fin:tF});
+          estado('✂️ Clip manual pedido: '+fmt(iniM)+'–'+fmt(tF)+'. Tu PC lo corta y sale en la galería en 1-2 minutos, con su foto de verdad.');
+        } else {
+          crearTarjetaYt({ inicio:iniM, fin:tF, punt:90 });
+          estado('✂️ Clip manual creado: '+fmt(iniM)+'–'+fmt(tF)+'. Ya está en la galería, con sus Textos IA listos.');
+        }
+      }
       else { crearTarjeta({ inicio:iniM, fin:tF, punt:90, ciclo:0, manual:true }); pintarStats(); }
-      estado('✂️ Clip manual creado: '+fmt(iniM)+'–'+fmt(tF)+'. Ya está en la galería, con sus Textos IA listos.');
+      if(!(ytPlayer && ytPlayer.getCurrentTime && ytIdActual && motorJobActivo)){
+        estado('✂️ Clip manual creado: '+fmt(iniM)+'–'+fmt(tF)+'. Ya está en la galería, con sus Textos IA listos.');
+      }
     });
     var bCerrar=el('vc-cerrar');
     if(bCerrar) bCerrar.addEventListener('click', function(){
       detenerKick();
       if(ytTicker){ clearInterval(ytTicker); ytTicker=null; }
-      if(nubePollT){ clearInterval(nubePollT); nubePollT=null; }
+      Object.keys(nubePolls).forEach(function(j){ clearInterval(nubePolls[j]); delete nubePolls[j]; });
+      motorJobActivo=false;
       if(pollMotorT){ clearInterval(pollMotorT); pollMotorT=null; }
       if(escaneando) terminarEscaneo('live cerrado por ti');
       try{ video.pause(); }catch(e){}
