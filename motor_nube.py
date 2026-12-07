@@ -28,6 +28,18 @@ def descargar(url, carpeta):
     resto = ["-f", "bv*[height<=720]+ba/b[height<=720]/b",
              "--merge-output-format", "mp4",
              "-o", salida, url]
+def _cookies():
+    """Cookies de YouTube (sesión iniciada) para que no pida
+    verificar que no es un bot. El workflow las escribe en
+    cookies.txt desde el secreto YT_COOKIES; nunca van en el
+    repo. Devuelve la ruta o None."""
+    for ruta in (os.environ.get("YT_COOKIES_FILE", ""),
+                 os.path.join(os.getcwd(), "cookies.txt"),
+                 os.path.join(os.path.dirname(os.path.abspath(__file__)), "cookies.txt")):
+        if ruta and os.path.exists(ruta) and os.path.getsize(ruta) > 0:
+            return ruta
+    return None
+
 def _con_impersonate():
     """¿Se puede fingir ser Chrome real (curl_cffi)? Eso burla
     el bloqueo de YouTube a servidores. Si falta, instalarlo."""
@@ -49,6 +61,10 @@ def descargar(url, carpeta):
     extra = ["--no-check-certificate"] if os.environ.get("MOTOR_NUBE_SIN_SSL") else []
     if _con_impersonate():
         extra = extra + ["--impersonate", "chrome"]
+    cookies = _cookies()
+    if cookies:
+        extra = extra + ["--cookies", cookies]
+        print("usando cookies de YouTube:", cookies)
     resto = ["-f", "bv*[height<=720]+ba/b[height<=720]/b",
              "--merge-output-format", "mp4",
              "-o", salida, url]
