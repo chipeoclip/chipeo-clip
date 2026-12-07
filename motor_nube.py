@@ -56,6 +56,37 @@ def _con_impersonate():
     except Exception:
         return False
 
+def _deno():
+    """Deno (motor JavaScript) para que yt-dlp resuelva el
+    reto de YouTube y saque los formatos buenos: sin el,
+    YouTube no entrega las direcciones de descarga y todo
+    formato sale «not available». Si no esta instalado, se
+    baja el binario oficial una vez. Devuelve la ruta o None."""
+    import shutil
+    import urllib.request
+    import zipfile
+    p = shutil.which("deno")
+    if p:
+        return p
+    base = os.path.dirname(os.path.abspath(__file__))
+    destino = os.path.join(base, "deno")
+    if os.path.exists(destino):
+        return destino
+    url = ("https://github.com/denoland/deno/releases/latest/download/"
+           "deno-x86_64-unknown-linux-gnu.zip")
+    z = os.path.join(base, "deno.zip")
+    try:
+        print("bajando deno...")
+        urllib.request.urlretrieve(url, z)
+        with zipfile.ZipFile(z) as zh:
+            zh.extract("deno", base)
+        os.chmod(destino, 0o755)
+        os.remove(z)
+        return destino
+    except Exception as e:
+        print("no se pudo bajar deno:", e)
+        return None
+
 def descargar(url, carpeta):
     salida = os.path.join(carpeta, "fuente.%(ext)s")
     extra = ["--no-check-certificate"] if os.environ.get("MOTOR_NUBE_SIN_SSL") else []
@@ -65,6 +96,19 @@ def descargar(url, carpeta):
     if cookies:
         extra = extra + ["--cookies", cookies]
         print("usando cookies de YouTube:", cookies)
+    d = _deno()
+    if d:
+        os.environ["PATH"] = os.path.dirname(d) + os.pathsep + os.environ.get("PATH", "")
+        print("deno listo:", d)
+    # Lista de formatos que YouTube sirve aquí (con las
+    # cookies): si vuelve a fallar, el registro muestra
+    # exactamente qué había disponible.
+    try:
+        lf = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + extra +
+                    ["--list-formats", url], timeout=180)
+        print("FORMATOS:\n" + ((lf.stdout or "")[:2500]))
+    except Exception as e:
+        print("no se pudo listar formatos:", e)
     # Formatos en fila: el primero es el de siempre; los
     # demás son respaldos porque YouTube a veces sirve el
     # audio en un codec nuevo (iamf Opus) que yt-dlp no
