@@ -833,7 +833,7 @@ def procesar_tramo(fuente, trabajo, salida_dir, cfg, clips, numero, base):
             for _, centro in centros:
                 if len(hechos) >= por_ciclo:
                     break
-                dur = min(dur_max, max(dur_min, 40))
+                dur = min(dur_max, max(dur_min, 90))
                 ini = max(a, min(centro - dur // 3, int(dur_total) - dur))
                 fin = ini + dur
                 if any(not (fin <= h[0] - 5 or ini >= h[1] + 5) for h in hechos):
