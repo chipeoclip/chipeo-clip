@@ -387,18 +387,23 @@ def _deno():
     if p:
         return p
     base = os.path.dirname(os.path.abspath(__file__))
-    destino = os.path.join(base, "deno")
+    if os.name == "nt":
+        nombre_bin, asset = "deno.exe", "deno-x86_64-pc-windows-msvc.zip"
+    else:
+        nombre_bin, asset = "deno", "deno-x86_64-unknown-linux-gnu.zip"
+    destino = os.path.join(base, nombre_bin)
     if os.path.exists(destino):
         return destino
     url = ("https://github.com/denoland/deno/releases/latest/download/"
-           "deno-x86_64-unknown-linux-gnu.zip")
+           + asset)
     z = os.path.join(base, "deno.zip")
     try:
         print("bajando deno...")
         urllib.request.urlretrieve(url, z)
         with zipfile.ZipFile(z) as zh:
-            zh.extract("deno", base)
-        os.chmod(destino, 0o755)
+            zh.extract(nombre_bin, base)
+        if os.name != "nt":
+            os.chmod(destino, 0o755)
         os.remove(z)
         return destino
     except Exception as e:
@@ -652,6 +657,8 @@ def fmt(s):
 def main():
     import shutil
     if not shutil.which("ffprobe") or not shutil.which("ffmpeg"):
+        if os.name == "nt":
+            raise RuntimeError("falta ffmpeg/ffprobe: lo baja hacer_clips.bat")
         print("falta ffmpeg/ffprobe en el servidor, instalando...")
         correr(["sudo", "apt-get", "update", "-qq"], timeout=300)
         correr(["sudo", "apt-get", "install", "-y", "-qq", "ffmpeg"],
