@@ -716,20 +716,26 @@ def crop_x_persona(fuente, ini, fin, carpeta):
         return None
 
 def seguir_persona(fuente, ini, fin, carpeta):
-    """Seguimiento DE VERDAD: detecta la cara cada 2 s durante
-    el clip y devuelve el recorte vertical con su posicion
-    (x, y) en cada momento, para que el recorte SIGA a la
-    persona en vez de quedarse fijo donde estaba al empezar
-    el clip. Devuelve (ancho, alto, puntos, cx_med) donde
+    """Seguimiento DE VERDAD (v19: GRUPO persistente): detecta las
+    caras cada 2 s durante el clip y devuelve el recorte vertical
+    con su posicion (x, y) en cada momento, para que el recorte
+    SIGA al GRUPO en vez de quedarse con una sola persona.
+    Cuando hay DOS O MAS personas hablando, el recorte se abre
+    para incluirlas a TODAS y se QUEDA con el grupo aunque una
+    cara se pierda unos segundos (gafas de sol, perfil, de
+    espaldas, se da la vuelta): una cara que se deja de detectar
+    no significa que la persona se fue. Cuando solo hay una
+    persona, se mantiene el zoom con seguimiento de esa cara,
+    como antes. Devuelve (ancho, alto, puntos, cx_med) donde
     puntos es [(t, x, y), ...] con t en segundos desde el
     inicio del clip, o None si no se detecta a nadie
     (respaldo: recorte 9:16 al centro, altura completa).
-    Si en un cuadro no se ve cara, se mantiene la ultima
-    posicion conocida; si el clip empieza sin cara, se usa
-    la primera que aparece (nunca se salta al centro). Las
-    posiciones se suavizan con promedio de 3 muestras para
-    que el recorte no brinque con un falso positivo ni con
-    un cambio de plano."""
+    Si en un cuadro no se ve cara, se mantiene la caja del
+    grupo del cuadro mas cercano que si lo tenia completo;
+    si el clip empieza sin cara, se usa la primera que aparece
+    (nunca se salta al centro). Las posiciones se suavizan con
+    promedio de 3 muestras para que el recorte no brinque con
+    un falso positivo ni con un cambio de plano."""
     det = detector_caras()
     if det is None:
         return None
@@ -754,7 +760,11 @@ def seguir_persona(fuente, ini, fin, carpeta):
                 os.path.join(carpeta, "seg-%03d.jpg")], timeout=300)
         fotos = sorted(n for n in os.listdir(carpeta)
                        if n.startswith("seg-") and n.endswith(".jpg"))
-        muestras = []  # (cx, cy, cara_h, span) por cuadro
+        # Por cuadro: (n_caras, gx0, gx1, cy, cara_h, cara_w) en
+        # fracciones del cuadro. [gx0, gx1] es la caja del GRUPO:
+        # de la cara de mas a la izquierda a la de mas a la
+        # derecha (bordes de cara, no centros).
+        muestras = []
         for n in fotos:
             img = cv2.imread(os.path.join(carpeta, n))
             if img is None:
@@ -770,12 +780,12 @@ def seguir_persona(fuente, ini, fin, carpeta):
                       (float(f[1]) + float(f[3]) / 2) / hh,
                       float(f[3]) / hh,
                       float(f[2]) / ww) for f in det_car]
-            cx = sum(c[0] for c in caras) / len(caras)
+            gx0 = min(c[0] - c[3] / 2 for c in caras)
+            gx1 = max(c[0] + c[3] / 2 for c in caras)
             cy = sum(c[1] for c in caras) / len(caras)
             cara_h = sorted(c[2] for c in caras)[len(caras) // 2]
-            x0 = min(c[0] - c[3] / 2 for c in caras)
-            x1 = max(c[0] + c[3] / 2 for c in caras)
-            muestras.append((cx, cy, cara_h, x1 - x0))
+            cara_w = sorted(c[3] for c in caras)[len(caras) // 2]
+            muestras.append((len(caras), gx0, gx1, cy, cara_h, cara_w))
         # Limpieza de los cuadros de muestra.
         for n in fotos:
             try:
@@ -785,35 +795,57 @@ def seguir_persona(fuente, ini, fin, carpeta):
         validas = [m for m in muestras if m is not None]
         if not validas:
             return None
-        # Huecos sin cara: se mantiene la ultima posicion
-        # conocida; si el clip empieza sin cara, se usa la
-        # primera que aparece.
-        rellenas = []
-        ultima = None
-        for m in muestras:
-            if m is not None:
-                ultima = m
-            rellenas.append(ultima)
-        primera = next(m for m in rellenas if m is not None)
-        rellenas = [m if m is not None else primera for m in rellenas]
+        # --- v19: GRUPO persistente ---
+        # El grupo es la mayor cantidad de caras que se ve en el
+        # clip. Si en un cuadro se ven menos caras (una se pierde
+        # por gafas, perfil o porque se da la vuelta), NO se
+        # achica el recorte ni se mueve a la cara que quedo: se
+        # mantiene la caja del grupo del cuadro con el grupo
+        # completo mas cercano en el tiempo. Asi las dos personas
+        # que hablan se quedan en cuadro todo el clip. Con una
+        # sola persona esto no cambia nada (n_max = 1).
+        n_max = max(m[0] for m in validas)
+        ref_idx = [k for k, m in enumerate(muestras)
+                   if m is not None and m[0] == n_max]
+
+        def caja_grupo(k):
+            m = muestras[k]
+            if m is not None and m[0] >= n_max:
+                return m
+            mejor = min(ref_idx, key=lambda j: abs(j - k))
+            return muestras[mejor]
+
+        efectivas = [caja_grupo(k) for k in range(len(muestras))]
         # Tamano del recorte (fijo en todo el clip): cara
-        # mediana x 7.5 con 15% de aire, como antes.
-        cara_h = sorted(m[2] for m in validas)[len(validas) // 2]
-        span_max = max(m[3] for m in validas)
+        # mediana x 7.5 con 15% de aire, como antes; y el ancho
+        # que pide el grupo (caja + media cara de margen de
+        # cuerpo a cada lado, los hombros pasan de la cara).
+        cara_h = sorted(m[4] for m in validas)[len(validas) // 2]
+        cara_w_med = sorted(m[5] for m in validas)[len(validas) // 2]
+        span_max = max((m[2] - m[1]) + cara_w_med for m in efectivas)
         alto = cara_h * 7.5 * 1.15
         alto = max(0.5, min(1.0, alto))
-        alto = max(alto, span_max * 16 / 9)
+        # v19: el alto que cubre un ancho dado es
+        # span * (ancho/alto de la fuente) * 16/9. En 16:9 eso es
+        # span * 3.16, NO span * 16/9: el 16/9 solo vale si la
+        # fuente fuera cuadrada. Con el factor viejo el recorte
+        # salia casi la mitad de angosto de lo que pide el grupo
+        # y la segunda persona quedaba fuera del cuadro.
+        alto = max(alto, span_max * (w / h) * (16 / 9))
         alto = min(1.0, alto)
         alto_px = int(alto * h) & ~1
         ancho_px = int(alto_px * 9 / 16) & ~1
         # Posicion por cuadro, con suavizado (promedio de 3
-        # muestras) para que el recorte no brinque.
+        # muestras) para que el recorte no brinque. El centro es
+        # el centro de la CAJA DEL GRUPO, no la media de las
+        # caras detectadas en ese cuadro (que se mueve cuando
+        # una cara se pierde).
         puntos = []
-        n_m = len(rellenas)
+        n_m = len(efectivas)
         for k in range(n_m):
-            vec = rellenas[max(0, k - 1):min(n_m, k + 2)]
-            cx = sum(m[0] for m in vec) / len(vec)
-            cy = sum(m[1] for m in vec) / len(vec)
+            vec = efectivas[max(0, k - 1):min(n_m, k + 2)]
+            cx = sum((m[1] + m[2]) / 2 for m in vec) / len(vec)
+            cy = sum(m[3] for m in vec) / len(vec)
             x = int(cx * w - ancho_px / 2) & ~1
             x = max(0, min(x, w - ancho_px))
             y = int(cy * h - alto_px * 0.19) & ~1
@@ -822,7 +854,7 @@ def seguir_persona(fuente, ini, fin, carpeta):
         # El ultimo punto cubre hasta el final del clip.
         if puntos[-1][0] < dur:
             puntos.append((dur, puntos[-1][1], puntos[-1][2]))
-        cx_med = sum(m[0] for m in validas) / len(validas)
+        cx_med = sum((m[1] + m[2]) / 2 for m in efectivas) / len(efectivas)
         return (ancho_px, alto_px, puntos, round(cx_med, 3))
     except Exception:
         return None
@@ -974,14 +1006,26 @@ def _modelo_whisper():
     try:
         from faster_whisper import WhisperModel
     except Exception:
-        try:
-            print("instalando faster-whisper para los subtitulos...")
-            correr([sys.executable, "-m", "pip", "install", "-q",
-                    "--disable-pip-version-check", "faster-whisper"],
-                   timeout=600)
-            from faster_whisper import WhisperModel
-        except Exception as e:
-            print("no se pudo instalar faster-whisper:", str(e)[:120])
+        # v19: dos intentos de instalacion (el segundo sin cache,
+        # que a veces falla en Windows). Si ninguno funciona, los
+        # clips salen sin subtitulos pero nunca se pierden.
+        instalado = False
+        for args_extra in ([], ["--no-cache-dir"]):
+            try:
+                print("instalando faster-whisper para los subtitulos...")
+                correr([sys.executable, "-m", "pip", "install", "-q",
+                        "--disable-pip-version-check"] + args_extra +
+                       ["faster-whisper"], timeout=600)
+                from faster_whisper import WhisperModel
+                instalado = True
+                break
+            except Exception as e:
+                print("intento de instalar faster-whisper fallo:",
+                      str(e)[:120])
+        if not instalado:
+            print("AVISO: sin faster-whisper los clips saldran SIN "
+                  "subtitulos. Revisar la conexion o instalar a mano: "
+                  "pip install faster-whisper")
             _WHISPER_FALLO = True
             return None
     try:
@@ -1380,6 +1424,11 @@ def procesar_tramo(fuente, trabajo, salida_dir, cfg, clips, numero, base):
     formato = cfg.get("formato", "vertical")
     marca = ruta_marca(cfg, trabajo)
     subs = cfg.get("subs", "si")
+    # v19: si en el tramo anterior fallo instalar/cargar Whisper
+    # (sin internet, pip roto...), reintentarlo en este tramo en
+    # vez de dejar los subtitulos apagados todo el live.
+    global _WHISPER_FALLO
+    _WHISPER_FALLO = False
     pr = correr(["ffprobe", "-v", "error", "-show_entries",
                  "format=duration", "-of", "json", fuente])
     dur_total = float(json.loads(pr.stdout)["format"]["duration"])
@@ -1532,6 +1581,23 @@ def main():
     os.makedirs(salida_dir, exist_ok=True)
     trabajo = os.path.join(salida_dir, "_trabajo")
     os.makedirs(trabajo, exist_ok=True)
+
+    # v19: avisar en voz alta que va a pasar con los subtitulos,
+    # para que se vea en la ventana del vigilante si la PC los
+    # esta quemando o no (los clips de la v17 salian sin ellos).
+    subs_cfg = cfg.get("subs", "si")
+    print("MOTOR v19 - subtitulos cfg=%s" % subs_cfg)
+    if str(subs_cfg).lower() not in ("no", "0", "false", ""):
+        try:
+            import faster_whisper  # noqa: F401  (solo comprobar)
+            print("SUBTITULOS: faster-whisper instalado; el modelo "
+                  "base se carga al cortar el primer clip")
+        except Exception:
+            print("SUBTITULOS: faster-whisper NO instalado; se "
+                  "intentara instalar al cortar el primer clip "
+                  "(si falla, los clips saldran SIN subtitulos)")
+    else:
+        print("SUBTITULOS: apagados por cfg (subs=no)")
 
     # ¿Es un live? Se detecta por la duracion (NA = en vivo) y se
     # procesa de 10 en 10 minutos, subiendo los clips de cada

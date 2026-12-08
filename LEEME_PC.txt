@@ -38,9 +38,22 @@ del chat. Cuando Muse mande un motor nuevo, el vigilante lo ve
 solo, lo baja y se reinicia con la version nueva. Tu no haces
 nada. Los archivos .bat casi nunca cambian; si alguno cambia,
 Muse te avisa y te manda solo ese archivo.
-VERSION DEL MOTOR: v18 (audio corregido + subtitulos quemados
-+ brutos guardados + marca de agua). El numero esta en
-motor_version.txt.
+VERSION DEL MOTOR: v19 (dos personas en cuadro + subtitulos
+asegurados). El numero esta en motor_version.txt.
+- ENCUADRE: cuando DOS personas hablan, el recorte se abre para
+  que salgan las DOS y se queda con el grupo aunque una cara se
+  pierda unos segundos (gafas, perfil, de espaldas). Con una sola
+  persona, el zoom con seguimiento sigue igual que antes.
+  OJO: en 9:16 el recorte no puede ser mas ancho que la altura
+  del video; si dos personas estan muy separadas en un plano
+  amplio, cada una puede perder un pedacito del borde, pero
+  ninguna se queda fuera del clip.
+- SUBTITULOS: el motor ahora avisa en su ventana si los
+  subtitulos van a salir o no (MOTOR v19 - subtitulos...). Si
+  dice que faster-whisper no esta instalado, lo instala solo al
+  cortar el primer clip; si la instalacion falla, lo reintenta
+  en el siguiente tramo. Si los clips siguen saliendo sin
+  subtitulos, mira esa ventana: ahi dice el motivo.
 MARCA DE AGUA: para que tus clips lleven TU imagen, pon tu PNG
 transparente como marca.png en esta misma carpeta (junto al
 motor). Si no hay marca.png, el clip sale sin marca. Nunca sale
