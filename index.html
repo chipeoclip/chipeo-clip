@@ -630,17 +630,25 @@
       .vc360-prog{height:10px;background:#050607;border:1px solid rgba(56,189,248,.3);border-radius:99px;overflow:hidden;margin-top:10px;display:none}
       .vc360-prog i{display:block;height:100%;width:0%;background:#38bdf8;transition:width .3s}
       /* 1.50: tarjetas de clips GRANDES y en vertical 9:16 */
-      .vc360-gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:8px}
+      /* 1.58: tarjetas TODAVÍA MÁS GRANDES (mínimo 320px: en el
+         teléfono una sola columna a lo ancho) + botón de play
+         grande sobre la carátula */
+      .vc360-gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;margin-top:8px}
       .vc360-clip{background:#050607;border:1px solid rgba(56,189,248,.25);border-radius:12px;overflow:hidden}
+      .vc360-clip.reproduciendo{border-color:#38bdf8}
       .vc360-clip img{width:100%;aspect-ratio:9/16;object-fit:cover;display:block;background:#000}
-      .vc360-clip .cuerpo{padding:12px}
-      .vc360-clip .punt{position:absolute;top:6px;left:6px;background:#38bdf8;color:#03131d;font-weight:900;border-radius:8px;padding:2px 7px;font-size:13px}
-      .vc360-clip .foto{position:relative}
-      .vc360-clip h5{margin:0 0 4px;font-size:16px}
-      .vc360-clip .meta{font-size:13px;opacity:.85}
+      .vc360-clip .cuerpo{padding:14px}
+      .vc360-clip .punt{position:absolute;top:8px;left:8px;background:#38bdf8;color:#03131d;font-weight:900;border-radius:8px;padding:3px 9px;font-size:14px}
+      .vc360-clip .foto{position:relative;cursor:pointer}
+      .vc360-clip .foto .playbtn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:78px;height:78px;border-radius:50%;background:rgba(56,189,248,.93);color:#03131d;border:3px solid rgba(255,255,255,.9);font-size:32px;font-weight:900;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 26px rgba(0,0,0,.6);padding:0 0 0 6px;line-height:1}
+      .vc360-clip .foto .playbtn:active{transform:translate(-50%,-50%) scale(.93)}
+      .vc360-clip .foto .dur{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.78);color:#fff;font-weight:800;border-radius:8px;padding:2px 8px;font-size:13px}
+      .vc360-clip.reproduciendo .foto .playbtn{display:none}
+      .vc360-clip h5{margin:0 0 4px;font-size:18px}
+      .vc360-clip .meta{font-size:14px;opacity:.85}
       .vc360-chip{display:inline-block;background:#10151b;border:1px solid rgba(56,189,248,.3);border-radius:99px;padding:1px 8px;font-size:11px;margin:2px 2px 0 0;opacity:.85}
       .vc360-acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
-      .vc360-acts button{flex:1;cursor:pointer;font-weight:700;border-radius:8px;border:1px solid rgba(56,189,248,.25);background:transparent;color:#cfe6f5;padding:8px 3px;font-size:13px;min-height:40px}
+      .vc360-acts button{flex:1;cursor:pointer;font-weight:700;border-radius:8px;border:1px solid rgba(56,189,248,.25);background:transparent;color:#cfe6f5;padding:10px 3px;font-size:14px;min-height:46px}
       .vc360-acts button[data-ver]{flex:2.2;background:#38bdf8;color:#03131d;border-color:transparent;font-weight:900;font-size:14px}
       .vc360-preview{margin-top:10px;background:#000;border:1px solid #2b3f7d;border-radius:10px;overflow:hidden}
       .vc360-preview[hidden]{display:none}
@@ -1117,9 +1125,10 @@
     <section class="view" id="view-marca">
     <div class="card">
       <h3>💧 Tu marca de agua</h3>
-      <div class="opts">Sube tu imagen sin fondo (PNG transparente) y mírala puesta sobre un video de ejemplo, en la esquina y el tamaño que elijas. Tu elección queda guardada en este navegador; la marca sale en los clips que la página corta aquí.</div>
+      <div class="opts">Sube tu imagen sin fondo (PNG transparente) y mírala puesta sobre un video de ejemplo, en la esquina y el tamaño que elijas. Tu imagen queda guardada en este navegador y se manda al motor con cada trabajo, para que salga quemada en tus clips.</div>
       <div class="linkbar">
         <label class="btn-file" style="cursor:pointer">🖼 Subir mi imagen<input id="mk-file" type="file" accept="image/*" style="display:none"></label>
+        <button type="button" class="btn-file" id="mk-quitar" style="cursor:pointer">✖ Quitar mi marca</button>
       </div>
       <div class="checker" id="mk-checker" style="display:none"><img id="mk-img" alt="Tu marca de agua"></div>
       <div class="selrow">
@@ -3810,20 +3819,57 @@ var REGISTRO_URL = "";
     if (pos === 'tl') { img.style.top = '10px'; img.style.left = '10px'; }
     try { localStorage.setItem('cc_mk', JSON.stringify({ size: size, pos: pos })); } catch (e) {}
   }
+  /* 1.58: la imagen se reduce a 200px de ancho (lo que el motor
+     usa para quemarla) antes de guardarla, para no inflar el
+     trabajo que se manda al motor. Queda guardada en este
+     navegador (cc_mk_img) y se manda al motor con cada trabajo. */
+  function mkReducir(dataUrl, cb){
+    var im = new Image();
+    im.onload = function(){
+      try{
+        var w = im.naturalWidth || im.width, h = im.naturalHeight || im.height;
+        if (w <= 200) { cb(dataUrl); return; }
+        var cv = document.createElement('canvas');
+        cv.width = 200; cv.height = Math.max(1, Math.round(h * 200 / w));
+        cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+        cb(cv.toDataURL('image/png'));
+      }catch(e){ cb(dataUrl); }
+    };
+    im.onerror = function(){ cb(dataUrl); };
+    im.src = dataUrl;
+  }
+  function mkGuardar(){
+    if (!mkDataUrl) return;
+    try { localStorage.setItem('cc_mk_img', mkDataUrl); }
+    catch (e) { el('mk-estado').textContent = 'Tu imagen quedó puesta, pero este navegador no me dejó guardarla: súbela de nuevo si recargas la página.'; }
+  }
   el('mk-file').addEventListener('change', function(){
     var f = this.files && this.files[0];
     if (!f) return;
     var r = new FileReader();
     r.onload = function(){
-      mkDataUrl = r.result;
-      el('mk-img').src = mkDataUrl;
-      el('mk-checker').style.display = '';
-      el('mk-estado').textContent = 'Tu imagen: ' + f.name + ' — mírala puesta en el cuadro de ejemplo.';
-      mkAplicar();
-      logHist('Marca de agua subida: ' + f.name);
+      mkReducir(r.result, function(reducida){
+        mkDataUrl = reducida;
+        el('mk-img').src = mkDataUrl;
+        el('mk-checker').style.display = '';
+        el('mk-estado').textContent = 'Tu imagen: ' + f.name + ' — guardada en este navegador y se manda al motor con cada trabajo, para que salga quemada en tus clips.';
+        mkAplicar();
+        mkGuardar();
+        logHist('Marca de agua subida: ' + f.name);
+      });
     };
     r.readAsDataURL(f);
     this.value = '';
+  });
+  var mkQ = el('mk-quitar');
+  if (mkQ) mkQ.addEventListener('click', function(){
+    mkDataUrl = null;
+    try { localStorage.removeItem('cc_mk_img'); } catch (e) {}
+    el('mk-img').removeAttribute('src');
+    el('mk-checker').style.display = 'none';
+    var fr = el('mk-frame-img'); fr.style.display = 'none'; fr.removeAttribute('src');
+    el('mk-estado').textContent = 'Sin marca de agua: los clips salen sin logo.';
+    logHist('Marca de agua quitada.');
   });
   el('mk-size').addEventListener('change', mkAplicar);
   el('mk-pos').addEventListener('change', mkAplicar);
@@ -3831,6 +3877,14 @@ var REGISTRO_URL = "";
     try {
       var s = JSON.parse(localStorage.getItem('cc_mk') || 'null');
       if (s) { el('mk-size').value = s.size; el('mk-pos').value = s.pos; }
+      var img = localStorage.getItem('cc_mk_img');
+      if (img) {
+        mkDataUrl = img;
+        el('mk-img').src = mkDataUrl;
+        el('mk-checker').style.display = '';
+        el('mk-estado').textContent = 'Tu marca está guardada: se manda al motor con cada trabajo, para que salga quemada en tus clips.';
+        mkAplicar();
+      }
     } catch (e) {}
   })();
   // ---------- Subtítulos: vista previa viva ----------
@@ -4487,6 +4541,7 @@ var REGISTRO_URL = "";
   }
   function cerrarPreview(card){
     if(!card) return;
+    card.classList.remove('reproduciendo');
     var box=card.querySelector('[data-preview]');
     var btn=card.querySelector('[data-ver]');
     var pv=card._previewVideo;
@@ -4508,6 +4563,8 @@ var REGISTRO_URL = "";
     if(!box.hidden){ cerrarPreview(card); return; }
     cerrarOtrasPreviews(card);
     box.hidden=false; box.innerHTML='';
+    card.classList.add('reproduciendo');
+    try{ box.scrollIntoView({behavior:'smooth', block:'center'}); }catch(e){}
     /* 1.51: ZOOM CON SEGUIMIENTO CORPORAL: el clip se dibuja en un
        lienzo 9:16 que recorta el cuadro y sigue a la persona que se
        mueve (la columna con más movimiento). El video real queda
@@ -4574,6 +4631,8 @@ var REGISTRO_URL = "";
     if(!box.hidden){ cerrarPreview(card); return; }
     cerrarOtrasPreviews(card);
     box.hidden=false; box.innerHTML='';
+    card.classList.add('reproduciendo');
+    try{ box.scrollIntoView({behavior:'smooth', block:'center'}); }catch(e){}
     /* 1.51: el reproductor de YouTube llena el cuadro 9:16 con zoom
        (se recortan los lados) y panea despacio de lado a lado, para
        que la persona quede grande a pantalla completa. */
@@ -4631,6 +4690,19 @@ var REGISTRO_URL = "";
     btn.addEventListener('click', function(){ box.hidden=!box.hidden; btn.textContent=box.hidden?'🤖 Textos IA':'🤖 Textos IA · cerrar'; });
     cuerpo.appendChild(btn); cuerpo.appendChild(box);
   }
+  /* 1.58: botón de play GRANDE sobre la carátula de cada clip.
+     Al darle, el botón se quita y el video arranca ahí mismo en
+     la página (es lo mismo que darle a «▶ Ver»); la tarjeta
+     muestra el título, el rango, la puntuación y la duración. */
+  function ponerBotonPlay(card, durTxt){
+    var foto=card.querySelector('.foto'); if(!foto) return;
+    if(foto.querySelector('.playbtn')) return;
+    var b=document.createElement('button'); b.type='button'; b.className='playbtn'; b.setAttribute('aria-label','Ver clip'); b.textContent='▶';
+    b.addEventListener('click', function(ev){ ev.stopPropagation(); var v=card.querySelector('[data-ver]'); if(v) v.click(); });
+    foto.appendChild(b);
+    if(durTxt){ var d=document.createElement('span'); d.className='dur'; d.textContent=durTxt; foto.appendChild(d); }
+    foto.addEventListener('click', function(){ var v=card.querySelector('[data-ver]'); if(v) v.click(); });
+  }
   function crearTarjeta(c){
     clipsHechos.push(c);
     el('vc-galeria-vacio').style.display='none';
@@ -4662,6 +4734,7 @@ var REGISTRO_URL = "";
       if(!clipsHechos.length) el('vc-galeria-vacio').style.display='block';
     });
     agregarTextosIA(card, { punt:c.punt, dur:(c.fin-c.inicio), rango:fmt(c.inicio)+'–'+fmt(c.fin), cat:cfg['vc-cat'], manual:!!c.manual, visual:!!c.visual });
+    ponerBotonPlay(card, Math.round(c.fin-c.inicio)+'s');
     el('vc-galeria').appendChild(card);
   }
   function guardarEnMisClips(c, titulo){
@@ -4750,9 +4823,16 @@ var REGISTRO_URL = "";
   var clipsServidor=0, clipsServVistos={}, pollMotorT=null;
   function cfgMotor(){
     var c=leerCfg();
-    return { clips:parseInt(c['vc-clips'],10)||3, intervalo:parseInt(c['vc-intervalo'],10)||5,
+    /* 1.58: la marca de agua que el usuario subió en «Marca de agua»
+       (guardada en este navegador como cc_mk_img, ya reducida a
+       200px) viaja al motor en el cfg: el motor la quema en los clips. */
+    var marca=null;
+    try{ marca=localStorage.getItem('cc_mk_img')||null; }catch(e){}
+    var cfg={ clips:parseInt(c['vc-clips'],10)||3, intervalo:parseInt(c['vc-intervalo'],10)||5,
              durmin:parseInt(c['vc-durmin'],10)||25, durmax:parseInt(c['vc-durmax'],10)||50,
              subs:c['vc-subs'], categoria:c['vc-cat'], idioma:c['vc-idioma'], formato:c['vc-formato'] };
+    if(marca) cfg.marca=marca;
+    return cfg;
   }
   function crearTarjetaNube(c){
     if(c.id && clipsServVistos[c.id]) return;
@@ -4786,6 +4866,7 @@ var REGISTRO_URL = "";
     });
     card._vc={ kind:'nube', id:c.id, titulo:c.titulo, dur:c.dur, rango:c.rango, punt:c.punt, categoria:c.categoria, mp4:c.mp4, foto:c.foto, archivo:c.archivo };
     agregarTextosIA(card, { punt:c.punt, dur:c.dur, rango:c.rango, cat:c.categoria, manual:false });
+    ponerBotonPlay(card, c.dur+'s');
     el('vc-galeria').appendChild(card);
     pintarStats();
     persistirGaleria();
@@ -4931,6 +5012,7 @@ var REGISTRO_URL = "";
     });
     card._vc={ kind:'yt', yt:ytIdActual, inicio:c.inicio, fin:c.fin, punt:c.punt, auto:!!c.auto };
     agregarTextosIA(card, { punt:c.punt, dur:(c.fin-c.inicio), rango:fmt(c.inicio)+'–'+fmt(c.fin), cat:leerCfg()['vc-cat'], manual:!c.auto });
+    ponerBotonPlay(card, Math.round(c.fin-c.inicio)+'s');
     el('vc-galeria').appendChild(card);
     clipsManualesYt++;
     pintarStats();
@@ -5362,6 +5444,7 @@ var REGISTRO_URL = "";
       if(!el('vc-galeria').children.length) el('vc-galeria-vacio').style.display='block';
     });
     agregarTextosIA(card, { punt:punt, dur:(rFin-rIni), rango:fmt(rIni)+'–'+fmt(rFin), cat:cfg['vc-cat'], manual:(titulo.indexOf('manual')>=0), visual:!!visual });
+    ponerBotonPlay(card, Math.round(rFin-rIni)+'s');
     el('vc-galeria').appendChild(card);
     pintarStats();
   }
