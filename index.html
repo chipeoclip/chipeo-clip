@@ -787,9 +787,27 @@
       </div>
       </details>
       <div class="opts vc146-legal" style="margin-top:10px">Se procesan fuentes públicas o autorizadas. La app no evita DRM ni restricciones de acceso. Eres responsable de tener los derechos de los videos que cortes.</div>
+      <!-- 1.59: VER CLIPS DE UN TRABAJO ANTERIOR. La galería solo
+           mostraba los clips del proceso en vivo de esta sesión;
+           si el trabajo ya corrió (en el teléfono o en la PC), la
+           galería quedaba vacía y había que volver a darle a
+           Empezar (y el motor lo cortaba todo de nuevo). Ahora se
+           pega el código del trabajo o se toca uno de la lista, y
+           los clips de ese release aparecen con sus tarjetas
+           grandes, con su foto, su puntuación y su rango. -->
+      <div class="opts" style="margin-top:14px;font-weight:800">VER CLIPS DE UN TRABAJO ANTERIOR</div>
+      <div class="oknote" id="vc-viejos" style="margin-top:6px">
+        <div style="font-size:13px;opacity:.85">Si los clips ya se cortaron en otro momento (en el teléfono o en la PC), escribe el código del trabajo y aparecen en la galería. No hace falta volver a darle a Empezar.</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center">
+          <input class="inp" id="vc-job-codigo" type="text" placeholder="Código del trabajo, ej. mxedfvsq" style="flex:1;min-width:170px" autocomplete="off">
+          <button type="button" class="btn-file" id="vc-job-cargar" style="cursor:pointer;font-weight:800">📂 Cargar clips</button>
+        </div>
+        <div class="opts" id="vc-job-estado" style="margin-top:6px"></div>
+        <div id="vc-job-lista" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div>
+      </div>
       <div class="opts" style="margin-top:14px;font-weight:800">CLIPS GENERADOS</div>
       <div class="vc360-gal" id="vc-galeria"></div>
-      <div class="oknote" id="vc-galeria-vacio" style="display:block">Todavía no hay clips de este proceso. Cuando el análisis saque un clip, aparece aquí mismo, con su foto, su puntuación y su rango.</div>
+      <div class="oknote" id="vc-galeria-vacio" style="display:block">Todavía no hay clips de este proceso. Cuando el análisis saque un clip, aparece aquí mismo, con su foto, su puntuación y su rango. Si los clips ya se cortaron antes, carga el trabajo arriba («Ver clips de un trabajo anterior»).</div>
     </div>
     <!-- VISOR VIEJO DE EN VIVO: oculto a propósito (pedido del
          dueño, 2026-12-03: «está ligando lo viejo con lo nuevo»).
@@ -4840,9 +4858,10 @@ var REGISTRO_URL = "";
     clipsServidor++;
     el('vc-galeria-vacio').style.display='none';
     var card=document.createElement('div'); card.className='vc360-clip';
-    card.innerHTML='<div class="foto"><img src="'+(c.foto||'')+'" alt=""><span class="punt">'+c.punt+'</span></div>'+
+    var metaTxt=(c.dur?c.dur+'s':'')+((c.dur&&c.rango)?' · ':'')+(c.rango||'');
+    card.innerHTML='<div class="foto"><img src="'+(c.foto||'')+'" alt="">'+((c.punt!==''&&c.punt!=null)?'<span class="punt">'+c.punt+'</span>':'')+'</div>'+
       '<div class="cuerpo"><h5>'+c.titulo+'</h5>'+
-      '<div class="meta">'+c.dur+'s · '+c.rango+'</div>'+
+      '<div class="meta">'+metaTxt+'</div>'+
       '<span class="vc360-chip">'+c.categoria+'</span><span class="vc360-chip" data-estado-chip>Automático</span>'+
       '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-bajar="1">⬇ Bajar</button><button type="button" data-quitar="1">✖</button></div><div class="vc360-preview" data-preview hidden></div></div>';
     card.querySelector('[data-ver]').addEventListener('click', function(){
@@ -4866,7 +4885,7 @@ var REGISTRO_URL = "";
     });
     card._vc={ kind:'nube', id:c.id, titulo:c.titulo, dur:c.dur, rango:c.rango, punt:c.punt, categoria:c.categoria, mp4:c.mp4, foto:c.foto, archivo:c.archivo };
     agregarTextosIA(card, { punt:c.punt, dur:c.dur, rango:c.rango, cat:c.categoria, manual:false });
-    ponerBotonPlay(card, c.dur+'s');
+    ponerBotonPlay(card, c.dur?c.dur+'s':'');
     el('vc-galeria').appendChild(card);
     pintarStats();
     persistirGaleria();
@@ -4951,6 +4970,113 @@ var REGISTRO_URL = "";
       scanEstado('Motor: sin respuesta.');
     });
   }
+  /* 1.59: CARGAR CLIPS DE UN TRABAJO VIEJO. La galería solo mostraba
+     los clips del proceso en vivo de esta sesión; si el trabajo ya
+     corrió (en el teléfono o en la PC), la galería quedaba vacía y
+     había que volver a darle a Empezar (y el motor lo cortaba todo
+     de nuevo). Ahora se pega el código del trabajo (ej. mxedfvsq)
+     o se toca uno de la lista, y los clips de ese release
+     (nube-<job>) aparecen con las mismas tarjetas grandes de 1.58.
+     Primero se lee resultado.json directo de la descarga del
+     release (sin API, como ya hace el sondeo del motor); si eso
+     falla, se usa la API de GitHub para listar los assets y se
+     intenta de nuevo; si la API también falla, se dice claro en
+     la página, no queda la galería vacía sin explicación.
+     Volver a darle a «Cargar clips» trae los clips nuevos del
+     trabajo que sigue corriendo; las tarjetas no se duplican
+     (crearTarjetaNube las marca por id). */
+  var trabajoCargado=null;
+  function estadoJob(t){ var e=el('vc-job-estado'); if(e) e.textContent=t||''; }
+  function normalizarJob(s){
+    s=(s||'').trim().toLowerCase().replace(/^nube-/,'');
+    return s.replace(/[^a-z0-9_-]/g,'');
+  }
+  function pintarTrabajo(job, res, assets){
+    var total=(res && res.clips) ? res.clips : [];
+    var n=0;
+    total.forEach(function(cl){
+      if(!cl.archivo) return;
+      crearTarjetaNube({ id:'nube-'+job+'-'+cl.archivo, titulo:'Clip automático · '+cl.rango, dur:cl.duracion, rango:cl.rango, punt:cl.punt, categoria:cl.categoria||'general', mp4:assets[cl.archivo]||'', foto:assets[cl.foto]||'', archivo:cl.archivo });
+      n++;
+    });
+    if(!n){
+      /* Sin resultado.json: armar desde los assets clip-*.mp4.
+         Sin puntuación ni rango que leer, la tarjeta lleva solo el
+         nombre del archivo y su foto; el video se ve igual. */
+      Object.keys(assets).sort().forEach(function(name){
+        var m=name.match(/^(clip-\d+)\.mp4$/);
+        if(!m) return;
+        crearTarjetaNube({ id:'nube-'+job+'-'+name, titulo:'Clip · '+m[1], dur:'', rango:'', punt:'', categoria:'general', mp4:assets[name], foto:assets[m[1]+'.jpg']||'', archivo:name });
+        n++;
+      });
+    }
+    if(n>0){
+      estadoJob('✅ Trabajo '+job+': '+n+' clips en la galería. Toca la carátula o el ▶ para verlos en grande. Si el trabajo sigue corriendo, vuelve a darle a «Cargar clips» para traer los nuevos.');
+      scanEstado('Trabajo '+job+': '+n+' clips cargados.');
+    } else {
+      estadoJob('⚠️ El trabajo «'+job+'» existe pero todavía no tiene clips. Espera a que el motor suba el primero y vuelve a darle a «Cargar clips».');
+    }
+  }
+  function cargarTrabajo(job){
+    job=normalizarJob(job);
+    if(!job){ estadoJob('Escribe el código del trabajo, ej. mxedfvsq.'); return; }
+    trabajoCargado=job;
+    estadoJob('Buscando los clips del trabajo '+job+'…');
+    var tag='nube-'+job;
+    var base='https://github.com/chipeoclip/chipeo-clip/releases/download/'+tag+'/';
+    fetch(base+'resultado.json').then(function(r){ if(!r.ok) throw new Error('sin resultado'); return r.json(); })
+    .then(function(res){
+      var assets={};
+      (res.clips||[]).forEach(function(cl){ if(cl.archivo) assets[cl.archivo]=base+cl.archivo; if(cl.foto) assets[cl.foto]=base+cl.foto; });
+      pintarTrabajo(job, res, assets);
+    })
+    .catch(function(){
+      fetch('https://api.github.com/repos/chipeoclip/chipeo-clip/releases/tags/'+tag)
+      .then(function(r){ if(!r.ok) throw new Error('no hay trabajo'); return r.json(); })
+      .then(function(rel){
+        var assets={};
+        (rel.assets||[]).forEach(function(a){ assets[a.name]=a.browser_download_url; });
+        var resUrl=assets['resultado.json'];
+        if(resUrl){
+          fetch(resUrl).then(function(r){ return r.json(); }).then(function(res){ pintarTrabajo(job, res, assets); }).catch(function(){ pintarTrabajo(job, null, assets); });
+        } else {
+          pintarTrabajo(job, null, assets);
+        }
+      })
+      .catch(function(){
+        estadoJob('⚠️ No encontré el trabajo «'+job+'». Revisa el código (sin «nube-» delante) o que el trabajo exista en GitHub. Si GitHub limitó las consultas, espera un rato y vuelve a intentarlo.');
+      });
+    });
+  }
+  function listarTrabajosRecientes(){
+    var lista=el('vc-job-lista'); if(!lista) return;
+    fetch('https://api.github.com/repos/chipeoclip/chipeo-clip/releases?per_page=20')
+    .then(function(r){ if(!r.ok) throw new Error('api'); return r.json(); })
+    .then(function(rels){
+      var vistos=0;
+      (rels||[]).forEach(function(rel){
+        var tag=rel.tag_name||'';
+        if(tag.indexOf('nube-')!==0) return;
+        if(vistos>=8) return;
+        vistos++;
+        var job=tag.slice(5);
+        var b=document.createElement('button'); b.type='button'; b.className='chip'; b.style.cssText='cursor:pointer;font-weight:800'; b.textContent=job;
+        b.addEventListener('click', function(){ var inp=el('vc-job-codigo'); if(inp) inp.value=job; cargarTrabajo(job); });
+        lista.appendChild(b);
+      });
+      if(!vistos){ lista.textContent='No se pudieron listar los trabajos recientes.'; }
+    })
+    .catch(function(){
+      lista.textContent='No pude listar los trabajos recientes (GitHub limitó las consultas). Escribe el código arriba y dale a «Cargar clips».';
+    });
+  }
+  (function(){
+    var btn=el('vc-job-cargar');
+    if(btn) btn.addEventListener('click', function(){ var inp=el('vc-job-codigo'); cargarTrabajo(inp ? inp.value : ''); });
+    var inp=el('vc-job-codigo');
+    if(inp) inp.addEventListener('keydown', function(ev){ if(ev.key==='Enter'){ ev.preventDefault(); cargarTrabajo(inp.value); } });
+    listarTrabajosRecientes();
+  })();
   function embedYoutube(url){
     var yt=url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/live\/)([A-Za-z0-9_-]{6,})/);
     if(!yt) return false;
