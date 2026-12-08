@@ -19,16 +19,13 @@ import subprocess
 import sys
 import wave
 
-# --- v18: audio, subtitulos, brutos y marca de agua ---
-# Audio: el live de YouTube (HLS) trae el audio ATRASADO respecto
-# a la boca; al cortar se adelanta el audio este tanto (segundos)
-# para que la voz caiga con los labios. Medido: el corte no mete
-# desfase (0.000 s), el desfase viene de la fuente; la correccion
-# por movimiento de boca en la fuente dio 0.1-0.3 s (metodo ruidoso,
-# sin un numero exacto fiable), asi que se usa 0.2 s y se deja
-# ajustable aqui. Si un live sale con el audio adelantado, se baja
-# este numero; si sigue atrasado, se sube.
-AUDIO_ADELANTO_S = 0.2
+# --- v21: audio sin mover + subtitulos letra por letra ---
+# Audio: NO se mueve. El usuario comprobo que adelantar la voz
+# (0.2 s y tambien 0.1 s) la despega de la boca: la voz queda
+# adelante. Orden suya: bajar el video con el audio pegado y
+# no moverlo. Con 0, la cadena de corte no aplica atrim y el
+# audio sale intacto, tal cual viene con el video.
+AUDIO_ADELANTO_S = 0
 # Brutos: tope de disco para los tramos de 10 min guardados.
 BRUTOS_MAX_GB = 150
 # Marca de agua (imagen DEL USUARIO, nunca el logo de ChipeoClip):
@@ -37,14 +34,14 @@ MARCA_ANCHO_V = 200
 MARCA_ANCHO_H = 150
 MARCA_MARGEN = 30
 # Subtitulos quemados: tamano de letra y margen inferior.
-# v20 KARAOKE por palabra: solo la palabra que suena va en
-# AMARILLO y con leve zoom (112%); al pasar a la siguiente,
-# la anterior vuelve a blanco/100%. Se hace con UN evento
-# por palabra (toda la linea visible), NO con \k: el \k
-# clasico deja la palabra cantada en amarillo para siempre
-# y el usuario pidio que vuelva a blanco. El \t tampoco
-# sirve para el zoom por palabra: libass lo aplica a toda
-# la linea (verificado midiendo anchos por palabra).
+# v21 MAQUINA DE ESCRIBIR + KARAOKE: el texto sale LETRA POR
+# LETRA segun hablan; la palabra activa se escribe en AMARILLO
+# y con leve zoom (112%), las ya dichas quedan en blanco/100%
+# y las futuras invisibles. Se hace con UN evento por LETRA
+# (toda la linea presente, sufijo/futuras con \alpha), NO con
+# \k (deja la palabra cantada amarilla para siempre) ni con
+# \t (libass lo aplica a toda la linea). Estilo probado en el
+# re-proceso de clips (subs_pipeline.py).
 SUBS_FUENTE_V = 64
 SUBS_FUENTE_H = 44
 SUBS_MARGEN_V = 120
@@ -1076,14 +1073,15 @@ def _agrupar_palabras(palabras, max_chars=80, max_dur=4.0, max_gap=0.8):
 
 def transcribir_ass(fuente, ini, fin, trabajo, numero, formato):
     """Transcribe el audio de [ini, fin] con faster-whisper y
-    escribe un .ass KARAOKE (v20) con los tiempos relativos al
-    clip (0 = inicio del clip), ya corridos por AUDIO_ADELANTO_S
-    para que sigan al audio corregido. Un evento por palabra:
-    toda la linea visible, solo la palabra que suena en
-    amarillo y con leve zoom a 112%; al pasar a la siguiente,
-    la anterior vuelve a blanco/100%. Devuelve la ruta del
-    .ass o None si no se pudo (sin subtitulos, el clip sale
-    igual)."""
+    escribe un .ass MAQUINA DE ESCRIBIR + KARAOKE (v21) con los
+    tiempos relativos al clip (0 = inicio del clip). El audio
+    no se mueve (AUDIO_ADELANTO_S = 0), asi que los tiempos van
+    tal cual salen de la transcripcion. Un evento por LETRA:
+    el texto sale letra por letra segun hablan, la palabra
+    activa se escribe en amarillo y con leve zoom a 112%, las
+    ya dichas quedan en blanco/100% y las futuras invisibles.
+    Devuelve la ruta del .ass o None si no se pudo (sin
+    subtitulos, el clip sale igual)."""
     modelo = _modelo_whisper()
     if modelo is None:
         return None
@@ -1140,46 +1138,74 @@ def transcribir_ass(fuente, ini, fin, trabajo, numero, formato):
         lineas.append("")
         lineas.append("[Events]")
         lineas.append("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text")
+        n_ev = 0
         for ev in eventos:
             t0 = ev[0]["start"]
             t1 = ev[-1]["end"]
             if t1 - t0 < 0.6:
                 t1 = t0 + 0.6
-            # v20 KARAOKE por palabra: UN evento por palabra con
-            # TODA la linea visible; solo la palabra que suena va
-            # en amarillo y con leve zoom (112%), y al pasar a la
-            # siguiente vuelve a blanco/100%. Asi se cumple lo que
-            # pidio el usuario (la anterior NO queda amarilla).
-            # \k no sirve aqui: deja la palabra cantada en
-            # amarillo para siempre. Cada evento dura desde el
-            # inicio de su palabra hasta el inicio de la siguiente
-            # (la ultima, hasta el fin del grupo), asi no hay
-            # huecos sin subtitulo entre palabras.
-            n = len(ev)
-            for j, w in enumerate(ev):
-                ini = w["start"]
-                fin = ev[j + 1]["start"] if j + 1 < n else t1
+            # v21 MAQUINA DE ESCRIBIR + KARAOKE: UN evento por
+            # LETRA (logica portada del pipeline probado en el
+            # re-proceso de clips). Cada evento muestra toda la
+            # linea del grupo: las palabras ya dichas en blanco,
+            # la palabra activa escribiendose letra por letra en
+            # amarillo + 112% (letras tecleadas en amarillo, las
+            # que faltan invisibles con \alpha) y las palabras
+            # futuras invisibles. Cada evento dura de su letra a
+            # la siguiente (la ultima, hasta fin del grupo). Al
+            # pasar a la siguiente palabra, la anterior queda en
+            # blanco/normal. El tiempo de cada palabra se reparte
+            # entre sus letras por interpolacion lineal. \k no
+            # sirve (deja la palabra amarilla para siempre) ni
+            # \t (libass lo aplica a toda la linea).
+            letras = []
+            for wi, w in enumerate(ev):
+                txt = w["text"]
+                n = len(txt)
+                if n == 0:
+                    continue
+                dur = (w["end"] - w["start"]) / n
+                for k in range(n):
+                    letras.append((wi, k, w["start"] + k * dur,
+                                   w["start"] + (k + 1) * dur))
+            for pos, (wi, k, ini, _fin) in enumerate(letras):
+                fin = letras[pos + 1][2] if pos + 1 < len(letras) else t1
                 if fin <= ini:
                     fin = ini + 0.05
                 partes = []
-                for k, x in enumerate(ev):
-                    palabra = (x["text"].replace("\\", "\\\\")
-                                         .replace("{", "\\{")
-                                         .replace("}", "\\}"))
-                    if k == j:
-                        partes.append("{\\1c&H0000FFFF&\\fscx112\\fscy112}%s"
-                                     "{\\1c&H00FFFFFF&\\fscx100\\fscy100}"
-                                     % palabra)
+                for j, w in enumerate(ev):
+                    txt = w["text"]
+                    esc = (txt.replace("\\", "\\\\")
+                              .replace("{", "\\{")
+                              .replace("}", "\\}"))
+                    if j < wi:
+                        partes.append(esc)
+                    elif j == wi:
+                        pre = txt[:k + 1]
+                        suf = txt[k + 1:]
+                        pre_e = (pre.replace("\\", "\\\\")
+                                    .replace("{", "\\{")
+                                    .replace("}", "\\}"))
+                        suf_e = (suf.replace("\\", "\\\\")
+                                    .replace("{", "\\{")
+                                    .replace("}", "\\}"))
+                        parte = ("{\\1c&H0000FFFF&\\fscx112\\fscy112}%s"
+                                 "{\\1c&H00FFFFFF&\\fscx100\\fscy100}"
+                                 % pre_e)
+                        if suf_e:
+                            parte += "{\\alpha&HFF&}%s{\\alpha&H00&}" % suf_e
+                        partes.append(parte)
                     else:
-                        partes.append(palabra)
+                        partes.append("{\\alpha&HFF&}%s{\\alpha&H00&}" % esc)
                 texto = " ".join(partes)
                 lineas.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s"
                               % (_ass_tiempo(ini), _ass_tiempo(fin), texto))
+                n_ev += 1
         ruta = os.path.join(trabajo, "subs-%03d.ass" % numero)
         with open(ruta, "w", encoding="utf-8") as f:
             f.write("\n".join(lineas) + "\n")
-        print("subtitulos listos: %d palabras, %d eventos"
-              % (len(palabras), len(eventos)))
+        print("subtitulos listos: %d palabras, %d grupos, %d eventos"
+              % (len(palabras), len(eventos), n_ev))
         return ruta
     except Exception as e:
         print("transcripcion fallo:", str(e)[:150])
@@ -1325,11 +1351,10 @@ def _cortar_ffmpeg(fuente, ini, fin, vf, destino):
     antes y exacta desde ahi, el corte directo por keyframe
     desincroniza el audio en fuentes HLS/live) y re-muestreo
     que alinea el audio. Calidad: CRF 18, lanczos, audio
-    AAC 192k. Ademas adelanta el audio AUDIO_ADELANTO_S con
-    atrim (el live trae el audio atrasado respecto a la boca;
-    atrim recorta el inicio del audio, NO es un adelay, asi
-    que la opcion -t no lo anula). Devuelve True si el
-    archivo quedo bien."""
+    AAC 192k. El audio NO se mueve (v21, AUDIO_ADELANTO_S = 0:
+    sin atrim, sale pegado tal cual viene con el video; el
+    atrim solo se aplicaria si el adelanto fuera mayor que 0).
+    Devuelve True si el archivo quedo bien."""
     pre = max(0, ini - 5)
     af = "aresample=async=1:min_hard_comp=0.1"
     if AUDIO_ADELANTO_S > 0:
