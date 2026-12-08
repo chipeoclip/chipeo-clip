@@ -37,6 +37,14 @@ MARCA_ANCHO_V = 200
 MARCA_ANCHO_H = 150
 MARCA_MARGEN = 30
 # Subtitulos quemados: tamano de letra y margen inferior.
+# v20 KARAOKE por palabra: solo la palabra que suena va en
+# AMARILLO y con leve zoom (112%); al pasar a la siguiente,
+# la anterior vuelve a blanco/100%. Se hace con UN evento
+# por palabra (toda la linea visible), NO con \k: el \k
+# clasico deja la palabra cantada en amarillo para siempre
+# y el usuario pidio que vuelva a blanco. El \t tampoco
+# sirve para el zoom por palabra: libass lo aplica a toda
+# la linea (verificado midiendo anchos por palabra).
 SUBS_FUENTE_V = 64
 SUBS_FUENTE_H = 44
 SUBS_MARGEN_V = 120
@@ -1068,10 +1076,14 @@ def _agrupar_palabras(palabras, max_chars=80, max_dur=4.0, max_gap=0.8):
 
 def transcribir_ass(fuente, ini, fin, trabajo, numero, formato):
     """Transcribe el audio de [ini, fin] con faster-whisper y
-    escribe un .ass con los tiempos relativos al clip (0 = inicio
-    del clip), ya corridos por AUDIO_ADELANTO_S para que sigan al
-    audio corregido. Devuelve la ruta del .ass o None si no se
-    pudo (sin subtitulos, el clip sale igual)."""
+    escribe un .ass KARAOKE (v20) con los tiempos relativos al
+    clip (0 = inicio del clip), ya corridos por AUDIO_ADELANTO_S
+    para que sigan al audio corregido. Un evento por palabra:
+    toda la linea visible, solo la palabra que suena en
+    amarillo y con leve zoom a 112%; al pasar a la siguiente,
+    la anterior vuelve a blanco/100%. Devuelve la ruta del
+    .ass o None si no se pudo (sin subtitulos, el clip sale
+    igual)."""
     modelo = _modelo_whisper()
     if modelo is None:
         return None
@@ -1123,7 +1135,7 @@ def transcribir_ass(fuente, ini, fin, trabajo, numero, formato):
         lineas.append("")
         lineas.append("[V4+ Styles]")
         lineas.append("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding")
-        lineas.append("Style: Default,Arial,%d,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,3,2,2,40,40,%d,1"
+        lineas.append("Style: Default,Arial,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,3,2,2,40,40,%d,1"
                       % (fuente_px, margen_v))
         lineas.append("")
         lineas.append("[Events]")
@@ -1133,11 +1145,36 @@ def transcribir_ass(fuente, ini, fin, trabajo, numero, formato):
             t1 = ev[-1]["end"]
             if t1 - t0 < 0.6:
                 t1 = t0 + 0.6
-            texto = " ".join(w["text"] for w in ev)
-            texto = (texto.replace("\\", "\\\\")
-                          .replace("{", "\\{").replace("}", "\\}"))
-            lineas.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s"
-                          % (_ass_tiempo(t0), _ass_tiempo(t1), texto))
+            # v20 KARAOKE por palabra: UN evento por palabra con
+            # TODA la linea visible; solo la palabra que suena va
+            # en amarillo y con leve zoom (112%), y al pasar a la
+            # siguiente vuelve a blanco/100%. Asi se cumple lo que
+            # pidio el usuario (la anterior NO queda amarilla).
+            # \k no sirve aqui: deja la palabra cantada en
+            # amarillo para siempre. Cada evento dura desde el
+            # inicio de su palabra hasta el inicio de la siguiente
+            # (la ultima, hasta el fin del grupo), asi no hay
+            # huecos sin subtitulo entre palabras.
+            n = len(ev)
+            for j, w in enumerate(ev):
+                ini = w["start"]
+                fin = ev[j + 1]["start"] if j + 1 < n else t1
+                if fin <= ini:
+                    fin = ini + 0.05
+                partes = []
+                for k, x in enumerate(ev):
+                    palabra = (x["text"].replace("\\", "\\\\")
+                                         .replace("{", "\\{")
+                                         .replace("}", "\\}"))
+                    if k == j:
+                        partes.append("{\\1c&H0000FFFF&\\fscx112\\fscy112}%s"
+                                     "{\\1c&H00FFFFFF&\\fscx100\\fscy100}"
+                                     % palabra)
+                    else:
+                        partes.append(palabra)
+                texto = " ".join(partes)
+                lineas.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s"
+                              % (_ass_tiempo(ini), _ass_tiempo(fin), texto))
         ruta = os.path.join(trabajo, "subs-%03d.ass" % numero)
         with open(ruta, "w", encoding="utf-8") as f:
             f.write("\n".join(lineas) + "\n")

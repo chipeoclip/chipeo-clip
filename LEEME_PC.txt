@@ -38,8 +38,10 @@ del chat. Cuando Muse mande un motor nuevo, el vigilante lo ve
 solo, lo baja y se reinicia con la version nueva. Tu no haces
 nada. Los archivos .bat casi nunca cambian; si alguno cambia,
 Muse te avisa y te manda solo ese archivo.
-VERSION DEL MOTOR: v19 (dos personas en cuadro + subtitulos
-asegurados). El numero esta en motor_version.txt.
+VERSION DEL MOTOR: v20 (subtitulos karaoke: la palabra que
+suena sale en AMARILLO y con un leve zoom, y al pasar a la
+siguiente vuelve a blanco/normal). El numero esta en
+motor_version.txt.
 - ENCUADRE: cuando DOS personas hablan, el recorte se abre para
   que salgan las DOS y se queda con el grupo aunque una cara se
   pierda unos segundos (gafas, perfil, de espaldas). Con una sola
@@ -54,6 +56,9 @@ asegurados). El numero esta en motor_version.txt.
   cortar el primer clip; si la instalacion falla, lo reintenta
   en el siguiente tramo. Si los clips siguen saliendo sin
   subtitulos, mira esa ventana: ahi dice el motivo.
+- v20 KARAOKE: la palabra que esta sonando sale en AMARILLO
+  y un poco mas grande; cuando pasa a la siguiente palabra,
+  la anterior vuelve a blanco y a su tamano normal.
 MARCA DE AGUA: para que tus clips lleven TU imagen, pon tu PNG
 transparente como marca.png en esta misma carpeta (junto al
 motor). Si no hay marca.png, el clip sale sin marca. Nunca sale
