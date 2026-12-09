@@ -924,6 +924,68 @@ def _duracion(url):
 def _es_live(url):
     return _duracion(url) == "LIVE"
 
+def _punto_actual_live(url):
+    """En que segundo va el live AHORA (segundos desde que
+    empezo), o None si no se pudo averiguar. YouTube a veces da
+    la duracion corrida del live; si no, da la hora en que
+    empezo (release_timestamp) y se resta del reloj."""
+    import time
+    for extra in (["--cookies-from-browser", "brave"], []):
+        try:
+            r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + _ssl() + extra +
+                       ["--print", "%(duration)s|%(release_timestamp)s", url],
+                       timeout=120)
+            txt = (r.stdout or "").strip().splitlines()
+            if not txt:
+                continue
+            partes = txt[-1].split("|")
+            dur = partes[0].strip() if partes else ""
+            if dur and dur != "NA":
+                try:
+                    d = float(dur)
+                    if d > 0:
+                        return int(d)
+                except ValueError:
+                    pass
+            if len(partes) > 1:
+                ini = partes[1].strip()
+                if ini and ini != "NA":
+                    try:
+                        punto = int(time.time()) - int(float(ini))
+                        if punto > 0:
+                            return punto
+                    except ValueError:
+                        pass
+        except Exception:
+            pass
+    return None
+
+def _inicio_desde_ahora(url, cfg):
+    """v22: desde que segundo del live se corta. La pagina manda
+    desde_seg (punto exacto al darle a Empezar) o desde_ahora
+    (el motor pregunta en que segundo va el live y empieza ahi
+    menos 60 s de colchon, pa no perder el momento). Sin marca,
+    desde 0 como siempre."""
+    try:
+        desde = int(float(cfg.get("desde_seg") or 0))
+    except (TypeError, ValueError):
+        desde = 0
+    if desde > 0:
+        print("CORTANDO DESDE AHORA: desde el segundo %d (%s), "
+              "lo de antes se salta" % (desde, fmt(desde)))
+        return desde
+    if cfg.get("desde_ahora"):
+        punto = _punto_actual_live(url)
+        if punto:
+            desde = max(0, punto - 60)
+            print("CORTANDO DESDE AHORA: el live va por %s, se "
+                  "empieza en %s (60 s de colchon)"
+                  % (fmt(punto), fmt(desde)))
+            return desde
+        print("CORTANDO DESDE AHORA: no se pudo saber en que "
+              "segundo va el live; se empieza desde el principio")
+    return 0
+
 def descargar_tramo(url, trabajo, ini_s, fin_s, i):
     """Baja UN tramo de un live (de ini_s a fin_s, en segundos).
     Devuelve la ruta del archivo o None si el tramo aun no existe.
@@ -1563,10 +1625,13 @@ def main_live(url, cfg, salida_dir, trabajo):
     clips = []
     numero = 0
     subidos = set()
+    # v22: primer tramo desde el momento en que el usuario le
+    # dio a Empezar (desde_seg/desde_ahora); sin marca, desde 0.
+    base_s = _inicio_desde_ahora(url, cfg)
     i = 0
     reintentos = 0
     while True:
-        ini_s = i * 600
+        ini_s = base_s + i * 600
         fin_s = ini_s + 600
         dur = _duracion(url)
         if dur is not None and dur != "LIVE":
@@ -1648,7 +1713,7 @@ def main():
     # para que se vea en la ventana del vigilante si la PC los
     # esta quemando o no (los clips de la v17 salian sin ellos).
     subs_cfg = cfg.get("subs", "si")
-    print("MOTOR v19 - subtitulos cfg=%s" % subs_cfg)
+    print("MOTOR v22 - subtitulos cfg=%s" % subs_cfg)
     if str(subs_cfg).lower() not in ("no", "0", "false", ""):
         try:
             import faster_whisper  # noqa: F401  (solo comprobar)
