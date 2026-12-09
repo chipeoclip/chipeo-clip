@@ -324,6 +324,24 @@
     .wa-bubble{right:14px;bottom:14px;width:56px;height:56px}
   }
   @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+  /* 1.60: Publicaciones — cuentas conectadas y reglas por proyecto */
+  .pub-row{display:flex;align-items:center;gap:12px;background:var(--card2,#101a38);border:1px solid #27407c;border-radius:14px;padding:14px;margin-top:10px;flex-wrap:wrap}
+  .pub-ico{font-size:26px;line-height:1}
+  .pub-info{flex:1;min-width:160px}
+  .pub-info b{font-size:17px}
+  .pub-info small{display:block;color:var(--muted2);font-size:14px;margin-top:2px;line-height:1.45}
+  .pub-del{background:transparent;border:1px solid #7f1d2d;color:#fda4af;border-radius:999px;padding:10px 16px;font-weight:700;font-size:14.5px;min-height:44px}
+  .pub-switch{position:relative;width:58px;height:34px;flex:none}
+  .pub-switch input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer;z-index:2}
+  .pub-switch i{position:absolute;inset:0;background:#334155;border-radius:999px;transition:.2s}
+  .pub-switch i:before{content:"";position:absolute;width:26px;height:26px;left:4px;top:4px;background:#fff;border-radius:50%;transition:.2s}
+  .pub-switch input:checked + i{background:#2563eb}
+  .pub-switch input:checked + i:before{transform:translateX(24px)}
+  .pub-form{display:none;margin-top:12px}
+  .pub-form.abierto{display:block}
+  .pub-form .selrow label{min-width:200px}
+  .pub-vacio{color:var(--muted2);font-size:15.5px;margin-top:10px;line-height:1.55}
 </style>
 <style id="cc146-limpia">
   /* ===== 1.46 LIMPIA · NEGRA CON AZUL (solo presentación) =====
@@ -393,6 +411,7 @@
       <button type="button" class="ni" data-view="marca">Marca de agua</button>
       <button type="button" class="ni" data-view="subtitulos">Subtítulos</button>
       <button type="button" class="ni" data-view="publicar">Publicar</button>
+      <button type="button" class="ni" data-view="publicaciones">📤 Publicaciones</button>
       <button type="button" class="ni" data-view="historial">📜 Historial</button>
       <button type="button" class="ni" data-view="clientes">👥 Clientes</button>
       <button type="button" class="ni" data-view="patrocinios">🤝 Patrocinios</button>
@@ -1244,6 +1263,64 @@
     </div>
     </section>
 
+
+    <!-- ================= VISTA: PUBLICACIONES (1.60) =================
+         Cuentas destino + reglas de publicación automática por
+         proyecto, estilo el sistema de referencia del dueño.
+         Se guarda en este navegador (localStorage cc_cuentas /
+         cc_reglas). La conexión real con Meta se hace una vez
+         con el dueño; esta página no publica sola todavía. -->
+    <section class="view" id="view-publicaciones">
+    <div class="card">
+      <h3>📤 Publicaciones</h3>
+      <div class="opts">Aquí conectas tus cuentas y creas las reglas: cada proyecto publica sus clips en su cuenta, con su ritmo. <b>Versión 1.60</b></div>
+      <div class="tnote">La conexión real con Facebook e Instagram se hace una sola vez con el dueño. Esta página guarda tus cuentas destino y tus reglas pa' que el sistema sepa a dónde va cada proyecto; todavía no publica sola desde aquí.</div>
+    </div>
+
+    <div class="card">
+      <h3>Cuentas conectadas</h3>
+      <div class="opts">Tus cuentas destino. A estas cuentas llegan los clips según la regla de cada proyecto.</div>
+      <div id="pub-cuentas"></div>
+      <div class="selrow"><button type="button" class="btn btn-blue" id="pub-btn-cuenta" style="min-height:52px;font-size:16px">Conectar cuenta</button></div>
+      <div class="pub-form" id="pub-form-cuenta">
+        <div class="selrow">
+          <label>Nombre de la cuenta<input class="inp" id="pub-cuenta-nombre" type="text" placeholder="Ej. Chipeo Gamer"></label>
+          <label>Plataforma
+            <select class="sel" id="pub-cuenta-plat">
+              <option>Facebook</option><option>Instagram</option><option>TikTok</option><option>YouTube</option>
+            </select>
+          </label>
+        </div>
+        <div class="selrow"><button type="button" class="btn btn-blue" id="pub-guardar-cuenta" style="min-height:52px;font-size:16px">Guardar cuenta</button></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Publicación automática</h3>
+      <div class="opts"><b>Cada regla une cuentas con proyectos:</b> los clips que terminen en ese proyecto se publican en su cuenta.</div>
+      <div id="pub-reglas"></div>
+      <div class="selrow"><button type="button" class="btn btn-blue" id="pub-btn-regla" style="min-height:52px;font-size:16px">+ Nueva regla</button></div>
+      <div class="pub-form" id="pub-form-regla">
+        <div class="selrow">
+          <label>Nombre de la regla<input class="inp" id="pub-regla-nombre" type="text" placeholder="Ej. Alofoke"></label>
+          <label>Proyecto<input class="inp" id="pub-regla-proyecto" type="text" placeholder="Ej. Alofoke"></label>
+        </div>
+        <div class="selrow">
+          <label>Cuenta destino<select class="sel" id="pub-regla-cuenta"></select></label>
+          <label>Cadencia
+            <select class="sel" id="pub-regla-cadencia">
+              <option>Al instante</option><option>Cada 15 min</option><option>Cada 30 min</option><option>Cada 1 h</option><option>Cada 6 h</option>
+            </select>
+          </label>
+          <label>Visibilidad
+            <select class="sel" id="pub-regla-vis"><option>Público</option></select>
+          </label>
+        </div>
+        <div class="selrow"><button type="button" class="btn btn-blue" id="pub-guardar-regla" style="min-height:52px;font-size:16px">Guardar regla</button></div>
+      </div>
+    </div>
+    </section>
+
     <!-- ================= VISTA: HISTORIAL ================= -->
     <section class="view" id="view-historial">
     <div class="card">
@@ -1401,6 +1478,7 @@
       <h3>🔄 Cambios de esta página</h3>
       <div class="opts">Registro de lo que se le ha hecho a la página web de ChipeoClip. Solo tú lo ves, como dueño.</div>
       <div style="margin-top:8px">
+        <div class="up-item"><b>1.60 · Publicaciones con reglas por proyecto</b> — apartado nuevo 📤 Publicaciones: cuentas conectadas y reglas de publicación automática (cada regla une un proyecto con su cuenta, con cadencia e interruptor), guardado en el navegador.</div>
         <div class="up-item"><b>Botones de acción en cada clip: Descargar, Enviar y WhatsApp</b> — corrección pedida por el dueño: en las tarjetas de clip no se veía ningún botón de Descargar, Enviar o Subir. La tarjeta de «Clips de este directo» solo llevaba «Ver aquí mismo», en Mis clips faltaba Descargar, y Enviar/WhatsApp solo mostraban un aviso sin hacer nada. Ahora TODA tarjeta de clip lleva su fila de acciones visible —⬇ Descargar, 📲 Enviar a mi teléfono y 💬 WhatsApp— y cada botón hace algo real: Descargar baja el video del que salió el clip cuando es un archivo subido (el corte exacto queda anotado en la ficha) y con links de YouTube la tarjeta lo dice en una línea —«El archivo de este clip queda anotado con su tramo»— sin fingir descargas; Enviar abre el compartir de tu teléfono con los datos del clip; WhatsApp abre su compartir con el enlace y los datos del clip listos para enviar.</div>
         <div class="up-item"><b>Modo redes de verdad en los archivos</b> — corrección pedida por el dueño: al subir un archivo y sacar un clip, la web NO lo ponía en modo redes: el video horizontal se veía completo flotando dentro de una caja alta, con barras. Ahora, con el formato «Vertical · Redes sociales», el encuadre LLENA el cuadro 9:16 recortando los lados — en la previsualización de la tarjeta, en el clip sonando en su tarjeta y en el visor del archivo — centrado en la persona si el detector de caras de la página tiene su posición; la tarjeta del clip lo dice con su etiqueta «📱 MODO REDES · VERTICAL». Con «Horizontal · YouTube» se sigue viendo el cuadro completo, y al cambiar el formato el visor cambia al momento y el estado lo anuncia. Ojo, como siempre: la web muestra el ENCUADRE en modo redes; el archivo final renderizado en vertical lo produce el motor en la nube cuando esté conectado.</div>
         <div class="up-item"><b>Logo arriba, subtítulos automáticos, clips automáticos y duración en segundos</b> — el logo oficial de ChipeoClip ya se ve en la cabecera de la página (en el teléfono, junto a los tres punticos; en la computadora, arriba del panel), incrustado en la propia página para que nunca salga roto. Fuera el botón «Subir subtítulos»: las letras ahora salen AUTOMÁTICAS — la página escucha el audio de los archivos y grabaciones que subas con un Whisper que corre en tu navegador y las escribe sola, con tu color y tu fuente de Subtítulos (el modelo se descarga una sola vez; con links de YouTube el navegador no puede oír el video y esas letras no salen en la página). En En vivo: rótulo «minutos» en chiquito bajo los botones por número; fuera los botones ⏪ 30 s y ⏪ 5 min; selector de «Duración del clip» en segundos (15, 30, 60, 90 o los que escribas) que manda en los clips de los números y en «Crear clip desde aquí»; y el modo «🤖 Clips automáticos», activado al cargar un en vivo, que busca los momentos fuertes y saca los clips SOLO, con su estado y su contador «Clips automáticos hoy» (con YouTube el automático no puede ver el video en la web y la página lo dice claro, sin fingir).</div>
@@ -1935,6 +2013,7 @@ var REGISTRO_URL = "";
     marca: ['Marca de agua', 'Tu imagen, tu esquina y tu tamaño.'],
     subtitulos: ['Subtítulos', 'Las letras de lo que se habla, con tu estilo.'],
     publicar: ['Publicar', 'Tus redes, a un toque.'],
+    publicaciones: ['📤 Publicaciones', 'Cuentas conectadas y reglas por proyecto.'],
     historial: ['📜 Historial', 'Todo lo que pasa en esta sesión.'],
     clientes: ['👥 Clientes', 'Solo para el dueño.'],
     patrocinios: ['🤝 Patrocinios', 'Los espacios de tus patrocinadores, con su animación.'],
@@ -5723,6 +5802,95 @@ var REGISTRO_URL = "";
   }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', init);
   else init();
+
+  /* 1.60: PUBLICACIONES — cuentas (cc_cuentas) y reglas (cc_reglas) */
+  (function(){
+    var ICONOS = {Facebook:'📘', Instagram:'📸', TikTok:'🎵', YouTube:'▶️'};
+    function aviso(m){ var t=el('toast'); if(!t) return; t.textContent=m; t.classList.add('show'); setTimeout(function(){ t.classList.remove('show'); },2800); }
+    function leer(k){ try { var v = JSON.parse(localStorage.getItem(k)); return Array.isArray(v) ? v : null; } catch(e){ return null; } }
+    function guardar(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+    function esc(t){ return String(t==null?'':t).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+    var cuentas = leer('cc_cuentas');
+    var reglas = leer('cc_reglas');
+    if (!cuentas && !reglas){
+      cuentas = [
+        {id:'c-fb', nombre:'Chipeo Gamer', plataforma:'Facebook'},
+        {id:'c-ig', nombre:'@chipeogamer', plataforma:'Instagram'}
+      ];
+      reglas = [
+        {id:'r-alofoke-fb', nombre:'Alofoke', proyecto:'Alofoke', cuentaId:'c-fb', cadencia:'Cada 30 min', visibilidad:'Público', activa:true},
+        {id:'r-alofoke-ig', nombre:'Alofoke', proyecto:'Alofoke', cuentaId:'c-ig', cadencia:'Cada 30 min', visibilidad:'Público', activa:true}
+      ];
+      guardar('cc_cuentas', cuentas); guardar('cc_reglas', reglas);
+    }
+    cuentas = cuentas || []; reglas = reglas || [];
+    function cuentaDe(id){ for (var i=0;i<cuentas.length;i++) if (cuentas[i].id===id) return cuentas[i]; return null; }
+    function pintar(){
+      var boxC = el('pub-cuentas'), boxR = el('pub-reglas'), sel = el('pub-regla-cuenta');
+      if (!boxC || !boxR) return;
+      boxC.innerHTML = cuentas.length ? cuentas.map(function(c){
+        return '<div class="pub-row"><span class="pub-ico">'+(ICONOS[c.plataforma]||'🔗')+'</span>'
+          + '<div class="pub-info"><b>'+esc(c.nombre)+'</b><small>'+esc(c.plataforma)+'</small></div>'
+          + '<button type="button" class="pub-del" data-borrar-cuenta="'+esc(c.id)+'">Borrar</button></div>';
+      }).join('') : '<div class="pub-vacio">Todavía no hay cuentas. Toca «Conectar cuenta» y agrega la primera.</div>';
+      boxR.innerHTML = reglas.length ? reglas.map(function(r){
+        var c = cuentaDe(r.cuentaId);
+        var destino = c ? (c.nombre+' · '+c.plataforma) : 'cuenta borrada';
+        return '<div class="pub-row"><label class="pub-switch"><input type="checkbox" data-regla-on="'+esc(r.id)+'"'+(r.activa?' checked':'')+'><i></i></label>'
+          + '<div class="pub-info"><b>'+esc(r.nombre)+'</b><small>'+esc(r.proyecto)+' → '+esc(destino)+'<br>'+esc(r.cadencia)+' · '+esc(r.visibilidad)+'</small></div>'
+          + '<button type="button" class="pub-del" data-borrar-regla="'+esc(r.id)+'">Borrar</button></div>';
+      }).join('') : '<div class="pub-vacio">Todavía no hay reglas. Toca «+ Nueva regla» y crea la primera.</div>';
+      if (sel) sel.innerHTML = cuentas.map(function(c){
+        return '<option value="'+esc(c.id)+'">'+esc(c.nombre)+' · '+esc(c.plataforma)+'</option>';
+      }).join('');
+    }
+    function nuevoId(p){ return p+'-'+Date.now().toString(36)+Math.floor(Math.random()*999); }
+    var bc = el('pub-btn-cuenta'), br = el('pub-btn-regla');
+    if (bc) bc.addEventListener('click', function(){ el('pub-form-cuenta').classList.toggle('abierto'); });
+    if (br) br.addEventListener('click', function(){ el('pub-form-regla').classList.toggle('abierto'); });
+    var gc = el('pub-guardar-cuenta');
+    if (gc) gc.addEventListener('click', function(){
+      var n = el('pub-cuenta-nombre').value.trim();
+      if (!n){ aviso('Ponle el nombre a la cuenta.'); return; }
+      cuentas.push({id:nuevoId('c'), nombre:n, plataforma:el('pub-cuenta-plat').value});
+      guardar('cc_cuentas', cuentas); el('pub-cuenta-nombre').value='';
+      el('pub-form-cuenta').classList.remove('abierto'); pintar();
+      aviso('Cuenta guardada ✅');
+    });
+    var gr = el('pub-guardar-regla');
+    if (gr) gr.addEventListener('click', function(){
+      var n = el('pub-regla-nombre').value.trim(), pr = el('pub-regla-proyecto').value.trim();
+      if (!n || !pr){ aviso('Ponle nombre y proyecto a la regla.'); return; }
+      if (!cuentas.length){ aviso('Primero conecta una cuenta.'); return; }
+      reglas.push({id:nuevoId('r'), nombre:n, proyecto:pr, cuentaId:el('pub-regla-cuenta').value,
+        cadencia:el('pub-regla-cadencia').value, visibilidad:el('pub-regla-vis').value, activa:true});
+      guardar('cc_reglas', reglas);
+      el('pub-regla-nombre').value=''; el('pub-regla-proyecto').value='';
+      el('pub-form-regla').classList.remove('abierto'); pintar();
+      aviso('Regla guardada ✅');
+    });
+    document.addEventListener('click', function(ev){
+      var b = ev.target.closest ? ev.target.closest('[data-borrar-cuenta],[data-borrar-regla]') : null;
+      if (!b) return;
+      if (b.hasAttribute('data-borrar-cuenta')){
+        cuentas = cuentas.filter(function(c){ return c.id !== b.getAttribute('data-borrar-cuenta'); });
+        guardar('cc_cuentas', cuentas);
+      } else {
+        reglas = reglas.filter(function(r){ return r.id !== b.getAttribute('data-borrar-regla'); });
+        guardar('cc_reglas', reglas);
+      }
+      pintar();
+    });
+    document.addEventListener('change', function(ev){
+      var t = ev.target;
+      if (t && t.hasAttribute && t.hasAttribute('data-regla-on')){
+        for (var i=0;i<reglas.length;i++) if (reglas[i].id===t.getAttribute('data-regla-on')) reglas[i].activa = t.checked;
+        guardar('cc_reglas', reglas);
+        aviso(t.checked ? 'Regla encendida ✅' : 'Regla apagada');
+      }
+    });
+    pintar();
+  })();
 })();</script>
 </body>
 </html>
