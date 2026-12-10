@@ -790,7 +790,9 @@ button:active{transform:scale(.98)}
       <div class="opts" style="font-size:14px;opacity:.8">Pega el enlace, marca el permiso y dale a Empezar. Los clips salen aquí mismo.</div>
       <div style="margin-top:10px">
         <label style="display:block;font-size:13px;font-weight:700;margin-bottom:4px">Enlace del live o del video</label>
-        <input class="link" id="vc-link" type="text" placeholder="https://www.youtube.com/watch?v=..." style="width:100%">
+        <div style="display:flex;gap:8px;align-items:center"><input class="link" id="vc-link" type="text" placeholder="https://www.youtube.com/watch?v=... o https://kick.com/canal" style="flex:1"><button type="button" id="vc-mas-live" title="Sumar otro en vivo" style="cursor:pointer;font-weight:900;font-size:22px;line-height:1;width:44px;height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.2);background:linear-gradient(135deg,#6366f1,#ec4899);color:#fff">+</button></div>
+        <div id="vc-links-extra"></div>
+        <div class="opts" style="font-size:13px;opacity:.8;margin-top:4px">Toca el <b>+</b> pa' sumar otro enlace y trabajar con 2, 3 en vivo a la vez (Kick o YouTube), sin parar el primero.</div>
       </div>
       <label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-size:14px;cursor:pointer">
         <input type="checkbox" id="vc-permiso" style="margin-top:3px">
@@ -1357,7 +1359,7 @@ button:active{transform:scale(.98)}
     <section class="view" id="view-publicaciones">
     <div class="card">
       <h3>📤 Publicaciones</h3>
-      <div class="opts">Aquí conectas tus cuentas y creas las reglas: cada proyecto publica sus clips en su cuenta, con su ritmo. <b>Versión 1.64</b></div>
+      <div class="opts">Aquí conectas tus cuentas y creas las reglas: cada proyecto publica sus clips en su cuenta, con su ritmo. <b>Versión 1.65</b></div>
       <div class="tnote">La conexión real con Facebook e Instagram se hace una sola vez con el dueño. Esta página guarda tus cuentas destino y tus reglas pa' que el sistema sepa a dónde va cada proyecto; todavía no publica sola desde aquí.</div>
     </div>
 
@@ -1562,6 +1564,7 @@ button:active{transform:scale(.98)}
       <h3>🔄 Cambios de esta página</h3>
       <div class="opts">Registro de lo que se le ha hecho a la página web de ChipeoClip. Solo tú lo ves, como dueño.</div>
       <div style="margin-top:8px">
+        <div class="up-item"><b>1.65 · Varios en vivo a la vez</b> — en En vivo hay un botón <b>+</b> pa' sumar otro enlace y trabajar con 2, 3 en vivo a la vez, Kick o YouTube, cada uno con su trabajo y sus clips en la galería sin parar el primero.</div>
         <div class="up-item"><b>1.63 · Interfaz moderna</b> — diseño nuevo completo: oscuro elegante con gradientes, tarjetas con sombra suave y bordes redondeados, tipografía limpia y navegación clara. Todas las funciones quedan igual.</div>
         <div class="up-item"><b>1.62 · Tarjetas de clips como tu referencia</b> — las tarjetas de clips (galería de En vivo, Mis clips y Clips de este directo) ahora se ven como la referencia que mandaste: portada grande ocupando la tarjeta, título amarillo grande en mayúsculas sobre la portada abajo con sombra, duración visible y botón amarillo 📤 Publicar que lleva al apartado Publicar. Todo lo demás sigue igual: Ver, Aprobar, Guardar, Bajar, Descargar, Enviar y WhatsApp en su sitio.</div>
         <div class="up-item"><b>1.61 · Corta desde ahora</b> — al pegar un link de live y darle a Empezar, el motor corta desde ese momento en adelante, no desde el principio del live. Reiniciar el mismo live ya no recorta desde cero ni duplica clips. Los clips manuales y los videos grabados siguen igual que hoy.</div>
@@ -5452,6 +5455,34 @@ var REGISTRO_URL = "";
   document.addEventListener('visibilitychange', function(){
     if(document.visibilityState==='visible' && (escaneando || ytTicker)) pedirWakeLock();
   });
+
+  /* 1.65: VARIOS EN VIVO A LA VEZ. El botón + suma otro enlace;
+     cada enlace extra manda su propio trabajo al motor (Kick a la
+     nube, YouTube a la PC) con su progreso y sus clips en la misma
+     galería, sin parar el live principal ni los demás. */
+  var vcExtraN=1;
+  function sumarEnlaceLive(){
+    vcExtraN++;
+    var n=vcExtraN;
+    var row=document.createElement('div');
+    row.style.cssText='display:flex;gap:8px;align-items:center;margin-top:8px';
+    row.innerHTML='<span style="font-weight:900;opacity:.8">'+n+'</span><input class="link" type="text" placeholder="Enlace del live '+n+' (Kick o YouTube)" style="flex:1"><button type="button" data-go style="cursor:pointer;font-weight:800;border-radius:12px;padding:10px 14px">▶ Trabajar este live</button><button type="button" data-x title="Quitar" style="cursor:pointer;font-weight:900;border-radius:12px;padding:10px 12px">✖</button>';
+    var inp=row.querySelector('input');
+    row.querySelector('[data-x]').addEventListener('click',function(){ row.remove(); });
+    row.querySelector('[data-go]').addEventListener('click',function(){
+      var url=(inp.value||'').trim();
+      var permiso=el('vc-permiso');
+      if(!url){ estado('⚠️ Pega el enlace del live '+n+' primero.'); return; }
+      if(permiso && !permiso.checked){ estado('⚠️ Marca la casilla de permiso para poder empezar.'); return; }
+      var destino=/kick\.com/i.test(url)?'nube':'pc';
+      this.textContent='🔴 Trabajando…'; this.disabled=true; inp.disabled=true;
+      estado('🔴 Live '+n+' sumado: su trabajo va al motor aparte, sin parar los demás. Sus clips salen en la galería.');
+      arrancarNube(url, destino, null);
+    });
+    el('vc-links-extra').appendChild(row);
+    inp.focus();
+  }
+  document.addEventListener('click',function(e){ if(e.target && e.target.id==='vc-mas-live') sumarEnlaceLive(); });
   function empezar(){
     guardarCfg(); pedirWakeLock();
     var permiso=el('vc-permiso');
