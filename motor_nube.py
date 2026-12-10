@@ -2461,20 +2461,17 @@ def main_canciones(cfg, salida_dir):
         pass
     print("  video usado:", os.path.basename(video))
     print("  canciones en carpeta:", len(canciones))
-    # v38: carpeta «canciones listas» DENTRO de «musica» (la
-    # carpeta que hizo el usuario y que Drive ya sincroniza;
-    # al lado, como en la v37, no sincronizaba y no se veia
-    # en el telefono). Se crea si no existe: ahi queda cada
-    # video listo pa' que Muse lo baje de Drive y lo suba
-    # solo a YouTube, sin que el usuario este en la PC.
+    # v39: carpeta «listas» que creo el usuario, AFUERA, al
+    # lado de «musica» y «video para canciones». Si ya existe
+    # ahi se usa esa; si no, se crea ahi mismo.
     carpeta_listas = cfg.get("carpeta_listas") or os.path.join(
-        carpeta_musica, "canciones listas")
+        os.path.dirname(os.path.abspath(carpeta_musica)), "listas")
     try:
         os.makedirs(carpeta_listas, exist_ok=True)
     except Exception as e:
-        print("  AVISO: no pude crear «canciones listas»:", e)
+        print("  AVISO: no pude crear «listas»:", e)
         carpeta_listas = None
-    print("  canciones listas:", carpeta_listas or "NO DISPONIBLE")
+    print("  listas:", carpeta_listas or "NO DISPONIBLE")
     hechas = []
     for idx, cancion in enumerate(canciones[:cantidad]):
         dur = _duracion_archivo(cancion)
@@ -2493,7 +2490,7 @@ def main_canciones(cfg, salida_dir):
             continue
         seg = _time.time() - t0
         print("  LISTA (%s, %.1f s): %s" % (modo, seg, destino))
-        # v38: copia atomica a Drive «musica/canciones listas»
+        # v39: copia atomica a Drive «listas»
         # (.tmp y renombrar al final: Drive no sincroniza un
         # archivo a medias).
         en_drive = None
@@ -2509,7 +2506,7 @@ def main_canciones(cfg, salida_dir):
                 if os.path.getsize(destino_drive) == \
                         os.path.getsize(destino):
                     en_drive = os.path.basename(destino_drive)
-                    print("  EN DRIVE «musica/canciones listas»:", en_drive)
+                    print("  EN DRIVE «listas»:", en_drive)
                 else:
                     error_drive = "copia a Drive incompleta"
             except Exception as e:
@@ -2520,7 +2517,7 @@ def main_canciones(cfg, salida_dir):
                        "duracion": round(dur, 1),
                        "cancion_origen": os.path.basename(cancion),
                        "modo": modo, "segundos_proceso": round(seg, 1),
-                       "carpeta_drive": "musica/canciones listas",
+                       "carpeta_drive": "listas",
                        "archivo_drive": en_drive,
                        "error_drive": error_drive})
     resultado = {"ok": bool(hechas), "tipo": "canciones",
