@@ -1098,7 +1098,7 @@ def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
             if sq_ini < 0:
                 continue
             print("tramo %d paralelo: %d segmentos x2 desde sq=%d "
-                  "(32 conexiones)" % (i, n, sq_ini))
+                  "(64 conexiones)" % (i, n, sq_ini))
             os.makedirs(carpeta, exist_ok=True)
             total_bytes = [0]
             t0 = time.time()
@@ -1127,7 +1127,7 @@ def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
                 listos = [t for t in pendientes
                           if sq_ini + t[1] <= sq_ultimo]
                 if listos:
-                    with ThreadPoolExecutor(max_workers=32) as ex:
+                    with ThreadPoolExecutor(max_workers=64) as ex:
                         for nb in ex.map(bajar, listos):
                             total_bytes[0] += nb
                     pendientes = [t for t in pendientes
@@ -1200,7 +1200,7 @@ def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
 
 def descargar_tramo(url, trabajo, ini_s, fin_s, i):
     """Baja UN tramo de un live (de ini_s a fin_s, en segundos).
-    v27: primero la via paralela (32 conexiones); si falla, la
+    v27: primero la via paralela (64 conexiones); si falla, la
     via vieja de yt-dlp --download-sections como respaldo."""
     ruta = _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i)
     if ruta:
