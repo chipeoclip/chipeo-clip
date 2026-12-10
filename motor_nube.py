@@ -986,7 +986,229 @@ def _inicio_desde_ahora(url, cfg):
               "segundo va el live; se empieza desde el principio")
     return 0
 
+def _bajar_url_bytes(u, timeout=60):
+    """GET simple con reintentos. En la VM el proxy rompe el
+    certificado (MOTOR_NUBE_SIN_SSL); en la PC se verifica."""
+    import ssl
+    import urllib.request
+    ctx = (ssl._create_unverified_context()
+           if os.environ.get("MOTOR_NUBE_SIN_SSL") else None)
+    ultimo = None
+    for intento in range(3):
+        try:
+            req = urllib.request.Request(
+                u, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=timeout,
+                                        context=ctx) as r:
+                return r.read()
+        except Exception as e:
+            ultimo = e
+    raise ultimo
+
+def _playlist_hls(u):
+    """Lee una playlist HLS del live: devuelve dict con la hora
+    del primer segmento (epoch), su sq, duracion de segmento,
+    ultimo sq visible y la URL plantilla de segmento."""
+    import datetime
+    import re
+    txt = _bajar_url_bytes(u, timeout=30).decode("utf-8", "ignore")
+    pdt = None
+    seg_dur = 5.0
+    plantilla = None
+    sqs = []
+    for linea in txt.splitlines():
+        linea = linea.strip()
+        if linea.startswith("#EXT-X-PROGRAM-DATE-TIME:"):
+            crudo = linea.split(":", 1)[1].strip()
+            try:
+                pdt = datetime.datetime.fromisoformat(
+                    crudo.replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                pass
+        elif linea.startswith("#EXTINF:"):
+            try:
+                seg_dur = float(linea[8:].split(",")[0]) or 5.0
+            except ValueError:
+                pass
+        elif linea.startswith("http"):
+            m = re.search(r"/sq/(\d+)/", linea)
+            if m:
+                sqs.append(int(m.group(1)))
+                if plantilla is None:
+                    plantilla = linea
+    if pdt is None or not sqs or plantilla is None:
+        return None
+    return {"pdt": pdt, "sq0": sqs[0], "sq_ultimo": sqs[-1],
+            "seg_dur": seg_dur, "plantilla": plantilla}
+
+def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
+    """v27: baja el tramo en PARALELO de verdad. La via vieja
+    (--download-sections) baja con ffmpeg en UNA conexion y el
+    --concurrent-fragments no aplica ahi: 230 MiB en 9:53 a
+    397 KiB/s en la PC. Aqui se piden las URL HLS a yt-dlp, se
+    calcula que segmentos (sq=, 5 s cada uno) cubren
+    [ini_s, fin_s] usando la hora del live (release_timestamp
+    + ini_s contra el PROGRAM-DATE-TIME de la playlist) y se
+    bajan 32 a la vez. Si el tramo todavia no ha pasado
+    completo (fin en el futuro), se baja lo que ya existe y se
+    espera a que salgan los segmentos que faltan, bajandolos
+    segun aparecen. Devuelve la ruta o None si algo falla
+    (el que llama cae a la via vieja)."""
+    import re
+    import shutil
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    bases = [["--cookies-from-browser", "brave"]]
+    c = _cookies()
+    if c:
+        bases.append(["--cookies", c])
+    bases.append([])
+    for extra in bases:
+        carpeta = os.path.join(trabajo, "segs-%03d" % i)
+        try:
+            r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] +
+                       _ssl() + extra +
+                       ["--print", "%(release_timestamp)s",
+                        "-g", "-f", "bv*[height<=1080]+ba", url],
+                       timeout=180)
+            lineas = [l.strip() for l in (r.stdout or "").splitlines()
+                      if l.strip()]
+            # Con --print y -g, yt-dlp imprime primero el campo y
+            # despues las URL (video y audio). Se separan por forma.
+            urls = [l for l in lineas if l.startswith("http")]
+            release = None
+            for l in lineas:
+                if not l.startswith("http") and l != "NA":
+                    try:
+                        release = float(l)
+                    except ValueError:
+                        pass
+            if release is None or len(urls) < 2:
+                print("tramo %d paralelo: sin release/urls (%s)"
+                      % (i, lineas[:1]))
+                continue
+            pls = [_playlist_hls(u) for u in urls[:2]]
+            if not all(pls):
+                print("tramo %d paralelo: playlist ilegible" % i)
+                continue
+            seg_dur = pls[0]["seg_dur"] or 5.0
+            n = max(1, int(math.ceil((fin_s - ini_s) / seg_dur)))
+            sq_ini = pls[0]["sq0"] + int(round(
+                (release + ini_s - pls[0]["pdt"]) / seg_dur))
+            if sq_ini < 0:
+                continue
+            print("tramo %d paralelo: %d segmentos x2 desde sq=%d "
+                  "(32 conexiones)" % (i, n, sq_ini))
+            os.makedirs(carpeta, exist_ok=True)
+            total_bytes = [0]
+            t0 = time.time()
+
+            def bajar(tarea):
+                pista, k = tarea
+                destino = os.path.join(
+                    carpeta, "%s-%05d.ts" % (pista, k))
+                if os.path.exists(destino) and os.path.getsize(destino) > 0:
+                    return os.path.getsize(destino)
+                plantilla = pls[0 if pista == "v" else 1]["plantilla"]
+                u = re.sub(r"/sq/\d+/", "/sq/%d/" % (sq_ini + k),
+                           plantilla)
+                datos = _bajar_url_bytes(u, timeout=90)
+                if not datos:
+                    raise IOError("segmento vacio %s-%d" % (pista, k))
+                with open(destino, "wb") as f:
+                    f.write(datos)
+                return len(datos)
+
+            pendientes = [(p, k) for k in range(n) for p in ("v", "a")]
+            # Lo que ya paso se baja en paralelo; lo que falta por
+            # salir en el live se espera y se baja segun aparece.
+            while pendientes:
+                sq_ultimo = min(p["sq_ultimo"] for p in pls)
+                listos = [t for t in pendientes
+                          if sq_ini + t[1] <= sq_ultimo]
+                if listos:
+                    with ThreadPoolExecutor(max_workers=32) as ex:
+                        for nb in ex.map(bajar, listos):
+                            total_bytes[0] += nb
+                    pendientes = [t for t in pendientes
+                                  if t not in listos]
+                    mb = total_bytes[0] / 1048576.0
+                    print("tramo %d paralelo: %.1f MiB en %.0fs "
+                          "(%.2f MiB/s), faltan %d segmentos"
+                          % (i, mb, time.time() - t0,
+                             mb / max(1, time.time() - t0),
+                             len(pendientes) // 2))
+                if pendientes:
+                    if time.time() - t0 > 1500:
+                        raise IOError("espera de segmentos agotada")
+                    time.sleep(5)
+                    pls = [_playlist_hls(u) for u in urls[:2]]
+                    if not all(pls):
+                        raise IOError("playlist se perdio esperando")
+            # Remuxear directo desde la lista de segmentos (sin
+            # concatenar copias en disco: ocuparia el triple).
+            listas = {}
+            for pista in ("v", "a"):
+                ruta_lista = os.path.join(carpeta, pista + ".txt")
+                with open(ruta_lista, "w", encoding="utf-8") as f:
+                    for k in range(n):
+                        f.write("file '%s'\n" % os.path.join(
+                            carpeta, "%s-%05d.ts" % (pista, k)))
+                listas[pista] = ruta_lista
+            dest = os.path.join(trabajo, "chunk-%03d.mp4" % i)
+            r = correr(["ffmpeg", "-y", "-v", "error",
+                        "-fflags", "+genpts",
+                        "-f", "concat", "-safe", "0",
+                        "-i", listas["v"],
+                        "-f", "concat", "-safe", "0",
+                        "-i", listas["a"],
+                        "-map", "0:v:0", "-map", "1:a:0",
+                        "-c", "copy", "-movflags", "+faststart",
+                        dest], timeout=600)
+            if r.returncode != 0 or not os.path.exists(dest):
+                print("tramo %d paralelo: remux fallo: %s"
+                      % (i, (r.stderr or "")[:200]))
+                continue
+            # Verificar duracion y pistas antes de darlo por bueno.
+            pr = correr(["ffprobe", "-v", "error", "-show_entries",
+                         "format=duration:stream=codec_type",
+                         "-of", "json", dest], timeout=120)
+            info = json.loads(pr.stdout or "{}")
+            dur = float(info.get("format", {}).get("duration") or 0)
+            tipos = [s.get("codec_type")
+                     for s in info.get("streams", [])]
+            esperado = fin_s - ini_s
+            if dur < esperado * 0.85 or "video" not in tipos \
+                    or "audio" not in tipos:
+                print("tramo %d paralelo: verificacion mala "
+                      "(dur=%.0fs esperado=%ds pistas=%s)"
+                      % (i, dur, esperado, tipos))
+                continue
+            mb = os.path.getsize(dest) / 1048576.0
+            print("tramo %d bajado EN PARALELO: %.1f MiB en %.0fs "
+                  "(%.2f MiB/s), duracion %.0fs"
+                  % (i, mb, time.time() - t0,
+                     mb / max(1, time.time() - t0), dur))
+            shutil.rmtree(carpeta, ignore_errors=True)
+            return dest
+        except Exception as e:
+            print("tramo %d paralelo fallo: %s"
+                  % (i, str(e)[:160]))
+            shutil.rmtree(carpeta, ignore_errors=True)
+            continue
+    return None
+
 def descargar_tramo(url, trabajo, ini_s, fin_s, i):
+    """Baja UN tramo de un live (de ini_s a fin_s, en segundos).
+    v27: primero la via paralela (32 conexiones); si falla, la
+    via vieja de yt-dlp --download-sections como respaldo."""
+    ruta = _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i)
+    if ruta:
+        return ruta
+    print("tramo %d: cayendo a la via vieja (una conexion)" % i)
+    return _descargar_tramo_viejo(url, trabajo, ini_s, fin_s, i)
+
+def _descargar_tramo_viejo(url, trabajo, ini_s, fin_s, i):
     """Baja UN tramo de un live (de ini_s a fin_s, en segundos).
     Devuelve la ruta del archivo o None si el tramo aun no existe.
     La descarga se ve en vivo (barra de progreso)."""
