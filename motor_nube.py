@@ -44,7 +44,7 @@ MARCA_MARGEN = 30
 # re-proceso de clips (subs_pipeline.py).
 SUBS_FUENTE_V = 64
 SUBS_FUENTE_H = 44
-SUBS_MARGEN_V = 120
+SUBS_MARGEN_V = 340
 SUBS_MARGEN_H = 50
 
 def correr(cmd, **kw):
@@ -926,36 +926,34 @@ def _es_live(url):
 
 def _punto_actual_live(url):
     """En que segundo va el live AHORA (segundos desde que
-    empezo), o None si no se pudo averiguar. YouTube a veces da
-    la duracion corrida del live; si no, da la hora en que
-    empezo (release_timestamp) y se resta del reloj."""
-    import time
-    for extra in (["--cookies-from-browser", "brave"], []):
+    empezo el ingest), o None. v31: NO se usa release_timestamp
+    (en este live es la fecha programada, ~16 dias antes, y
+    daba sq_ini negativo). La escala buena es la de la
+    playlist HLS: el ultimo segmento sq_ultimo es ~ahora y
+    cada sq dura seg_dur, asi que el punto actual es
+    (sq_ultimo+1)*seg_dur, la misma escala que usa la bajada
+    paralela pa mapear ini_s a sq."""
+    dur = _duracion(url)
+    if dur is not None and dur != "LIVE":
         try:
-            r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] + _ssl() + extra +
-                       ["--print", "%(duration)s|%(release_timestamp)s", url],
-                       timeout=120)
-            txt = (r.stdout or "").strip().splitlines()
-            if not txt:
+            if float(dur) > 0:
+                return int(float(dur))
+        except (TypeError, ValueError):
+            pass
+    for extra in ([], ["--cookies-from-browser", "brave"]):
+        try:
+            r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] +
+                       _ssl() + extra +
+                       ["-g", "-f", "bv*[height<=1080]+ba", url],
+                       timeout=180)
+            urls = [l.strip() for l in (r.stdout or "").splitlines()
+                    if l.strip().startswith("http")]
+            if not urls:
                 continue
-            partes = txt[-1].split("|")
-            dur = partes[0].strip() if partes else ""
-            if dur and dur != "NA":
-                try:
-                    d = float(dur)
-                    if d > 0:
-                        return int(d)
-                except ValueError:
-                    pass
-            if len(partes) > 1:
-                ini = partes[1].strip()
-                if ini and ini != "NA":
-                    try:
-                        punto = int(time.time()) - int(float(ini))
-                        if punto > 0:
-                            return punto
-                    except ValueError:
-                        pass
+            pl = _playlist_hls(urls[0])
+            if pl:
+                return int((pl["sq_ultimo"] + 1) *
+                           (pl["seg_dur"] or 5.0))
         except Exception:
             pass
     return None
@@ -963,8 +961,10 @@ def _punto_actual_live(url):
 def _inicio_desde_ahora(url, cfg):
     """v22: desde que segundo del live se corta. La pagina manda
     desde_seg (punto exacto al darle a Empezar) o desde_ahora
-    (el motor pregunta en que segundo va el live y empieza ahi
-    menos 60 s de colchon, pa no perder el momento). Sin marca,
+    (el motor pregunta en que segundo va el live y empieza
+    660 s atras: asi el primer tramo de 600 s ya paso completo
+    y baja en paralelo de una vez, sin esperar 9 min en tiempo
+    real a que salgan los segmentos futuros). Sin marca,
     desde 0 como siempre."""
     try:
         desde = int(float(cfg.get("desde_seg") or 0))
@@ -977,9 +977,10 @@ def _inicio_desde_ahora(url, cfg):
     if cfg.get("desde_ahora"):
         punto = _punto_actual_live(url)
         if punto:
-            desde = max(0, punto - 60)
+            desde = max(0, punto - 660)
             print("CORTANDO DESDE AHORA: el live va por %s, se "
-                  "empieza en %s (60 s de colchon)"
+                  "empieza en %s (tramo completo ya pasado, "
+                  "baja de una vez)"
                   % (fmt(punto), fmt(desde)))
             return desde
         print("CORTANDO DESDE AHORA: no se pudo saber en que "
@@ -1045,19 +1046,68 @@ def _playlist_hls(u):
     return {"pdt": pdt, "sq0": sqs[0], "sq_ultimo": sqs[-1],
             "seg_dur": seg_dur, "plantilla": plantilla}
 
+def _segmento_existe(plantilla, sq):
+    """True si el segmento sq todavia esta en la ventana DVR
+    (200), False si ya salio (404). Lee solo un pedacito y
+    cierra: no baja el segmento entero."""
+    import re
+    import ssl
+    import urllib.request
+    u = re.sub(r"/sq/\d+/", "/sq/%d/" % sq, plantilla)
+    ctx = (ssl._create_unverified_context()
+           if os.environ.get("MOTOR_NUBE_SIN_SSL") else None)
+    try:
+        req = urllib.request.Request(u, headers={
+            "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; "
+                           "Win64; x64) AppleWebKit/537.36 "
+                           "(KHTML, like Gecko) "
+                           "Chrome/131.0.0.0 Safari/537.36"),
+            "Accept": "*/*"})
+        with urllib.request.urlopen(req, timeout=30,
+                                    context=ctx) as r:
+            r.read(2048)
+            return r.status == 200
+    except Exception:
+        return False
+
+def _sq_mas_viejo_dvr(plantilla, sq_buscado, sq_ultimo):
+    """El sq mas viejo que todavia existe en DVR, buscando
+    entre sq_buscado y sq_ultimo (binaria). Si sq_buscado
+    existe, devuelve sq_buscado."""
+    if _segmento_existe(plantilla, sq_buscado):
+        return sq_buscado
+    lo, hi = sq_buscado, sq_ultimo  # lo no existe, hi si
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if _segmento_existe(plantilla, mid):
+            hi = mid
+        else:
+            lo = mid
+    return hi
+
 def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
-    """v27: baja el tramo en PARALELO de verdad. La via vieja
-    (--download-sections) baja con ffmpeg en UNA conexion y el
-    --concurrent-fragments no aplica ahi: 230 MiB en 9:53 a
-    397 KiB/s en la PC. Aqui se piden las URL HLS a yt-dlp, se
-    calcula que segmentos (sq=, 5 s cada uno) cubren
-    [ini_s, fin_s] usando la hora del live (release_timestamp
-    + ini_s contra el PROGRAM-DATE-TIME de la playlist) y se
-    bajan 32 a la vez. Si el tramo todavia no ha pasado
-    completo (fin en el futuro), se baja lo que ya existe y se
-    espera a que salgan los segmentos que faltan, bajandolos
-    segun aparecen. Devuelve la ruta o None si algo falla
-    (el que llama cae a la via vieja)."""
+    """v27/v31: baja el tramo en PARALELO de verdad. La via
+    vieja (--download-sections) baja con ffmpeg en UNA
+    conexion y el --concurrent-fragments no aplica ahi:
+    230 MiB en 9:53 a 397 KiB/s en la PC. Aqui se piden las
+    URL HLS a yt-dlp y se bajan los segmentos (sq=, 5 s cada
+    uno) 64 a la vez.
+    v31: el mapeo ini_s->sq NO usa release_timestamp (fecha
+    programada, daba sq_ini=-160277 en la PC). Se ancla en el
+    borde de la playlist: sq_ultimo es ~ahora, la duracion
+    corrida en la escala sq es (sq_ultimo+1)*seg_dur, y
+    sq_ini = sq_ultimo - (dur_actual-ini_s)/seg_dur. La
+    playlist solo lista los ultimos ~6 segmentos; la ventana
+    DVR real (lo que todavia se puede bajar) es de pocas
+    horas y se sondea. Si el tramo pedido ya salio del DVR
+    (ej. tramo 0 de un live de dias), se baja el tramo
+    completo mas fresco (los ultimos fin-ini segundos), que
+    es lo que la via vieja terminaba dando igual, y los
+    tramos siguientes siguen contiguos desde ahi sin repetir
+    (estado en trabajo/.paralelo_ultimo_sq). Si el fin del
+    tramo aun no paso, se baja lo que existe y se espera el
+    resto segun sale. Devuelve la ruta o None (cae a la
+    via vieja)."""
     import re
     import shutil
     import time
@@ -1075,26 +1125,15 @@ def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
         try:
             r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] +
                        _ssl() + extra +
-                       ["--print", "%(release_timestamp)s",
-                        "-g", "-f", "bv*[height<=1080]+ba", url],
+                       ["-g", "-f", "bv*[height<=1080]+ba", url],
                        timeout=180)
-            lineas = [l.strip() for l in (r.stdout or "").splitlines()
-                      if l.strip()]
-            # Con --print y -g, yt-dlp imprime primero el campo y
-            # despues las URL (video y audio). Se separan por forma.
-            urls = [l for l in lineas if l.startswith("http")]
-            release = None
-            for l in lineas:
-                if not l.startswith("http") and l != "NA":
-                    try:
-                        release = float(l)
-                    except ValueError:
-                        pass
-            if release is None or len(urls) < 2:
-                print("tramo %d paralelo [%s]: sin release/urls "
-                      "rc=%s urls=%d release=%s stderr=%s"
+            urls = [l.strip() for l in (r.stdout or "").splitlines()
+                    if l.strip().startswith("http")]
+            if len(urls) < 2:
+                print("tramo %d paralelo [%s]: sin urls "
+                      "rc=%s urls=%d stderr=%s"
                       % (i, etiqueta, r.returncode, len(urls),
-                         release, (r.stderr or "")[-160:].strip()))
+                         (r.stderr or "")[-160:].strip()))
                 continue
             pls = [_playlist_hls(u) for u in urls[:2]]
             if not all(pls):
@@ -1103,19 +1142,53 @@ def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
                 continue
             seg_dur = pls[0]["seg_dur"] or 5.0
             n = max(1, int(math.ceil((fin_s - ini_s) / seg_dur)))
-            sq_ini = pls[0]["sq0"] + int(round(
-                (release + ini_s - pls[0]["pdt"]) / seg_dur))
-            if sq_ini < 0:
-                print("tramo %d paralelo [%s]: sq_ini negativo %d"
-                      % (i, etiqueta, sq_ini))
-                continue
+            sq0 = pls[0]["sq0"]
             sq_ult = min(p["sq_ultimo"] for p in pls)
+            # Ancla en el borde: sq_ultimo es ~ahora.
+            dur_actual = (sq_ult + 1) * seg_dur
+            sq_ini = sq_ult - int(round(
+                (dur_actual - ini_s) / seg_dur))
+            print("tramo %d paralelo [%s]: ini_s=%s fin_s=%s "
+                  "sq_ini_calc=%d sq0=%d sq_ultimo=%d "
+                  "dur_actual=%.0fs"
+                  % (i, etiqueta, ini_s, fin_s, sq_ini, sq0,
+                     sq_ult, dur_actual))
             if sq_ini > sq_ult + n + 24:
                 print("tramo %d paralelo [%s]: sq_ini=%d muy por "
-                      "delante del ultimo visible %d (release=%s); "
+                      "delante del ultimo visible %d; "
                       "base descartada"
-                      % (i, etiqueta, sq_ini, sq_ult, release))
+                      % (i, etiqueta, sq_ini, sq_ult))
                 continue
+            if sq_ini < sq_ult:
+                # ¿El tramo pedido sigue en la ventana DVR?
+                viejo = _sq_mas_viejo_dvr(
+                    pls[0]["plantilla"], max(0, sq_ini), sq_ult)
+                if sq_ini < viejo:
+                    # Ya salio del DVR (o es de antes del
+                    # ingest): tramo completo mas fresco.
+                    sq_ini = max(viejo, sq_ult - n + 1)
+                    print("tramo %d paralelo [%s]: el tramo "
+                          "pedido ya salio del DVR (mas viejo "
+                          "disponible sq=%d); se baja el tramo "
+                          "completo mas fresco desde sq=%d"
+                          % (i, etiqueta, viejo, sq_ini))
+            sq_ini = max(0, sq_ini)
+            # Contiguidad entre tramos del mismo trabajo: si
+            # el remapeo (o un ini_s repetido) cae sobre lo ya
+            # bajado, seguir desde el segmento siguiente y
+            # esperar lo futuro, sin repetir momentos.
+            ruta_estado = os.path.join(trabajo,
+                                       ".paralelo_ultimo_sq")
+            try:
+                with open(ruta_estado, encoding="utf-8") as f:
+                    ultimo_bajado = int(f.read().strip())
+            except Exception:
+                ultimo_bajado = -1
+            if sq_ini <= ultimo_bajado:
+                sq_ini = ultimo_bajado + 1
+                print("tramo %d paralelo [%s]: siguiendo "
+                      "contiguo desde sq=%d (sin repetir)"
+                      % (i, etiqueta, sq_ini))
             print("tramo %d paralelo [%s]: %d segmentos x2 desde "
                   "sq=%d (64 conexiones)"
                   % (i, etiqueta, n, sq_ini))
@@ -1218,6 +1291,11 @@ def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
                   % (i, mb, time.time() - t0,
                      mb / max(1, time.time() - t0), dur))
             shutil.rmtree(carpeta, ignore_errors=True)
+            try:
+                with open(ruta_estado, "w", encoding="utf-8") as f:
+                    f.write(str(sq_ini + n - 1))
+            except Exception:
+                pass
             return dest
         except Exception as e:
             codigo = getattr(e, "code", None)
