@@ -5028,7 +5028,7 @@ var REGISTRO_URL = "";
      mandan a la nube (GitHub Actions) y los clips AUTOMÁTICOS
      salen solos en la galería, sin la PC de nadie. */
   var MOTOR_NUBE='https://chipeo-motor.micharelventura.workers.dev/';
-  setTimeout(function(){ try{ var jj=localStorage.getItem('cc_job_motor'); if(jj && typeof seguirJob==='function'){ motorJobActivo=true; progresoMotor(15,'☁️ Retomando el trabajo '+jj+'…'); seguirJob(jj,false); } }catch(e){} },1500);
+  setTimeout(function(){ try{ var jj=(new URLSearchParams(location.search).get('job')||localStorage.getItem('cc_job_motor')||'').replace(/^nube-/,''); if(jj && typeof seguirJob==='function'){ motorJobActivo=true; progresoMotor(15,'☁️ Retomando el trabajo '+jj+'…'); seguirJob(jj,false); } }catch(e){} },1500);
   var clipsServidor=0, clipsServVistos={}, pollMotorT=null;
   function cfgMotor(){
     var c=leerCfg();
