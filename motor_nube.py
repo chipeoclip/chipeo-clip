@@ -2037,6 +2037,96 @@ def main_manual(url, cfg, salida_dir, trabajo):
     guardar_resultado(salida_dir, url, clips, fin - ini, True)
     print("LISTO MANUAL: %d clips" % len(clips))
 
+# ============================================================
+#  v35: ACTUALIZACION ENTRE TRAMOS DEL LIVE
+#  ----------------------------------------------------------
+#  Antes la actualizacion solo entraba ENTRE TRABAJOS: con un
+#  live de horas corriendo, el vigilante quedaba bloqueado
+#  dentro del motor y una version nueva (ej. v34 canciones en
+#  paralelo) nunca entraba y la musica nunca empezaba.
+#  Ahora, al cerrar CADA tramo de 10 min, el motor mira si hay
+#  version nueva en el repo. Si la hay, guarda el estado en
+#  reanudar.json (tramo siguiente, base, clips ya sacados) y
+#  sale con codigo 75. El vigilante ve el 75, baja la version
+#  nueva, se reinicia solo (el .bat lo reabre) y reanuda el
+#  mismo live donde iba: los clips ya subidos no se repiten
+#  (resultado.json + contiguidad .paralelo_ultimo_sq) y el
+#  hilo de canciones del vigilante nuevo toma la musica en
+#  paralelo aunque el live siga.
+# ============================================================
+CODIGO_ACTUALIZAR = 75
+_URL_VERSION = ("https://raw.githubusercontent.com/"
+                "chipeoclip/chipeo-clip/main/motor_version.txt")
+
+def _version_local_motor():
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "motor_version.txt"), encoding="utf-8") as f:
+            return int(f.read().strip())
+    except Exception:
+        return 0
+
+def _version_remota_motor():
+    """Numero de version en el repo, o None si no se pudo ver.
+    Nunca rompe el live: cualquier fallo devuelve None."""
+    try:
+        import urllib.request
+        req = urllib.request.Request(_URL_VERSION,
+                                     headers={"User-Agent": "ChipeoClip"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return int(r.read().decode("utf-8").strip())
+    except Exception:
+        return None
+
+def _guardar_reanudar(salida_dir, url, base_s, tramo_i, numero,
+                      version_intentada):
+    estado = {"url": url, "base_s": int(base_s),
+              "tramo_i": int(tramo_i), "numero": int(numero),
+              "actualizacion_intentada": version_intentada}
+    tmp = os.path.join(salida_dir, "reanudar.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(estado, f, ensure_ascii=False)
+    os.replace(tmp, os.path.join(salida_dir, "reanudar.json"))
+
+def _cargar_reanudar(salida_dir, url):
+    """Estado guardado al salir por actualizacion, o None.
+    Solo vale si es del mismo live (misma url)."""
+    try:
+        with open(os.path.join(salida_dir, "reanudar.json"),
+                  encoding="utf-8") as f:
+            estado = json.load(f)
+        if estado.get("url") != url:
+            return None
+        return estado
+    except Exception:
+        return None
+
+def _borrar_reanudar(salida_dir):
+    try:
+        os.remove(os.path.join(salida_dir, "reanudar.json"))
+    except Exception:
+        pass
+
+def _salir_por_actualizacion(salida_dir, url, base_s, tramo_i,
+                             numero, intentada_previa):
+    """Si hay motor nuevo en el repo, guarda el estado y sale
+    con CODIGO_ACTUALIZAR pa' que el vigilante se actualice y
+    reanude. Si esa misma version ya se intento y no entro
+    (fallo la bajada), no vuelve a salir por ella: el live
+    sigue con la version actual, sin bucle de reinicios."""
+    remota = _version_remota_motor()
+    if remota is None or remota <= _version_local_motor():
+        return
+    if intentada_previa == remota:
+        print("hay motor v%d pero ya se intento y no entro; "
+              "sigo con v%d" % (remota, _version_local_motor()))
+        return
+    print("HAY MOTOR NUEVO v%d (estoy en v%d): guardo el live "
+          "en el tramo %d y salgo pa' actualizar entre tramos"
+          % (remota, _version_local_motor(), tramo_i))
+    _guardar_reanudar(salida_dir, url, base_s, tramo_i, numero, remota)
+    sys.exit(CODIGO_ACTUALIZAR)
+
 def main_live(url, cfg, salida_dir, trabajo):
     """Un live se guarda de 10 en 10 minutos: se baja cada tramo,
     se le sacan sus clips en cuanto sale, se suben al release y
@@ -2053,6 +2143,33 @@ def main_live(url, cfg, salida_dir, trabajo):
     base_s = _inicio_desde_ahora(url, cfg)
     i = 0
     reintentos = 0
+    # v35: reanudar tras actualizar entre tramos. Los clips ya
+    # sacados se leen de resultado.json y los archivos que ya
+    # estan en la carpeta se marcan subidos (se subieron al
+    # cerrar cada tramo): nada se repite.
+    intentada_previa = None
+    estado = _cargar_reanudar(salida_dir, url)
+    if estado:
+        base_s = int(estado.get("base_s", base_s))
+        i = int(estado.get("tramo_i", 0))
+        numero = int(estado.get("numero", 0))
+        intentada_previa = estado.get("actualizacion_intentada")
+        try:
+            with open(os.path.join(salida_dir, "resultado.json"),
+                      encoding="utf-8") as f:
+                clips = json.load(f).get("clips") or []
+        except Exception:
+            clips = []
+        for n in os.listdir(salida_dir):
+            if n.startswith("clip-") and (n.endswith(".mp4")
+                                          or n.endswith(".jpg")):
+                subidos.add(n)
+                try:
+                    numero = max(numero, int(n[5:8]))
+                except Exception:
+                    pass
+        print("REANUDANDO live tras actualizacion: tramo %d, "
+              "%d clips ya sacados, base %ds" % (i, len(clips), base_s))
     while True:
         ini_s = base_s + i * 600
         fin_s = ini_s + 600
@@ -2060,6 +2177,7 @@ def main_live(url, cfg, salida_dir, trabajo):
         if dur is not None and dur != "LIVE":
             if ini_s >= int(dur):
                 print("LIVE TERMINADO: %d clips" % len(clips))
+                _borrar_reanudar(salida_dir)
                 return
             chunk = descargar_tramo(url, trabajo, ini_s, int(dur), i)
             if chunk:
@@ -2068,6 +2186,7 @@ def main_live(url, cfg, salida_dir, trabajo):
                 subir_a_github(salida_dir, job, subidos)
                 guardar_bruto(chunk, trabajo, job, i, ini_s, int(dur))
             print("LIVE TERMINADO: %d clips" % len(clips))
+            _borrar_reanudar(salida_dir)
             return
         chunk = descargar_tramo(url, trabajo, ini_s, fin_s, i)
         if chunk is None:
@@ -2075,7 +2194,10 @@ def main_live(url, cfg, salida_dir, trabajo):
             if reintentos >= 5:
                 print("sin mas tramos, cerrando con %d clips" % len(clips))
                 guardar_resultado(salida_dir, url, clips, fin_s, True)
+                _borrar_reanudar(salida_dir)
                 return
+            _salir_por_actualizacion(salida_dir, url, base_s, i,
+                                     numero, intentada_previa)
             print("tramo %d aun no listo, esperando 120s..." % i)
             time.sleep(120)
             continue
@@ -2096,7 +2218,11 @@ def main_live(url, cfg, salida_dir, trabajo):
                 guardar_bruto(chunk, trabajo, job, i, ini_s, fin_s)
                 i += 1
                 reintentos = 0
+                _salir_por_actualizacion(salida_dir, url, base_s, i,
+                                         numero, intentada_previa)
                 continue
+            _salir_por_actualizacion(salida_dir, url, base_s, i,
+                                     numero, intentada_previa)
             print("tramo %d corto (%.0fs), esperando 120s..." % (i, d))
             time.sleep(120)
             continue
@@ -2107,6 +2233,9 @@ def main_live(url, cfg, salida_dir, trabajo):
         guardar_bruto(chunk, trabajo, job, i, ini_s, fin_s)
         print("TRAMO %d LISTO: %d clips en total" % (i, len(clips)))
         i += 1
+        # v35: entre tramos, si hay motor nuevo se actualiza solo.
+        _salir_por_actualizacion(salida_dir, url, base_s, i,
+                                 numero, intentada_previa)
 
 # ============================================================
 #  v33: MODO CANCIONES (video + cancion -> listo pa' YouTube)

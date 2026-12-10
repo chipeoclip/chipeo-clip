@@ -47,14 +47,48 @@ def es_canciones(trabajo):
 # actualizacion automatica espera a que termine pa' no matarlo.
 _CANCIONES_OCUPADO = threading.Event()
 
+# v35: el motor sale con este codigo entre tramos del live
+# cuando hay version nueva en el repo. El vigilante guarda el
+# trabajo en curso, se actualiza, se reinicia solo (el .bat lo
+# reabre en 10 s) y al arrancar reanuda el mismo live donde
+# iba (el motor lee reanudar.json en la carpeta de salida).
+CODIGO_ACTUALIZAR = 75
+
+def _ruta_en_curso():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "trabajo_en_curso.json")
+
+def guardar_en_curso(trabajo):
+    tmp = _ruta_en_curso() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(trabajo, f, ensure_ascii=False)
+    os.replace(tmp, _ruta_en_curso())
+
+def cargar_en_curso():
+    """Trabajo que quedo a mitad por actualizacion entre
+    tramos, o None. Se borra al leerlo pa' no reanudarlo dos
+    veces; si vuelve a salir por actualizacion se guarda otra
+    vez."""
+    try:
+        with open(_ruta_en_curso(), encoding="utf-8") as f:
+            trabajo = json.load(f)
+        os.remove(_ruta_en_curso())
+        return trabajo
+    except Exception:
+        return None
+
 # ---------------------------------------------------------------
 #  ACTUALIZACION AUTOMATICA DEL MOTOR
 #  El vigilante mira el numero de version en el repo (archivo
 #  motor_version.txt). Si el numero de alla es mayor que el de
 #  aqui, baja solos los archivos nuevos y se reinicia: el .bat
 #  lo vuelve a abrir en 10 segundos ya con la version nueva.
-#  Solo se actualiza cuando NO hay un trabajo corriendo (al
-#  principio de cada vuelta, antes de mirar la cola).
+#  Se actualiza al principio de cada vuelta y TAMBIEN entre
+#  tramos de un live (v35): el motor sale con codigo 75 al
+#  cerrar un tramo si hay version nueva, el vigilante guarda
+#  el trabajo en curso, se actualiza, se reinicia solo y
+#  reanuda el live donde iba. Las canciones corren en un
+#  hilo aparte en paralelo, aunque el live siga.
 #  Los .bat no se actualizan solos porque Windows los esta
 #  leyendo mientras corren; casi nunca cambian.
 # ---------------------------------------------------------------
@@ -134,6 +168,21 @@ def actualizar_motor():
                 pass
         return False
     log("Motor actualizado a v%d. Reiniciando..." % remota)
+    return True
+
+def _actualizar_y_salir():
+    """v35: espera a que el hilo de canciones suelte (una
+    cancion toma minutos; no se mata a mitad), baja la version
+    nueva y devuelve True pa' que main() se cierre y el .bat
+    reabra el vigilante ya actualizado, que reanuda el live
+    guardado en trabajo_en_curso.json."""
+    espera = 0
+    while _CANCIONES_OCUPADO.is_set():
+        if espera % 60 == 0:
+            log("esperando que termine la cancion pa' actualizar...")
+        time.sleep(10)
+        espera += 10
+    actualizar_motor()
     return True
 
 def mostrar_contador():
@@ -320,6 +369,15 @@ def procesar(trabajo):
     # final se sube todo lo que quede (videos grabados).
     r = subprocess.run([sys.executable, os.path.join(base, "motor_nube.py"),
                         url, cfg_path, salida])
+    if r.returncode == CODIGO_ACTUALIZAR:
+        # v35: hay motor nuevo y el live quedo guardado entre
+        # tramos. Se guarda el trabajo en curso y main() se
+        # actualiza y se reinicia; al arrancar, el vigilante
+        # nuevo reanuda este mismo live y el hilo de canciones
+        # toma la musica en paralelo.
+        log("motor nuevo entre tramos: actualizo y reanudo el live")
+        guardar_en_curso(trabajo)
+        return "actualizar"
     if r.returncode != 0:
         log("EL MOTOR FALLO con", url[:80])
     if es_canciones(trabajo):
@@ -379,6 +437,16 @@ def main():
         % version_local())
     log("Pega un link en la pagina y los clips salen solos.")
     log("Si Muse manda un motor nuevo, se actualiza solo.")
+    # v35: si el vigilante anterior se cerro pa' actualizar
+    # entre tramos, reanudar ese live de una vez. El hilo de
+    # canciones ya esta corriendo en paralelo, asi que la
+    # musica entra aunque el live siga horas.
+    en_curso = cargar_en_curso()
+    if en_curso:
+        log("reanudando trabajo en curso:", en_curso.get("job"))
+        if procesar(en_curso) == "actualizar":
+            _actualizar_y_salir()
+            return
     while True:
         try:
             # Actualizacion automatica: solo cuando no hay trabajo
@@ -411,7 +479,12 @@ def main():
                     continue  # lo procesa el hilo de canciones
                 log("encontre", item["nombre"])
                 if borrar_trabajo(item):
-                    procesar(trabajo)
+                    if procesar(trabajo) == "actualizar":
+                        # v35: bajar la version nueva y cerrarse;
+                        # el .bat reabre el vigilante en 10 s y
+                        # reanuda el live (trabajo_en_curso.json).
+                        _actualizar_y_salir()
+                        return
                 else:
                     log("no pude tomar", item["nombre"], "- lo intento luego")
         except Exception as e:

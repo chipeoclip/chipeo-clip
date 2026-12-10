@@ -78,3 +78,10 @@ aparte), sin esperar a que termine un live. El resultado de
 canciones (listo o error) se sube al release nube-<trabajo>;
 si no encuentra las carpetas «musica» / «video para canciones»
 en esta PC, el error queda escrito en resultado.json.
+
+v35 (2026-12-10): la actualizacion entra tambien ENTRE TRAMOS
+de un live (cada 10 min), no solo entre trabajos. Si hay motor
+nuevo, el live se guarda, el vigilante se actualiza y se
+reinicia solo, y el live sigue donde iba sin repetir clips.
+Las canciones se toman en paralelo aunque el live siga horas.
+No hay que pegar zip ni tocar nada.
