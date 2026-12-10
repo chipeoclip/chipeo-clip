@@ -1002,7 +1002,7 @@ def descargar_tramo(url, trabajo, ini_s, fin_s, i):
             correr(["yt-dlp", "--no-playlist", "--no-warnings"] + _ssl() + extra +
                    ["--download-sections", sec,
                     "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
-                    "--concurrent-fragments", "16",
+                    "--concurrent-fragments", "32",
                     "--merge-output-format", "mp4",
                     "-o", dest, url], timeout=1500, vivo=True)
         except Exception as e:
