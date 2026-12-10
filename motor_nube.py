@@ -2338,18 +2338,43 @@ def _nombre_seguro(titulo):
     malos = '<>:"/\\|?*'
     return "".join("_" if c in malos else c for c in titulo).strip()
 
+def _dims_video(ruta):
+    try:
+        pr = correr(["ffprobe", "-v", "error", "-select_streams",
+                     "v:0", "-show_entries", "stream=width,height",
+                     "-of", "json", ruta])
+        s = json.loads(pr.stdout)["streams"][0]
+        return int(s["width"]), int(s["height"])
+    except Exception:
+        return (0, 0)
+
 def _pegar_cancion(video, cancion, destino, dur):
-    """Video desde el principio (bucle si corto) + cancion,
-    cortado al final de la cancion. Primero copia directa del
-    video (calidad original, segundos); si falla o la duracion
-    sale mal, recomprime en alta calidad."""
+    """v37: salida 1080p SIEMPRE (nada de 4K pesado): si el
+    video fuente pasa de 1080p se escala a 1080 de alto con
+    libx264 CRF 20; si ya es <=1080p, copia directa. Audio
+    calidad maxima. Video desde el principio, bucle si corto,
+    cortado al final de la cancion."""
     audio_args = (["-c:a", "copy"] if _codec_audio(cancion) == "aac"
                   else ["-c:a", "aac", "-b:a", "320k"])
-    intentos = [
-        ["-c:v", "copy"],
-        ["-c:v", "libx264", "-preset", "fast", "-crf", "18", "-threads", "4",
-         "-pix_fmt", "yuv420p"],
-    ]
+    w, h = _dims_video(video)
+    if w > 1920 or h > 1080:
+        intentos = [
+            ["-vf", "scale=-2:1080", "-c:v", "libx264",
+             "-preset", "fast", "-crf", "20", "-threads", "4",
+             "-pix_fmt", "yuv420p"],
+            ["-vf", "scale=-2:720", "-c:v", "libx264",
+             "-preset", "fast", "-crf", "20", "-threads", "4",
+             "-pix_fmt", "yuv420p"],
+        ]
+        modos = ["1080p", "720p"]
+    else:
+        intentos = [
+            ["-c:v", "copy"],
+            ["-vf", "scale=-2:min(1080\\,ih)", "-c:v", "libx264",
+             "-preset", "fast", "-crf", "18", "-threads", "4",
+             "-pix_fmt", "yuv420p"],
+        ]
+        modos = ["copia", "recomprimido"]
     for i, vargs in enumerate(intentos):
         cmd = (["ffmpeg", "-y", "-v", "error", "-threads", "4",  # v36: limite CPU, el live manda
                 "-stream_loop", "-1", "-i", video,
@@ -2362,7 +2387,7 @@ def _pegar_cancion(video, cancion, destino, dur):
                 and os.path.getsize(destino) > 0:
             d = _duracion_archivo(destino)
             if d and abs(d - dur) <= 3.0:
-                return "copia" if i == 0 else "recomprimido"
+                return modos[i]
             print("canciones: duracion salida %.1fs vs cancion %.1fs"
                   % (d or -1, dur))
         else:
@@ -2436,6 +2461,19 @@ def main_canciones(cfg, salida_dir):
         pass
     print("  video usado:", os.path.basename(video))
     print("  canciones en carpeta:", len(canciones))
+    # v37: carpeta Drive sincronizada «canciones listas» junto
+    # a «musica» (se crea si no existe): ahi queda cada video
+    # listo pa' que Muse lo baje de Drive y lo suba solo a
+    # YouTube, sin que el usuario este en la PC.
+    carpeta_listas = cfg.get("carpeta_listas") or os.path.join(
+        os.path.dirname(os.path.normpath(carpeta_musica)),
+        "canciones listas")
+    try:
+        os.makedirs(carpeta_listas, exist_ok=True)
+    except Exception as e:
+        print("  AVISO: no pude crear «canciones listas»:", e)
+        carpeta_listas = None
+    print("  canciones listas:", carpeta_listas or "NO DISPONIBLE")
     hechas = []
     for idx, cancion in enumerate(canciones[:cantidad]):
         dur = _duracion_archivo(cancion)
@@ -2454,11 +2492,36 @@ def main_canciones(cfg, salida_dir):
             continue
         seg = _time.time() - t0
         print("  LISTA (%s, %.1f s): %s" % (modo, seg, destino))
+        # v37: copia atomica a Drive «canciones listas»
+        # (.tmp y renombrar al final: Drive no sincroniza un
+        # archivo a medias).
+        en_drive = None
+        error_drive = None
+        if carpeta_listas:
+            try:
+                import shutil as _sh
+                destino_drive = os.path.join(
+                    carpeta_listas, os.path.basename(destino))
+                tmp_drive = destino_drive + ".tmp"
+                _sh.copyfile(destino, tmp_drive)
+                os.replace(tmp_drive, destino_drive)
+                if os.path.getsize(destino_drive) == \
+                        os.path.getsize(destino):
+                    en_drive = os.path.basename(destino_drive)
+                    print("  EN DRIVE «canciones listas»:", en_drive)
+                else:
+                    error_drive = "copia a Drive incompleta"
+            except Exception as e:
+                error_drive = "copia a Drive fallo: %s" % e
+                print("  AVISO Drive:", error_drive)
         hechas.append({"archivo": os.path.basename(destino),
                        "titulo": titulo, "lista": lista,
                        "duracion": round(dur, 1),
                        "cancion_origen": os.path.basename(cancion),
-                       "modo": modo, "segundos_proceso": round(seg, 1)})
+                       "modo": modo, "segundos_proceso": round(seg, 1),
+                       "carpeta_drive": "canciones listas",
+                       "archivo_drive": en_drive,
+                       "error_drive": error_drive})
     resultado = {"ok": bool(hechas), "tipo": "canciones",
                  "terminado": True, "lista": lista,
                  "canciones": hechas}
