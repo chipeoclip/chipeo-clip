@@ -272,6 +272,14 @@ def procesar(trabajo):
     if "manual_ini" in cfg and "manual_fin" in cfg:
         cfg_out["manual_ini"] = float(cfg["manual_ini"])
         cfg_out["manual_fin"] = float(cfg["manual_fin"])
+    # v33: pasar tal cual los campos extra conocidos (modo
+    # canciones, subtitulos, desde-ahora, marca...). Sin esto
+    # el vigilante los botaba y el motor no los veia.
+    for clave in ("tipo", "modo", "cantidad", "carpeta_musica",
+                  "carpeta_video", "lista", "subs", "desde_ahora",
+                  "desde_seg", "marca", "encuadre"):
+        if clave in cfg:
+            cfg_out[clave] = cfg[clave]
     with open(cfg_path, "w", encoding="utf-8") as f:
         json.dump(cfg_out, f)
     # El motor sube solos los clips de cada tramo (live); al
@@ -280,7 +288,13 @@ def procesar(trabajo):
                         url, cfg_path, salida])
     if r.returncode != 0:
         log("EL MOTOR FALLO con", url[:80])
-    subir(salida, job)
+    if str(cfg.get("tipo") or cfg.get("modo") or "").lower() == "canciones":
+        # v33: los videos de canciones pesan mucho y van pa'
+        # YouTube, no al release de GitHub. Quedan en salida/.
+        log("canciones listas en", salida,
+            "- listas pa' subir a YouTube (lista 2k26 rematerizada)")
+    else:
+        subir(salida, job)
     log("trabajo", job, "terminado")
     mostrar_contador()
 
@@ -308,9 +322,15 @@ def main():
             # Los manuales primero: son un solo corte (1-2 min) y
             # el usuario los esta esperando; los automaticos del
             # live pueden tardar horas.
-            trabajos.sort(key=lambda t: 0
-                          if (t[1].get("cfg") or {}).get("manual_ini") is not None
-                          else 1)
+            def _prioridad(t):
+                c = t[1].get("cfg") or {}
+                if c.get("manual_ini") is not None:
+                    return 0
+                if str(c.get("tipo") or c.get("modo") or "").lower() \
+                        == "canciones":
+                    return 1
+                return 2
+            trabajos.sort(key=_prioridad)
             for item, trabajo in trabajos:
                 log("encontre", item["nombre"])
                 if borrar_trabajo(item):

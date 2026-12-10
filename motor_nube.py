@@ -2108,6 +2108,204 @@ def main_live(url, cfg, salida_dir, trabajo):
         print("TRAMO %d LISTO: %d clips en total" % (i, len(clips)))
         i += 1
 
+# ============================================================
+#  v33: MODO CANCIONES (video + cancion -> listo pa' YouTube)
+#  ----------------------------------------------------------
+#  Trabajo tipo «canciones»: en la PC del usuario coge las
+#  canciones de la carpeta Drive sincronizada «musica» y el
+#  video de «video para canciones», pega el video DESDE EL
+#  PRINCIPIO hasta el final de cada cancion (bucle si el video
+#  queda corto, corta lo que sobre), audio en calidad maxima
+#  (copia si ya es AAC; si no, AAC 320k) y video SIN
+#  recomprimir (copia directa: calidad original y rapidisimo;
+#  solo se recomprime si la copia falla). Titulo:
+#  «REMATERIZADA» + nombre de la cancion, recortando el final
+#  si pasa de 100 caracteres. El video listo queda en la
+#  carpeta de salida con su titulo en resultado.json, pa'
+#  subirlo a YouTube a la lista «2k26 rematerizada».
+#  Por defecto SOLO 1 de prueba (cfg cantidad); el usuario
+#  decide si se sigue. La cancion NO se borra de Drive aqui:
+#  eso va despues de confirmar la subida.
+#  Activacion: trabajo en la cola con cfg {"tipo":"canciones"}
+#  (url puede ir vacia) o cfg {"tipo":"canciones","cantidad":5,
+#  "carpeta_musica":"...","carpeta_video":"..."}.
+# ============================================================
+_CANCION_AUDIO_EXT = (".mp3", ".m4a", ".aac", ".wav", ".flac",
+                      ".ogg", ".opus", ".wma")
+_CANCION_VIDEO_EXT = (".mp4", ".mov", ".mkv", ".webm", ".m4v")
+
+def _buscar_carpeta_drive(nombre, cfg_ruta=None):
+    """Encuentra una carpeta por nombre en el Drive sincronizado
+    de la PC (o la ruta exacta que venga en el cfg)."""
+    if cfg_ruta and os.path.isdir(cfg_ruta):
+        return cfg_ruta
+    env = os.environ.get("CHIPEO_" + nombre.upper().replace(" ", "_"))
+    if env and os.path.isdir(env):
+        return env
+    base = os.path.dirname(os.path.abspath(__file__))
+    casa = os.path.expanduser("~")
+    raices = [base, casa,
+              os.path.join(casa, "Google Drive"),
+              os.path.join(casa, "Google Drive", "Mi unidad"),
+              os.path.join(casa, "Mi unidad")]
+    if os.name == "nt":
+        for letra in "GHIJKLMNOPQRSTUVWXYZ":
+            raices.append(letra + ":\\Mi unidad")
+            raices.append(letra + ":\\Google Drive\\Mi unidad")
+            raices.append(letra + ":\\")
+    buscado = nombre.strip().lower()
+    for raiz in raices:
+        if not os.path.isdir(raiz):
+            continue
+        directa = os.path.join(raiz, nombre)
+        if os.path.isdir(directa):
+            return directa
+        # Busqueda corta (2 niveles) pa' no barrer todo el disco.
+        try:
+            for n1 in os.listdir(raiz):
+                p1 = os.path.join(raiz, n1)
+                if not os.path.isdir(p1):
+                    continue
+                if n1.strip().lower() == buscado:
+                    return p1
+                try:
+                    for n2 in os.listdir(p1):
+                        if n2.strip().lower() == buscado and \
+                                os.path.isdir(os.path.join(p1, n2)):
+                            return os.path.join(p1, n2)
+                except Exception:
+                    continue
+        except Exception:
+            continue
+    return None
+
+def _duracion_archivo(ruta):
+    try:
+        pr = correr(["ffprobe", "-v", "error", "-show_entries",
+                     "format=duration", "-of", "json", ruta])
+        return float(json.loads(pr.stdout)["format"]["duration"])
+    except Exception:
+        return None
+
+def _codec_audio(ruta):
+    try:
+        pr = correr(["ffprobe", "-v", "error", "-select_streams",
+                     "a:0", "-show_entries", "stream=codec_name",
+                     "-of", "json", ruta])
+        return json.loads(pr.stdout)["streams"][0]["codec_name"]
+    except Exception:
+        return ""
+
+def titulo_cancion(nombre_archivo):
+    """«REMATERIZADA» + nombre sin extension; si pasa de 100
+    caracteres (tope de YouTube) se recorta el FINAL."""
+    base = os.path.splitext(os.path.basename(nombre_archivo))[0].strip()
+    titulo = "REMATERIZADA " + base
+    if len(titulo) > 100:
+        titulo = titulo[:100].rstrip()
+    return titulo
+
+def _nombre_seguro(titulo):
+    malos = '<>:"/\\|?*'
+    return "".join("_" if c in malos else c for c in titulo).strip()
+
+def _pegar_cancion(video, cancion, destino, dur):
+    """Video desde el principio (bucle si corto) + cancion,
+    cortado al final de la cancion. Primero copia directa del
+    video (calidad original, segundos); si falla o la duracion
+    sale mal, recomprime en alta calidad."""
+    audio_args = (["-c:a", "copy"] if _codec_audio(cancion) == "aac"
+                  else ["-c:a", "aac", "-b:a", "320k"])
+    intentos = [
+        ["-c:v", "copy"],
+        ["-c:v", "libx264", "-preset", "medium", "-crf", "18",
+         "-pix_fmt", "yuv420p"],
+    ]
+    for i, vargs in enumerate(intentos):
+        cmd = (["ffmpeg", "-y", "-v", "error",
+                "-stream_loop", "-1", "-i", video,
+                "-i", cancion,
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-t", "%.3f" % dur] + vargs + audio_args +
+               ["-movflags", "+faststart", destino])
+        r = correr(cmd, timeout=3600)
+        if r.returncode == 0 and os.path.exists(destino) \
+                and os.path.getsize(destino) > 0:
+            d = _duracion_archivo(destino)
+            if d and abs(d - dur) <= 3.0:
+                return "copia" if i == 0 else "recomprimido"
+            print("canciones: duracion salida %.1fs vs cancion %.1fs"
+                  % (d or -1, dur))
+        else:
+            print("canciones: intento %d fallo: %s"
+                  % (i + 1, (r.stderr or "")[-200:]))
+    return None
+
+def main_canciones(cfg, salida_dir):
+    import time as _time
+    cantidad = max(1, int(cfg.get("cantidad", 1)))
+    lista = cfg.get("lista") or "2k26 rematerizada"
+    carpeta_musica = _buscar_carpeta_drive(
+        "musica", cfg.get("carpeta_musica"))
+    carpeta_video = _buscar_carpeta_drive(
+        "video para canciones", cfg.get("carpeta_video"))
+    print("MODO CANCIONES: %d de prueba, lista «%s»"
+          % (cantidad, lista))
+    print("  musica:", carpeta_musica or "NO ENCONTRADA")
+    print("  video :", carpeta_video or "NO ENCONTRADO")
+    if not carpeta_musica or not carpeta_video:
+        raise RuntimeError(
+            "no encontre las carpetas de Drive sincronizadas "
+            "(«musica» / «video para canciones»); revisa que "
+            "Google Drive este sincronizando en esta PC")
+    videos = sorted(os.path.join(carpeta_video, n)
+                    for n in os.listdir(carpeta_video)
+                    if n.lower().endswith(_CANCION_VIDEO_EXT))
+    if not videos:
+        raise RuntimeError("la carpeta «video para canciones» "
+                           "no tiene video todavia")
+    video = videos[0]
+    canciones = sorted(os.path.join(carpeta_musica, n)
+                       for n in os.listdir(carpeta_musica)
+                       if n.lower().endswith(_CANCION_AUDIO_EXT))
+    if not canciones:
+        raise RuntimeError("la carpeta «musica» no tiene canciones")
+    print("  video usado:", os.path.basename(video))
+    print("  canciones en carpeta:", len(canciones))
+    hechas = []
+    for idx, cancion in enumerate(canciones[:cantidad]):
+        dur = _duracion_archivo(cancion)
+        if not dur:
+            print("  salto (sin duracion):", os.path.basename(cancion))
+            continue
+        titulo = titulo_cancion(cancion)
+        destino = os.path.join(salida_dir,
+                               _nombre_seguro(titulo) + ".mp4")
+        progreso(int(100.0 * idx / cantidad),
+                 "cancion %d de %d: %s" % (idx + 1, cantidad, titulo[:50]))
+        t0 = _time.time()
+        modo = _pegar_cancion(video, cancion, destino, dur)
+        if not modo:
+            print("  FALLO:", titulo)
+            continue
+        seg = _time.time() - t0
+        print("  LISTA (%s, %.1f s): %s" % (modo, seg, destino))
+        hechas.append({"archivo": os.path.basename(destino),
+                       "titulo": titulo, "lista": lista,
+                       "duracion": round(dur, 1),
+                       "cancion_origen": os.path.basename(cancion),
+                       "modo": modo, "segundos_proceso": round(seg, 1)})
+    resultado = {"ok": bool(hechas), "tipo": "canciones",
+                 "terminado": True, "lista": lista,
+                 "canciones": hechas}
+    with open(os.path.join(salida_dir, "resultado.json"), "w",
+              encoding="utf-8") as f:
+        json.dump(resultado, f, ensure_ascii=False, indent=1)
+    progreso(100, "canciones listas: %d" % len(hechas))
+    print("LISTO CANCIONES: %d video(s) en %s"
+          % (len(hechas), salida_dir))
+    return hechas
+
 def main():
     import shutil
     if not shutil.which("ffprobe") or not shutil.which("ffmpeg"):
@@ -2146,6 +2344,10 @@ def main():
     print("   ####  ChipeoClip  ####   MOTOR v%s" % _ver)
     print("=" * 56)
     progreso(0, "arrancando")
+    # v33: modo canciones (video + cancion de Drive local).
+    if str(cfg.get("tipo") or cfg.get("modo") or "").lower() == "canciones":
+        main_canciones(cfg, salida_dir)
+        return
     print("MOTOR v%s - subtitulos cfg=%s" % (_ver, subs_cfg))
     if str(subs_cfg).lower() not in ("no", "0", "false", ""):
         try:

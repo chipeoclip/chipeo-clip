@@ -63,3 +63,12 @@ MARCA DE AGUA: para que tus clips lleven TU imagen, pon tu PNG
 transparente como marca.png en esta misma carpeta (junto al
 motor). Si no hay marca.png, el clip sale sin marca. Nunca sale
 el logo de ChipeoClip como marca.
+MODO CANCIONES (v33): trabajo tipo «canciones» en la cola.
+Coge las canciones de la carpeta Drive sincronizada «musica»
+y el video de «video para canciones», pega el video desde el
+principio hasta el final de cada cancion (bucle si queda
+corto, corta lo que sobre), audio en calidad maxima y video
+sin recomprimir. Titulo «REMATERIZADA» + nombre (recorta el
+final si pasa de 100). El video listo queda en salida/<job>/
+con resultado.json, pa' subirlo a YouTube a la lista
+«2k26 rematerizada». Por defecto solo 1 de prueba.
