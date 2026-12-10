@@ -18,6 +18,7 @@ import py_compile
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -37,6 +38,14 @@ def log(*a):
 
 def correr(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+def es_canciones(trabajo):
+    c = (trabajo or {}).get("cfg") or {}
+    return str(c.get("tipo") or c.get("modo") or "").lower() == "canciones"
+
+# v34: True mientras el hilo de canciones esta procesando; la
+# actualizacion automatica espera a que termine pa' no matarlo.
+_CANCIONES_OCUPADO = threading.Event()
 
 # ---------------------------------------------------------------
 #  ACTUALIZACION AUTOMATICA DEL MOTOR
@@ -251,6 +260,31 @@ def subir(salida_dir, job):
     log("subido a nube-" + job + ":", len(archivos), "archivos")
     return True
 
+def subir_resultado(salida_dir, job):
+    """v34: sube SOLO resultado.json al release nube-<job>.
+    Pa' canciones el video pesa mucho y no va a GitHub, pero el
+    resultado (listo o error) si tiene que verse desde fuera;
+    sin esto el resultado daba 404 aunque el trabajo saliera."""
+    ruta = os.path.join(salida_dir, "resultado.json")
+    if not os.path.exists(ruta):
+        log("sin resultado.json que subir de", job)
+        return False
+    r = correr(["gh", "release", "view", "nube-" + job, "--repo", REPO],
+               timeout=60)
+    if r.returncode != 0:
+        r = correr(["gh", "release", "create", "nube-" + job, ruta,
+                    "--repo", REPO, "--title", "Canciones " + job,
+                    "--notes", "Resultado del trabajo de canciones"],
+                   timeout=300)
+    else:
+        r = correr(["gh", "release", "upload", "nube-" + job, ruta,
+                    "--repo", REPO, "--clobber"], timeout=300)
+    if r.returncode != 0:
+        log("no se pudo subir resultado.json de", job)
+        return False
+    log("resultado.json subido a nube-" + job)
+    return True
+
 def procesar(trabajo):
     job = trabajo.get("job") or ("manual-%d" % int(time.time()))
     url = trabajo.get("url", "")
@@ -288,18 +322,58 @@ def procesar(trabajo):
                         url, cfg_path, salida])
     if r.returncode != 0:
         log("EL MOTOR FALLO con", url[:80])
-    if str(cfg.get("tipo") or cfg.get("modo") or "").lower() == "canciones":
+    if es_canciones(trabajo):
         # v33: los videos de canciones pesan mucho y van pa'
         # YouTube, no al release de GitHub. Quedan en salida/.
-        log("canciones listas en", salida,
+        # v34: el resultado.json SI se sube (listo o error), y
+        # si el motor no dejo ninguno se escribe el error aqui:
+        # nunca quedarse callado.
+        if not os.path.exists(os.path.join(salida, "resultado.json")):
+            try:
+                with open(os.path.join(salida, "resultado.json"), "w",
+                          encoding="utf-8") as f:
+                    json.dump({"ok": False, "tipo": "canciones",
+                               "terminado": True,
+                               "error": "el motor no entrego resultado "
+                                        "(returncode %s)" % r.returncode,
+                               "canciones": []}, f, ensure_ascii=False)
+            except Exception:
+                pass
+        subir_resultado(salida, job)
+        log("canciones en", salida,
             "- listas pa' subir a YouTube (lista 2k26 rematerizada)")
     else:
         subir(salida, job)
     log("trabajo", job, "terminado")
     mostrar_contador()
 
+def _hilo_canciones():
+    """v34: las canciones van PRIMERO y en paralelo. Antes el
+    vigilante era secuencial: con un live de horas corriendo, el
+    trabajo de canciones se quedaba en la cola sin tomar (paso
+    con mxhhjpnf el 2026-12-10) y ni la actualizacion entraba.
+    Este hilo mira la cola cada 30 s y procesa solo canciones,
+    sin esperar a que el live termine."""
+    while True:
+        try:
+            for item in listar_cola():
+                datos = bajar_trabajo(item)
+                if not datos or not es_canciones(datos):
+                    continue
+                log("CANCIONES primero:", item["nombre"])
+                if borrar_trabajo(item):
+                    _CANCIONES_OCUPADO.set()
+                    try:
+                        procesar(datos)
+                    finally:
+                        _CANCIONES_OCUPADO.clear()
+        except Exception as e:
+            log("error en hilo de canciones:", str(e)[:150])
+        time.sleep(30)
+
 def main():
     preparar()
+    threading.Thread(target=_hilo_canciones, daemon=True).start()
     mostrar_contador()
     log("VIGILANTE listo (motor v%d). Mirando la cola cada 30 segundos."
         % version_local())
@@ -310,7 +384,7 @@ def main():
             # Actualizacion automatica: solo cuando no hay trabajo
             # corriendo. Si bajo algo nuevo, se cierra y el .bat
             # lo reabre en 10 segundos ya actualizado.
-            if actualizar_motor():
+            if not _CANCIONES_OCUPADO.is_set() and actualizar_motor():
                 return
             trabajos = []
             for item in listar_cola():
@@ -323,15 +397,18 @@ def main():
             # el usuario los esta esperando; los automaticos del
             # live pueden tardar horas.
             def _prioridad(t):
+                # v34: canciones primero (las coge el hilo en
+                # paralelo; aqui se saltan pa' no duplicar).
+                if es_canciones(t[1]):
+                    return 0
                 c = t[1].get("cfg") or {}
                 if c.get("manual_ini") is not None:
-                    return 0
-                if str(c.get("tipo") or c.get("modo") or "").lower() \
-                        == "canciones":
                     return 1
                 return 2
             trabajos.sort(key=_prioridad)
             for item, trabajo in trabajos:
+                if es_canciones(trabajo):
+                    continue  # lo procesa el hilo de canciones
                 log("encontre", item["nombre"])
                 if borrar_trabajo(item):
                     procesar(trabajo)

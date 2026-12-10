@@ -2241,6 +2241,22 @@ def _pegar_cancion(video, cancion, destino, dur):
                   % (i + 1, (r.stderr or "")[-200:]))
     return None
 
+def _error_canciones(salida_dir, lista, mensaje):
+    """v34: nunca quedarse callado: el error va en resultado.json
+    (el vigilante lo sube al release) pa' saber que paso."""
+    print("CANCIONES ERROR:", mensaje)
+    try:
+        os.makedirs(salida_dir, exist_ok=True)
+        with open(os.path.join(salida_dir, "resultado.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"ok": False, "tipo": "canciones",
+                       "terminado": True, "lista": lista,
+                       "error": mensaje, "canciones": []},
+                      f, ensure_ascii=False, indent=1)
+    except Exception:
+        pass
+    return []
+
 def main_canciones(cfg, salida_dir):
     import time as _time
     cantidad = max(1, int(cfg.get("cantidad", 1)))
@@ -2254,22 +2270,41 @@ def main_canciones(cfg, salida_dir):
     print("  musica:", carpeta_musica or "NO ENCONTRADA")
     print("  video :", carpeta_video or "NO ENCONTRADO")
     if not carpeta_musica or not carpeta_video:
-        raise RuntimeError(
-            "no encontre las carpetas de Drive sincronizadas "
-            "(«musica» / «video para canciones»); revisa que "
-            "Google Drive este sincronizando en esta PC")
+        faltan = []
+        if not carpeta_musica:
+            faltan.append("musica")
+        if not carpeta_video:
+            faltan.append("video para canciones")
+        return _error_canciones(
+            salida_dir, lista,
+            "no encontre en esta PC la(s) carpeta(s) de Drive "
+            "sincronizadas: " + ", ".join(faltan) +
+            "; revisa que Google Drive este sincronizando")
     videos = sorted(os.path.join(carpeta_video, n)
                     for n in os.listdir(carpeta_video)
                     if n.lower().endswith(_CANCION_VIDEO_EXT))
     if not videos:
-        raise RuntimeError("la carpeta «video para canciones» "
-                           "no tiene video todavia")
+        return _error_canciones(
+            salida_dir, lista,
+            "la carpeta «video para canciones» no tiene video "
+            "todavia en esta PC")
     video = videos[0]
     canciones = sorted(os.path.join(carpeta_musica, n)
                        for n in os.listdir(carpeta_musica)
                        if n.lower().endswith(_CANCION_AUDIO_EXT))
     if not canciones:
-        raise RuntimeError("la carpeta «musica» no tiene canciones")
+        return _error_canciones(
+            salida_dir, lista,
+            "la carpeta «musica» no tiene canciones en esta PC")
+    try:
+        with open(os.path.join(salida_dir, "resultado.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"ok": False, "tipo": "canciones",
+                       "terminado": False, "lista": lista,
+                       "error": None, "canciones": []},
+                      f, ensure_ascii=False, indent=1)
+    except Exception:
+        pass
     print("  video usado:", os.path.basename(video))
     print("  canciones en carpeta:", len(canciones))
     hechas = []
@@ -2346,7 +2381,12 @@ def main():
     progreso(0, "arrancando")
     # v33: modo canciones (video + cancion de Drive local).
     if str(cfg.get("tipo") or cfg.get("modo") or "").lower() == "canciones":
-        main_canciones(cfg, salida_dir)
+        try:
+            main_canciones(cfg, salida_dir)
+        except Exception as e:
+            _error_canciones(salida_dir,
+                             cfg.get("lista") or "2k26 rematerizada",
+                             "fallo inesperado: %s" % str(e)[:300])
         return
     print("MOTOR v%s - subtitulos cfg=%s" % (_ver, subs_cfg))
     if str(subs_cfg).lower() not in ("no", "0", "false", ""):

@@ -72,3 +72,9 @@ sin recomprimir. Titulo «REMATERIZADA» + nombre (recorta el
 final si pasa de 100). El video listo queda en salida/<job>/
 con resultado.json, pa' subirlo a YouTube a la lista
 «2k26 rematerizada». Por defecto solo 1 de prueba.
+
+v34 (2026-12-10): canciones van PRIMERO y en paralelo (hilo
+aparte), sin esperar a que termine un live. El resultado de
+canciones (listo o error) se sube al release nube-<trabajo>;
+si no encuentra las carpetas «musica» / «video para canciones»
+en esta PC, el error queda escrito en resultado.json.
