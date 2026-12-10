@@ -1936,7 +1936,13 @@ def main():
     # para que se vea en la ventana del vigilante si la PC los
     # esta quemando o no (los clips de la v17 salian sin ellos).
     subs_cfg = cfg.get("subs", "si")
-    print("MOTOR v22 - subtitulos cfg=%s" % subs_cfg)
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "motor_version.txt"), encoding="utf-8") as _f:
+            _ver = _f.read().strip()
+    except Exception:
+        _ver = "?"
+    print("MOTOR v%s - subtitulos cfg=%s" % (_ver, subs_cfg))
     if str(subs_cfg).lower() not in ("no", "0", "false", ""):
         try:
             import faster_whisper  # noqa: F401  (solo comprobar)
