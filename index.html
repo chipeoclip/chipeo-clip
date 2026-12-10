@@ -1357,7 +1357,7 @@ button:active{transform:scale(.98)}
     <section class="view" id="view-publicaciones">
     <div class="card">
       <h3>📤 Publicaciones</h3>
-      <div class="opts">Aquí conectas tus cuentas y creas las reglas: cada proyecto publica sus clips en su cuenta, con su ritmo. <b>Versión 1.63</b></div>
+      <div class="opts">Aquí conectas tus cuentas y creas las reglas: cada proyecto publica sus clips en su cuenta, con su ritmo. <b>Versión 1.64</b></div>
       <div class="tnote">La conexión real con Facebook e Instagram se hace una sola vez con el dueño. Esta página guarda tus cuentas destino y tus reglas pa' que el sistema sepa a dónde va cada proyecto; todavía no publica sola desde aquí.</div>
     </div>
 
@@ -5010,11 +5010,25 @@ var REGISTRO_URL = "";
       scanEstado('Analizando… tiempo procesado '+fmt(t)+(isFinite(d)&&d>0 ? ' de '+fmt(d) : '')+' · ciclo '+(ciclo+1)+' · clips hasta ahora: '+clipsHechos.length);
     }, 200);
   }
+  /* 1.64: progreso visible del motor (barra + texto) */
+  function progresoMotor(pct, txt){
+    var bar=el('vc-progreso-motor');
+    if(!bar){
+      bar=document.createElement('div'); bar.id='vc-progreso-motor';
+      bar.style.cssText='margin:10px 0;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:12px 14px';
+      bar.innerHTML='<div style="display:flex;justify-content:space-between;font-weight:800;font-size:14.5px"><span data-pm-txt>Motor…</span><span data-pm-pct>0%</span></div><div style="height:10px;border-radius:999px;background:rgba(255,255,255,.1);margin-top:8px;overflow:hidden"><i data-pm-fill style="display:block;height:100%;width:0;background:linear-gradient(90deg,#6366f1,#8b5cf6,#ec4899);border-radius:999px;transition:width .6s ease"></i></div>';
+      var g=el('vc-galeria'); if(g&&g.parentNode) g.parentNode.insertBefore(bar,g);
+    }
+    bar.querySelector('[data-pm-txt]').textContent=txt||'Motor trabajando…';
+    bar.querySelector('[data-pm-pct]').textContent=Math.round(pct)+'%';
+    bar.querySelector('[data-pm-fill]').style.width=Math.max(0,Math.min(100,pct))+'%';
+  }
   /* MOTOR EN LA NUBE: dirección del puente (Cloudflare Worker) del
      dueño. Cuando está puesta, los links de YouTube/Kick/Twitch se
      mandan a la nube (GitHub Actions) y los clips AUTOMÁTICOS
      salen solos en la galería, sin la PC de nadie. */
   var MOTOR_NUBE='https://chipeo-motor.micharelventura.workers.dev/';
+  setTimeout(function(){ try{ var jj=localStorage.getItem('cc_job_motor'); if(jj && typeof seguirJob==='function'){ motorJobActivo=true; progresoMotor(15,'☁️ Retomando el trabajo '+jj+'…'); seguirJob(jj,false); } }catch(e){} },1500);
   var clipsServidor=0, clipsServVistos={}, pollMotorT=null;
   function cfgMotor(){
     var c=leerCfg();
@@ -5102,10 +5116,10 @@ var REGISTRO_URL = "";
           });
           if(res && res.terminado){
             clearInterval(nubePolls[job]); delete nubePolls[job];
-            estado(manual ? '✅ Tu clip manual está en la galería, listo para ver y bajar.' : '✅ El motor terminó: '+total.length+' clips automáticos en la galería, listos para ver y bajar. Y no se borran.');
+            progresoMotor(100,'✅ Motor terminó · '+total.length+' clips listos'); estado(manual ? '✅ Tu clip manual está en la galería, listo para ver y bajar.' : '✅ El motor terminó: '+total.length+' clips automáticos en la galería, listos para ver y bajar. Y no se borran.'); try{localStorage.removeItem('cc_job_motor');}catch(e){}
             scanEstado(manual ? 'Clip manual: listo.' : 'Motor: terminado · '+total.length+' clips.');
           } else {
-            scanEstado('Motor: trabajando… '+total.length+' clips hasta ahora.');
+            scanEstado('Motor: trabajando… '+total.length+' clips hasta ahora.'); progresoMotor(Math.min(92,25+total.length*12),'☁️ Motor cortando · '+total.length+' clips en la galería');
           }
         }
         var resUrl=assets['resultado.json'];
@@ -5116,13 +5130,13 @@ var REGISTRO_URL = "";
         }
       })
       .catch(function(){
-        scanEstado('Motor: trabajando… ('+fmt(intentos*20)+' esperando)');
-        if(intentos>=90){
+        scanEstado('Motor: trabajando… ('+fmt(intentos*10)+' esperando)'); progresoMotor(Math.min(60,8+intentos*2),'☁️ Motor bajando el video y cortando…');
+        if(intentos>=180){
           clearInterval(nubePolls[job]); delete nubePolls[job];
           estado('⏳ El motor está tardando más de lo normal con ese video. Deja la página abierta o vuelve en un rato: los clips salen en la galería cuando estén.');
         }
       });
-    }, 20000);
+    }, 10000);
   }
   function arrancarNube(url, destino, manual){
     destino=destino||'nube';
@@ -5155,8 +5169,7 @@ var REGISTRO_URL = "";
     .then(function(r){ return r.json(); })
     .then(function(j){
       if(!j.ok) throw new Error(j.error||'error');
-      motorJobActivo=true;
-      seguirJob(j.job, !!manual);
+      motorJobActivo=true; progresoMotor(5,'☁️ Pedido enviado al motor · trabajo '+j.job); try{localStorage.setItem('cc_job_motor',j.job);}catch(e){} seguirJob(j.job, !!manual);
     })
     .catch(function(e){
       estado('⚠️ El motor no respondió. El pedido quedó anotado con tus ajustes; inténtalo de nuevo en un momento.');
