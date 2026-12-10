@@ -996,8 +996,12 @@ def _bajar_url_bytes(u, timeout=60):
     ultimo = None
     for intento in range(3):
         try:
-            req = urllib.request.Request(
-                u, headers={"User-Agent": "Mozilla/5.0"})
+            req = urllib.request.Request(u, headers={
+                "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; "
+                               "Win64; x64) AppleWebKit/537.36 "
+                               "(KHTML, like Gecko) "
+                               "Chrome/131.0.0.0 Safari/537.36"),
+                "Accept": "*/*"})
             with urllib.request.urlopen(req, timeout=timeout,
                                         context=ctx) as r:
                 return r.read()
@@ -1058,13 +1062,16 @@ def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
     import shutil
     import time
     from concurrent.futures import ThreadPoolExecutor
-    bases = [["--cookies-from-browser", "brave"]]
+    bases = [("sin-cookies", []),
+             ("brave", ["--cookies-from-browser", "brave"])]
     c = _cookies()
     if c:
-        bases.append(["--cookies", c])
-    bases.append([])
-    for extra in bases:
-        carpeta = os.path.join(trabajo, "segs-%03d" % i)
+        bases.append(("cookies.txt", ["--cookies", c]))
+    for nb, (etiqueta, extra) in enumerate(bases):
+        # Carpeta POR BASE: segmentos de una base fallida no
+        # deben envenenar la siguiente (sq distinto por cookies).
+        carpeta = os.path.join(trabajo, "segs-%03d-%d" % (i, nb))
+        shutil.rmtree(carpeta, ignore_errors=True)
         try:
             r = correr(["yt-dlp", "--no-playlist", "--no-warnings"] +
                        _ssl() + extra +
@@ -1084,21 +1091,34 @@ def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
                     except ValueError:
                         pass
             if release is None or len(urls) < 2:
-                print("tramo %d paralelo: sin release/urls (%s)"
-                      % (i, lineas[:1]))
+                print("tramo %d paralelo [%s]: sin release/urls "
+                      "rc=%s urls=%d release=%s stderr=%s"
+                      % (i, etiqueta, r.returncode, len(urls),
+                         release, (r.stderr or "")[-160:].strip()))
                 continue
             pls = [_playlist_hls(u) for u in urls[:2]]
             if not all(pls):
-                print("tramo %d paralelo: playlist ilegible" % i)
+                print("tramo %d paralelo [%s]: playlist ilegible"
+                      % (i, etiqueta))
                 continue
             seg_dur = pls[0]["seg_dur"] or 5.0
             n = max(1, int(math.ceil((fin_s - ini_s) / seg_dur)))
             sq_ini = pls[0]["sq0"] + int(round(
                 (release + ini_s - pls[0]["pdt"]) / seg_dur))
             if sq_ini < 0:
+                print("tramo %d paralelo [%s]: sq_ini negativo %d"
+                      % (i, etiqueta, sq_ini))
                 continue
-            print("tramo %d paralelo: %d segmentos x2 desde sq=%d "
-                  "(64 conexiones)" % (i, n, sq_ini))
+            sq_ult = min(p["sq_ultimo"] for p in pls)
+            if sq_ini > sq_ult + n + 24:
+                print("tramo %d paralelo [%s]: sq_ini=%d muy por "
+                      "delante del ultimo visible %d (release=%s); "
+                      "base descartada"
+                      % (i, etiqueta, sq_ini, sq_ult, release))
+                continue
+            print("tramo %d paralelo [%s]: %d segmentos x2 desde "
+                  "sq=%d (64 conexiones)"
+                  % (i, etiqueta, n, sq_ini))
             os.makedirs(carpeta, exist_ok=True)
             total_bytes = [0]
             t0 = time.time()
@@ -1152,8 +1172,15 @@ def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
                 ruta_lista = os.path.join(carpeta, pista + ".txt")
                 with open(ruta_lista, "w", encoding="utf-8") as f:
                     for k in range(n):
-                        f.write("file '%s'\n" % os.path.join(
-                            carpeta, "%s-%05d.ts" % (pista, k)))
+                        ruta_seg = os.path.join(
+                            carpeta, "%s-%05d.ts" % (pista, k))
+                        # En Windows las rutas llevan \ y el
+                        # demuxer concat de ffmpeg las lee como
+                        # escapes: el remux falla y se caia a la
+                        # via vieja. Con / funciona en ambos.
+                        ruta_seg = ruta_seg.replace("\\", "/")
+                        ruta_seg = ruta_seg.replace("'", "'\\''")
+                        f.write("file '%s'\n" % ruta_seg)
                 listas[pista] = ruta_lista
             dest = os.path.join(trabajo, "chunk-%03d.mp4" % i)
             r = correr(["ffmpeg", "-y", "-v", "error",
@@ -1166,8 +1193,9 @@ def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
                         "-c", "copy", "-movflags", "+faststart",
                         dest], timeout=600)
             if r.returncode != 0 or not os.path.exists(dest):
-                print("tramo %d paralelo: remux fallo: %s"
-                      % (i, (r.stderr or "")[:200]))
+                print("tramo %d paralelo [%s]: remux fallo rc=%s: %s"
+                      % (i, etiqueta, r.returncode,
+                         (r.stderr or "")[-300:].strip()))
                 continue
             # Verificar duracion y pistas antes de darlo por bueno.
             pr = correr(["ffprobe", "-v", "error", "-show_entries",
@@ -1180,9 +1208,9 @@ def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
             esperado = fin_s - ini_s
             if dur < esperado * 0.85 or "video" not in tipos \
                     or "audio" not in tipos:
-                print("tramo %d paralelo: verificacion mala "
+                print("tramo %d paralelo [%s]: verificacion mala "
                       "(dur=%.0fs esperado=%ds pistas=%s)"
-                      % (i, dur, esperado, tipos))
+                      % (i, etiqueta, dur, esperado, tipos))
                 continue
             mb = os.path.getsize(dest) / 1048576.0
             print("tramo %d bajado EN PARALELO: %.1f MiB en %.0fs "
@@ -1192,8 +1220,11 @@ def _descargar_tramo_paralelo(url, trabajo, ini_s, fin_s, i):
             shutil.rmtree(carpeta, ignore_errors=True)
             return dest
         except Exception as e:
-            print("tramo %d paralelo fallo: %s"
-                  % (i, str(e)[:160]))
+            codigo = getattr(e, "code", None)
+            print("tramo %d paralelo [%s] fallo: %s%s"
+                  % (i, etiqueta,
+                     ("HTTP %s " % codigo) if codigo else "",
+                     str(e)[:200]))
             shutil.rmtree(carpeta, ignore_errors=True)
             continue
     return None
