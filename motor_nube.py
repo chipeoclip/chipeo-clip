@@ -47,6 +47,86 @@ SUBS_FUENTE_H = 44
 SUBS_MARGEN_V = 340
 SUBS_MARGEN_H = 50
 
+# --- v32: progreso en por ciento + contador de clips sacados ---
+# Pedido del usuario 2026-12-10: ver en la ventana «Va 55%» y
+# cuanto video ha sacado en clips («Clips sacados: 2 h 57 min»).
+# El contador total se guarda en contador_clips.json junto al
+# motor, asi suma entre trabajos y entre reinicios. Nada de
+# esto puede romper un corte: todo va con try/except.
+_CLIPS_SEG_TRABAJO = 0.0
+_CLIPS_N_TRABAJO = 0
+_CONTADOR = None
+
+def _fmt_hm(seg):
+    seg = int(max(0, seg))
+    h, m = seg // 3600, (seg % 3600) // 60
+    if h:
+        return "%d h %02d min" % (h, m)
+    if m:
+        return "%d min %02d s" % (m, seg % 60)
+    return "%d s" % seg
+
+def _contador_ruta():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "contador_clips.json")
+
+def _contador_cargar():
+    global _CONTADOR
+    if _CONTADOR is None:
+        _CONTADOR = {"segundos_total": 0.0, "clips_total": 0}
+        try:
+            with open(_contador_ruta(), encoding="utf-8") as f:
+                d = json.load(f)
+            _CONTADOR["segundos_total"] = float(d.get("segundos_total", 0))
+            _CONTADOR["clips_total"] = int(d.get("clips_total", 0))
+        except Exception:
+            pass
+    return _CONTADOR
+
+def _registrar_clip(duracion):
+    """Suma un clip sacado al contador del trabajo y al total
+    persistente. Nunca rompe el flujo."""
+    global _CLIPS_SEG_TRABAJO, _CLIPS_N_TRABAJO
+    try:
+        dur = float(duracion or 0)
+        if dur <= 0:
+            return
+        _CLIPS_SEG_TRABAJO += dur
+        _CLIPS_N_TRABAJO += 1
+        c = _contador_cargar()
+        c["segundos_total"] += dur
+        c["clips_total"] += 1
+        tmp = _contador_ruta() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(c, f)
+        os.replace(tmp, _contador_ruta())
+    except Exception:
+        pass
+
+def progreso(pct, etiqueta=""):
+    """Linea visible en la ventana: por ciento + clips sacados.
+    En Windows tambien pone el por ciento en el titulo de la
+    ventana, pa' verlo sin abrirla."""
+    try:
+        pct = max(0, min(100, int(round(pct))))
+        c = _contador_cargar()
+        linea = (">>> Va %d%% | Clips sacados: %s (%d clips) | "
+                 "total historico: %s (%d clips)%s"
+                 % (pct, _fmt_hm(_CLIPS_SEG_TRABAJO), _CLIPS_N_TRABAJO,
+                    _fmt_hm(c["segundos_total"]), c["clips_total"],
+                    (" | " + etiqueta) if etiqueta else ""))
+        print(linea, flush=True)
+        if os.name == "nt":
+            try:
+                import ctypes
+                ctypes.windll.kernel32.SetConsoleTitleW(
+                    "ChipeoClip motor - Va %d%% - Clips sacados: %s"
+                    % (pct, _fmt_hm(_CLIPS_SEG_TRABAJO)))
+            except Exception:
+                pass
+    except Exception:
+        pass
+
 def correr(cmd, **kw):
     # vivo=True: no se captura la salida, se ve en vivo en la
     # ventana (barra de progreso de yt-dlp). Sin el, todo queda
@@ -1867,12 +1947,14 @@ def inicio_preciso(energia, centro, a, dur_total, dur):
     ini = min(ini, max(a, int(dur_total) - dur))
     return max(a, ini)
 
-def procesar_tramo(fuente, trabajo, salida_dir, cfg, clips, numero, base):
+def procesar_tramo(fuente, trabajo, salida_dir, cfg, clips, numero, base, etiqueta=""):
     """Corta los clips de UN tramo (archivo ya bajado) y los agrega
     a `clips`. `base` es el segundo del live donde empieza este
     tramo: los tiempos del clip en el resultado son globales
     (base + local), y el corte con ffmpeg usa el tiempo local.
-    Devuelve (numero, duracion_del_tramo)."""
+    Devuelve (numero, duracion_del_tramo).
+    v32: va cantando el por ciento del tramo/video y suma cada
+    clip al contador de clips sacados."""
     por_ciclo = int(cfg.get("clips", 3))
     intervalo = int(cfg.get("intervalo", 5)) * 60
     dur_min = int(cfg.get("durmin", 25))
@@ -1918,7 +2000,12 @@ def procesar_tramo(fuente, trabajo, salida_dir, cfg, clips, numero, base):
                                       subs=subs, marca=marca)
                 if clip:
                     clips.append(clip)
+                    _registrar_clip(clip.get("duracion"))
+                    progreso(min(99, 100.0 * b / max(1, dur_total)),
+                             etiqueta or ("minuto %d de %d"
+                                          % (b // 60, int(dur_total) // 60)))
         t += intervalo
+    progreso(100, etiqueta)
     return numero, dur_total
 
 def main_manual(url, cfg, salida_dir, trabajo):
@@ -1933,6 +2020,7 @@ def main_manual(url, cfg, salida_dir, trabajo):
     if fin - ini > 300:
         fin = ini + 300
     print("CLIP MANUAL: %s-%s" % (fmt(ini), fmt(fin)))
+    progreso(5, "clip manual: bajando el pedazo")
     fuente = descargar_tramo(url, trabajo, ini, fin, 0)
     if not fuente:
         raise RuntimeError("no se pudo bajar el pedazo manual")
@@ -1943,6 +2031,9 @@ def main_manual(url, cfg, salida_dir, trabajo):
                           subs=cfg.get("subs", "si"),
                           marca=ruta_marca(cfg, trabajo))
     clips = [clip] if clip else []
+    if clip:
+        _registrar_clip(clip.get("duracion"))
+    progreso(100, "clip manual listo")
     guardar_resultado(salida_dir, url, clips, fin - ini, True)
     print("LISTO MANUAL: %d clips" % len(clips))
 
@@ -1972,7 +2063,7 @@ def main_live(url, cfg, salida_dir, trabajo):
                 return
             chunk = descargar_tramo(url, trabajo, ini_s, int(dur), i)
             if chunk:
-                numero, _ = procesar_tramo(chunk, trabajo, salida_dir, cfg, clips, numero, ini_s)
+                numero, _ = procesar_tramo(chunk, trabajo, salida_dir, cfg, clips, numero, ini_s, etiqueta="live, tramo %d (min %d-%d)" % (i, ini_s // 60, fin_s // 60))
                 guardar_resultado(salida_dir, url, clips, dur, True)
                 subir_a_github(salida_dir, job, subidos)
                 guardar_bruto(chunk, trabajo, job, i, ini_s, int(dur))
@@ -1999,7 +2090,7 @@ def main_live(url, cfg, salida_dir, trabajo):
             reintentos += 1
             if reintentos >= 5:
                 print("tramo %d corto (%.0fs), se procesa igual" % (i, d))
-                numero, _ = procesar_tramo(chunk, trabajo, salida_dir, cfg, clips, numero, ini_s)
+                numero, _ = procesar_tramo(chunk, trabajo, salida_dir, cfg, clips, numero, ini_s, etiqueta="live, tramo %d (min %d-%d)" % (i, ini_s // 60, fin_s // 60))
                 guardar_resultado(salida_dir, url, clips, fin_s)
                 subir_a_github(salida_dir, job, subidos)
                 guardar_bruto(chunk, trabajo, job, i, ini_s, fin_s)
@@ -2010,7 +2101,7 @@ def main_live(url, cfg, salida_dir, trabajo):
             time.sleep(120)
             continue
         reintentos = 0
-        numero, _ = procesar_tramo(chunk, trabajo, salida_dir, cfg, clips, numero, ini_s)
+        numero, _ = procesar_tramo(chunk, trabajo, salida_dir, cfg, clips, numero, ini_s, etiqueta="live, tramo %d (min %d-%d)" % (i, ini_s // 60, fin_s // 60))
         guardar_resultado(salida_dir, url, clips, fin_s)
         subir_a_github(salida_dir, job, subidos)
         guardar_bruto(chunk, trabajo, job, i, ini_s, fin_s)
@@ -2051,6 +2142,10 @@ def main():
             _ver = _f.read().strip()
     except Exception:
         _ver = "?"
+    print("=" * 56)
+    print("   ####  ChipeoClip  ####   MOTOR v%s" % _ver)
+    print("=" * 56)
+    progreso(0, "arrancando")
     print("MOTOR v%s - subtitulos cfg=%s" % (_ver, subs_cfg))
     if str(subs_cfg).lower() not in ("no", "0", "false", ""):
         try:

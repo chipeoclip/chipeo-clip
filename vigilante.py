@@ -127,6 +127,33 @@ def actualizar_motor():
     log("Motor actualizado a v%d. Reiniciando..." % remota)
     return True
 
+def mostrar_contador():
+    """v32: letrero ChipeoClip + total historico de clips sacados
+    (contador_clips.json que escribe el motor)."""
+    base = os.path.dirname(os.path.abspath(__file__))
+    seg = n = 0
+    try:
+        with open(os.path.join(base, "contador_clips.json"),
+                  encoding="utf-8") as f:
+            d = json.load(f)
+        seg = int(float(d.get("segundos_total", 0)))
+        n = int(d.get("clips_total", 0))
+    except Exception:
+        pass
+    h, m = seg // 3600, (seg % 3600) // 60
+    log("=" * 52)
+    log("   ####  ChipeoClip  ####   (motor v%d)" % version_local())
+    log("   Clips sacados en total: %d h %02d min (%d clips)" % (h, m, n))
+    log("=" * 52)
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleTitleW(
+                "ChipeoClip - Clips sacados: %d h %02d min" % (h, m))
+        except Exception:
+            pass
+
+
 def preparar():
     """Deja el PATH como lo deja hacer_clips.bat: ffmpeg de la
     carpeta, Scripts de Python, y yt-dlp/OpenCV instalados."""
@@ -255,9 +282,11 @@ def procesar(trabajo):
         log("EL MOTOR FALLO con", url[:80])
     subir(salida, job)
     log("trabajo", job, "terminado")
+    mostrar_contador()
 
 def main():
     preparar()
+    mostrar_contador()
     log("VIGILANTE listo (motor v%d). Mirando la cola cada 30 segundos."
         % version_local())
     log("Pega un link en la pagina y los clips salen solos.")
