@@ -225,6 +225,24 @@
   .clip-stage .yt-zoom iframe{position:absolute;top:0;left:-40%;width:auto;height:100%;aspect-ratio:16/9;border:0;background:#000;animation:vc-pan 16s ease-in-out infinite alternate}
   .clip-poster.redes{aspect-ratio:9/16;width:min(230px,72vw);margin:0 auto}
   .clip-poster.redes img,.clip-poster.redes video{object-position:var(--cara-x,50%) var(--cara-y,38%)}
+  /* ===== 1.62 · Tarjetas de clips estilo referencia del dueño =====
+     Portada grande ocupando la tarjeta, título amarillo grande en
+     mayúsculas SOBRE la portada (abajo, con sombra), duración
+     visible y botón amarillo de publicar. Solo presentación:
+     mismos ids, clases y botones de siempre. */
+  .titulo-portada{position:absolute;left:14px;right:14px;bottom:44px;z-index:2;margin:0;color:#facc15;font-size:clamp(22px,6vw,30px);font-weight:900;line-height:1.08;text-transform:uppercase;text-shadow:0 3px 0 #000,0 6px 18px rgba(0,0,0,.9);pointer-events:none}
+  .btn-publicar{display:block;width:100%;background:#facc15;color:#191204;border:0;border-radius:12px;padding:14px;font-size:17px;font-weight:900;letter-spacing:.4px;text-transform:uppercase;box-shadow:0 6px 18px rgba(250,204,21,.25)}
+  .btn-publicar:active{transform:scale(.98)}
+  .mc-actions .btn-publicar{flex:1 1 100%;width:100%;padding:14px;font-size:17px}
+  /* Mis clips / sesión: la portada manda, a todo lo ancho */
+  .mc-item{border-radius:18px;background:#050607;border-color:rgba(250,204,21,.35)}
+  .mc-item .clip-prev{margin:-14px -14px 12px}
+  .mc-item .clip-prev:has(.clip-stage){margin:0 0 12px;padding-top:12px}
+  .clip-poster{aspect-ratio:9/16;border:0;border-radius:0;background:#000}
+  .clip-poster::after{content:"";position:absolute;left:0;right:0;bottom:0;height:55%;background:linear-gradient(transparent,rgba(0,0,0,.88));z-index:1;pointer-events:none}
+  .clip-poster.redes{width:100%;margin:0}
+  .clip-play{z-index:3;background:#facc15;color:#191204;border:3px solid rgba(255,255,255,.9)}
+  .clip-dur{right:10px;bottom:10px;z-index:3;background:rgba(0,0,0,.85);border:1px solid rgba(250,204,21,.6);font-size:13.5px;padding:5px 10px}
   .screen.redes{aspect-ratio:9/16;max-width:min(330px,84vw);margin:0 auto}
   .screen.redes .screen-media video{object-fit:cover;object-position:var(--cara-x,50%) var(--cara-y,38%)}
   /* Previsualizaciones de modos */
@@ -699,6 +717,18 @@
       #vc-manual .btn-file{padding:7px 10px;font-size:12.5px;min-height:34px}
       .vc146-legal{font-size:12px;opacity:.6;line-height:1.5}
       .vc360-preview{border-color:rgba(56,189,248,.3)}
+      /* 1.62: tarjeta estilo referencia — portada 9:16 a todo lo
+         ancho, título amarillo sobre la portada, duración y
+         botón amarillo de publicar (clases compartidas arriba) */
+      .vc360-clip{border-radius:18px;background:#000;border-color:rgba(250,204,21,.35);box-shadow:0 10px 28px rgba(0,0,0,.45)}
+      .vc360-clip .foto{aspect-ratio:9/16;background:#000;overflow:hidden}
+      .vc360-clip .foto img{position:absolute;inset:0;width:100%;height:100%}
+      .vc360-clip .foto::after{content:"";position:absolute;left:0;right:0;bottom:0;height:55%;background:linear-gradient(transparent,rgba(0,0,0,.88));z-index:1;pointer-events:none}
+      .vc360-clip .punt{z-index:3;background:#facc15;color:#191204}
+      .vc360-clip .foto .playbtn{z-index:3;background:rgba(250,204,21,.95);color:#191204}
+      .vc360-clip .foto .dur{right:10px;bottom:10px;z-index:3;background:rgba(0,0,0,.85);border:1px solid rgba(250,204,21,.6);font-size:14px;padding:5px 10px}
+      .vc360-clip .cuerpo{padding:12px 14px 14px;background:#050607}
+      .vc360-clip .btn-publicar{margin:2px 0 10px}
       @media (max-width:640px){.vc360-grid{grid-template-columns:1fr}}
     </style>
     <div class="card" id="vc360-card">
@@ -1273,7 +1303,7 @@
     <section class="view" id="view-publicaciones">
     <div class="card">
       <h3>📤 Publicaciones</h3>
-      <div class="opts">Aquí conectas tus cuentas y creas las reglas: cada proyecto publica sus clips en su cuenta, con su ritmo. <b>Versión 1.61</b></div>
+      <div class="opts">Aquí conectas tus cuentas y creas las reglas: cada proyecto publica sus clips en su cuenta, con su ritmo. <b>Versión 1.62</b></div>
       <div class="tnote">La conexión real con Facebook e Instagram se hace una sola vez con el dueño. Esta página guarda tus cuentas destino y tus reglas pa' que el sistema sepa a dónde va cada proyecto; todavía no publica sola desde aquí.</div>
     </div>
 
@@ -1478,6 +1508,7 @@
       <h3>🔄 Cambios de esta página</h3>
       <div class="opts">Registro de lo que se le ha hecho a la página web de ChipeoClip. Solo tú lo ves, como dueño.</div>
       <div style="margin-top:8px">
+        <div class="up-item"><b>1.62 · Tarjetas de clips como tu referencia</b> — las tarjetas de clips (galería de En vivo, Mis clips y Clips de este directo) ahora se ven como la referencia que mandaste: portada grande ocupando la tarjeta, título amarillo grande en mayúsculas sobre la portada abajo con sombra, duración visible y botón amarillo 📤 Publicar que lleva al apartado Publicar. Todo lo demás sigue igual: Ver, Aprobar, Guardar, Bajar, Descargar, Enviar y WhatsApp en su sitio.</div>
         <div class="up-item"><b>1.61 · Corta desde ahora</b> — al pegar un link de live y darle a Empezar, el motor corta desde ese momento en adelante, no desde el principio del live. Reiniciar el mismo live ya no recorta desde cero ni duplica clips. Los clips manuales y los videos grabados siguen igual que hoy.</div>
         <div class="up-item"><b>1.60 · Publicaciones con reglas por proyecto</b> — apartado nuevo 📤 Publicaciones: cuentas conectadas y reglas de publicación automática (cada regla une un proyecto con su cuenta, con cadencia e interruptor), guardado en el navegador.</div>
         <div class="up-item"><b>Botones de acción en cada clip: Descargar, Enviar y WhatsApp</b> — corrección pedida por el dueño: en las tarjetas de clip no se veía ningún botón de Descargar, Enviar o Subir. La tarjeta de «Clips de este directo» solo llevaba «Ver aquí mismo», en Mis clips faltaba Descargar, y Enviar/WhatsApp solo mostraban un aviso sin hacer nada. Ahora TODA tarjeta de clip lleva su fila de acciones visible —⬇ Descargar, 📲 Enviar a mi teléfono y 💬 WhatsApp— y cada botón hace algo real: Descargar baja el video del que salió el clip cuando es un archivo subido (el corte exacto queda anotado en la ficha) y con links de YouTube la tarjeta lo dice en una línea —«El archivo de este clip queda anotado con su tramo»— sin fingir descargas; Enviar abre el compartir de tu teléfono con los datos del clip; WhatsApp abre su compartir con el enlace y los datos del clip listos para enviar.</div>
@@ -2873,6 +2904,8 @@ var REGISTRO_URL = "";
   }
   function accionesDeClipHTML(c, conQuitar){
     var h = '<div class="mc-actions">';
+    // 1.62: botón amarillo de publicar (lleva al apartado Publicar de siempre)
+    if (c.tipo !== 'trabajo') h += '<button type="button" class="btn btn-publicar" data-goto="publicar">📤 Publicar</button>';
     if (c.parsed) h += '<button type="button" class="btn btn-blue" data-verclip="' + c.id + '">▶ Ver aquí mismo</button>';
     if (c.tipo === 'clip') h += '<button type="button" class="btn btn-blue" data-dl="' + c.id + '">⬇ Descargar</button>';
     h += '<button type="button" class="btn btn-blue" data-send="' + c.id + '">📲 Enviar a mi teléfono</button>';
@@ -3037,7 +3070,9 @@ var REGISTRO_URL = "";
       var d = document.createElement('div');
       d.className = 'mc-item';
       var titulo = document.createElement('h4');
-      titulo.textContent = c.titulo;
+      // 1.62: con portada, el título va SOBRE ella (posterDeClip);
+      // el h4 queda solo con las etiquetas. Sin portada, como antes.
+      titulo.textContent = c.parsed ? '' : c.titulo;
       var pill = document.createElement('span');
       pill.className = 'pill' + (c.tipo === 'trabajo' ? ' job' : '');
       pill.textContent = c.tipo === 'trabajo' ? 'LO PROCESA EL PROGRAMA' : 'MARCADO EN LA WEB';
@@ -3052,9 +3087,9 @@ var REGISTRO_URL = "";
       p.textContent = c.detalle;
       var frag = document.createElement('div');
       frag.innerHTML = accionesDeClipHTML(c, true);
-      d.appendChild(titulo); d.appendChild(p);
-      // Previsualización con play dentro de la propia tarjeta.
+      // 1.62: la portada grande abre la tarjeta; debajo, etiquetas y detalle.
       if (c.parsed) d.appendChild(previewDeClip(c));
+      d.appendChild(titulo); d.appendChild(p);
       while (frag.firstChild) d.appendChild(frag.firstChild);
       lista.appendChild(d);
     });
@@ -3202,9 +3237,11 @@ var REGISTRO_URL = "";
     if (!cont) return;
     var d = document.createElement('div');
     d.className = 'mc-item';
-    d.innerHTML = '<h4>' + c.titulo + '<span class="pill">DE ESTA SESIÓN</span>' +
+    // 1.62: portada grande primero y título sobre ella; sin
+    // portada (sin parsed) el título sigue en el h4, como antes.
+    d.innerHTML = '<div class="clip-slot"></div>' +
+      '<h4>' + (c.parsed ? '' : c.titulo) + '<span class="pill">DE ESTA SESIÓN</span>' +
       (clipEsRedes(c) ? '<span class="pill redes">📱 MODO REDES · VERTICAL</span>' : '') + '</h4><p>' + c.detalle + '</p>' +
-      '<div class="clip-slot"></div>' +
       accionesDeClipHTML(c, false);
     cont.insertBefore(d, cont.firstChild);
     var slot = d.querySelector('.clip-slot');
@@ -3590,9 +3627,14 @@ var REGISTRO_URL = "";
       if (wrap) abrirClipEnTarjeta(c, wrap);
     });
     box.appendChild(play);
+    // 1.62: título amarillo en mayúsculas sobre la portada, abajo
+    var tit = document.createElement('div');
+    tit.className = 'titulo-portada';
+    tit.textContent = c.titulo || 'Clip';
+    box.appendChild(tit);
     var dur = document.createElement('span');
     dur.className = 'clip-dur';
-    dur.textContent = fmt(tr.t0) + ' → ' + fmt(tr.t1);
+    dur.textContent = fmt(tr.t0) + ' → ' + fmt(tr.t1) + ' · ' + Math.max(0, tr.t1 - tr.t0) + 's';
     box.appendChild(dur);
     return box;
   }
@@ -4807,8 +4849,8 @@ var REGISTRO_URL = "";
     var cfg=leerCfg();
     var card=document.createElement('div'); card.className='vc360-clip';
     var titulo='Momento fuerte · '+fmt(c.inicio);
-    card.innerHTML='<div class="foto"><img alt=""><span class="punt">'+c.punt+'</span></div>'+
-      '<div class="cuerpo"><h5>'+titulo+'</h5>'+
+    card.innerHTML='<div class="foto"><img alt=""><span class="punt">'+c.punt+'</span><h5 class="titulo-portada">'+titulo+'</h5></div>'+
+      '<div class="cuerpo"><button type="button" class="btn-publicar" data-goto="publicar">📤 Publicar</button>'+
       '<div class="meta">'+(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+'</div>'+
       '<span class="vc360-chip">'+cfg['vc-cat']+'</span><span class="vc360-chip" data-estado-chip>'+(c.manual?'Manual':'Automático')+'</span><span class="vc360-chip">'+(c.visual?'🏃 Movimiento fuerte':'🔊 energía alta')+'</span>'+
       '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-guardar="1">💾 Guardar</button><button type="button" data-quitar="1">✖</button></div><div class="vc360-preview" data-preview hidden></div></div>';
@@ -4939,8 +4981,8 @@ var REGISTRO_URL = "";
     el('vc-galeria-vacio').style.display='none';
     var card=document.createElement('div'); card.className='vc360-clip';
     var metaTxt=(c.dur?c.dur+'s':'')+((c.dur&&c.rango)?' · ':'')+(c.rango||'');
-    card.innerHTML='<div class="foto"><img src="'+(c.foto||'')+'" alt="">'+((c.punt!==''&&c.punt!=null)?'<span class="punt">'+c.punt+'</span>':'')+'</div>'+
-      '<div class="cuerpo"><h5>'+c.titulo+'</h5>'+
+    card.innerHTML='<div class="foto"><img src="'+(c.foto||'')+'" alt="">'+((c.punt!==''&&c.punt!=null)?'<span class="punt">'+c.punt+'</span>':'')+'<h5 class="titulo-portada">'+c.titulo+'</h5></div>'+
+      '<div class="cuerpo"><button type="button" class="btn-publicar" data-goto="publicar">📤 Publicar</button>'+
       '<div class="meta">'+metaTxt+'</div>'+
       '<span class="vc360-chip">'+c.categoria+'</span><span class="vc360-chip" data-estado-chip>Automático</span>'+
       '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-bajar="1">⬇ Bajar</button><button type="button" data-quitar="1">✖</button></div><div class="vc360-preview" data-preview hidden></div></div>';
@@ -5189,8 +5231,8 @@ var REGISTRO_URL = "";
   function crearTarjetaYt(c){
     el('vc-galeria-vacio').style.display='none';
     var card=document.createElement('div'); card.className='vc360-clip';
-    card.innerHTML='<div class="foto"><img src="https://i.ytimg.com/vi/'+ytIdActual+'/hqdefault.jpg" alt=""><span class="punt">'+c.punt+'</span></div>'+
-      '<div class="cuerpo"><h5>'+(c.auto?'Momento del ciclo · ':'Clip manual · ')+fmt(c.inicio)+'</h5>'+
+    card.innerHTML='<div class="foto"><img src="https://i.ytimg.com/vi/'+ytIdActual+'/hqdefault.jpg" alt=""><span class="punt">'+c.punt+'</span><h5 class="titulo-portada">'+(c.auto?'Momento del ciclo · ':'Clip manual · ')+fmt(c.inicio)+'</h5></div>'+
+      '<div class="cuerpo"><button type="button" class="btn-publicar" data-goto="publicar">📤 Publicar</button>'+
       '<div class="meta">'+(Math.round((c.fin-c.inicio)*10)/10)+'s · '+fmt(c.inicio)+'–'+fmt(c.fin)+'</div>'+
       '<span class="vc360-chip">'+leerCfg()['vc-cat']+'</span><span class="vc360-chip" data-estado-chip>'+(c.auto?'Automático':'Manual')+'</span>'+
       '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button><button type="button" data-guardar="1">💾 Guardar</button><button type="button" data-quitar="1">✖</button></div><div class="vc360-preview" data-preview hidden></div></div>';
@@ -5614,8 +5656,8 @@ var REGISTRO_URL = "";
     }catch(e){}
     var rIni=m?m.ini:ini, rFin=m?m.fin:fin;
     var card=document.createElement('div'); card.className='vc360-clip';
-    card.innerHTML='<div class="foto"><img src="'+foto+'" alt=""><span class="punt">'+punt+'</span></div>'+
-      '<div class="cuerpo"><h5>'+titulo+'</h5>'+
+    card.innerHTML='<div class="foto"><img src="'+foto+'" alt=""><span class="punt">'+punt+'</span><h5 class="titulo-portada">'+titulo+'</h5></div>'+
+      '<div class="cuerpo"><button type="button" class="btn-publicar" data-goto="publicar">📤 Publicar</button>'+
       '<div class="meta">'+Math.round(rFin-rIni)+'s · '+fmt(rIni)+'–'+fmt(rFin)+' · en vivo de Kick</div>'+
       '<span class="vc360-chip">'+cfg['vc-cat']+'</span><span class="vc360-chip" data-estado-chip>Automático</span>'+
       '<div class="vc360-acts"><button type="button" data-ver="1">▶ Ver</button><button type="button" data-aprobar="1">✓ Aprobar</button>'+(m?'<button type="button" data-bajar="1">⬇ Bajar</button>':'')+'<button type="button" data-guardar="1">💾 Guardar</button><button type="button" data-quitar="1">✖</button></div><div class="vc360-preview" data-preview hidden></div></div>';
