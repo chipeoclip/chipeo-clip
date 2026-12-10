@@ -418,7 +418,7 @@ def _hilo_canciones():
                 datos = bajar_trabajo(item)
                 if not datos or not es_canciones(datos):
                     continue
-                log("CANCIONES primero:", item["nombre"])
+                log("CANCIONES en paralelo con el live (una a la vez, CPU limitada):", item["nombre"])
                 if borrar_trabajo(item):
                     _CANCIONES_OCUPADO.set()
                     try:

@@ -2347,11 +2347,11 @@ def _pegar_cancion(video, cancion, destino, dur):
                   else ["-c:a", "aac", "-b:a", "320k"])
     intentos = [
         ["-c:v", "copy"],
-        ["-c:v", "libx264", "-preset", "medium", "-crf", "18",
+        ["-c:v", "libx264", "-preset", "fast", "-crf", "18", "-threads", "4",
          "-pix_fmt", "yuv420p"],
     ]
     for i, vargs in enumerate(intentos):
-        cmd = (["ffmpeg", "-y", "-v", "error",
+        cmd = (["ffmpeg", "-y", "-v", "error", "-threads", "4",  # v36: limite CPU, el live manda
                 "-stream_loop", "-1", "-i", video,
                 "-i", cancion,
                 "-map", "0:v:0", "-map", "1:a:0",
