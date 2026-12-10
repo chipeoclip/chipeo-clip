@@ -408,6 +408,60 @@
   .muted-note{background:#0a0c0f;color:#eaf6ff;border:1px solid rgba(56,189,248,.45)}
   .toast{background:#0a0c0f;color:#eaf6ff;border:1px solid rgba(56,189,248,.5)}
 </style>
+<style id="cc163-moderna">
+/* ===== 1.63 · Interfaz moderna 2026 =====
+   Oscuro elegante, gradientes suaves, tarjetas con sombra,
+   bordes redondeados, tipografía limpia. Solo cambia el
+   aspecto: todas las funciones y textos quedan igual. */
+:root{
+  --bg:#070812; --card:rgba(255,255,255,.045); --card2:rgba(255,255,255,.07);
+  --celeste:#7dd3fc; --celeste2:#a5b4fc; --blue-intense:#6366f1; --blue-bright:#8b5cf6;
+  --apple:#34d399; --apple-light:#6ee7b7; --text:#f4f6ff; --muted:#a7aec4; --muted2:#8b93ad;
+  --yellow:#fbbf24; --line:rgba(255,255,255,.08);
+  --grad:linear-gradient(135deg,#6366f1,#8b5cf6 55%,#ec4899);
+  --sombra:0 18px 40px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.06);
+}
+body{font-family:'Inter','Segoe UI',system-ui,-apple-system,sans-serif;background:
+  radial-gradient(900px 500px at 85% -10%,rgba(139,92,246,.28),transparent 60%),
+  radial-gradient(800px 500px at -10% 10%,rgba(56,189,248,.16),transparent 60%),
+  linear-gradient(180deg,#0a0a18,#070812);font-size:17px;letter-spacing:.01em}
+.app{background:transparent;max-width:1240px}
+aside{background:rgba(13,13,28,.72);backdrop-filter:blur(18px);border-right:1px solid var(--line);padding:22px 16px}
+.logo-box{justify-content:flex-start;padding:2px 4px 20px}
+.logo-box img{width:150px;border-radius:20px;box-shadow:var(--sombra)}
+nav .ni{border-radius:14px;padding:13px 14px;font-weight:600;color:#c3c9dd;transition:all .18s ease}
+nav .ni:hover{background:rgba(255,255,255,.06);color:#fff;transform:translateX(2px)}
+nav .ni.on{background:var(--grad);color:#fff;box-shadow:0 10px 26px rgba(139,92,246,.45);border:0}
+.license{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--sombra)}
+.license .bar i{background:var(--grad)}
+main{padding:26px 24px 40px}
+.topbar h1{font-size:30px;font-weight:800;letter-spacing:-.02em}
+.topbar .sub{color:var(--muted)}
+.btn-grad{background:var(--grad);box-shadow:0 10px 26px rgba(236,72,153,.35);transition:transform .15s ease}
+.btn-grad:hover{transform:translateY(-1px)}
+.sponsors-top{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--sombra)}
+.stat,.panel,.card{background:var(--card);border:1px solid var(--line);border-radius:22px;box-shadow:var(--sombra);backdrop-filter:blur(10px)}
+.stat{padding:18px}.panel{padding:20px}.card{padding:22px}
+.stat .n{font-weight:800;letter-spacing:-.02em}
+.card h3,.panel h3{font-weight:800;letter-spacing:-.01em}
+.link,input,select,textarea{background:rgba(255,255,255,.05)!important;border:1px solid var(--line)!important;border-radius:14px!important;color:var(--text)!important}
+.link:focus,input:focus,select:focus,textarea:focus{outline:2px solid rgba(139,92,246,.65);border-color:transparent!important}
+.btn-file,.cbtn{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:999px;font-weight:700;transition:all .15s ease}
+.btn-file:hover,.cbtn:hover{background:rgba(255,255,255,.11)}
+.cbtn-main{background:var(--grad)!important;color:#fff!important;border:0;box-shadow:0 8px 22px rgba(139,92,246,.4)}
+.player{background:#05050e;border:1px solid var(--line);border-radius:22px;box-shadow:var(--sombra)}
+.estado-vivo{background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:16px}
+.chip{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:999px}
+.chip-on{background:var(--grad);color:#fff;font-weight:700;border:0}
+.clip{background:var(--card);border:1px solid var(--line);border-radius:22px;box-shadow:var(--sombra);overflow:hidden;transition:transform .18s ease,box-shadow .18s ease}
+.clip:hover{transform:translateY(-3px);box-shadow:0 24px 48px rgba(0,0,0,.55)}
+button{border-radius:14px}
+button:active{transform:scale(.98)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:999px}
+::-webkit-scrollbar-track{background:transparent}
+@media(max-width:820px){main{padding:18px 14px 90px}.topbar h1{font-size:25px}}
+</style>
 </head>
 <body>
 <div class="app">
@@ -1303,7 +1357,7 @@
     <section class="view" id="view-publicaciones">
     <div class="card">
       <h3>📤 Publicaciones</h3>
-      <div class="opts">Aquí conectas tus cuentas y creas las reglas: cada proyecto publica sus clips en su cuenta, con su ritmo. <b>Versión 1.62</b></div>
+      <div class="opts">Aquí conectas tus cuentas y creas las reglas: cada proyecto publica sus clips en su cuenta, con su ritmo. <b>Versión 1.63</b></div>
       <div class="tnote">La conexión real con Facebook e Instagram se hace una sola vez con el dueño. Esta página guarda tus cuentas destino y tus reglas pa' que el sistema sepa a dónde va cada proyecto; todavía no publica sola desde aquí.</div>
     </div>
 
@@ -1508,6 +1562,7 @@
       <h3>🔄 Cambios de esta página</h3>
       <div class="opts">Registro de lo que se le ha hecho a la página web de ChipeoClip. Solo tú lo ves, como dueño.</div>
       <div style="margin-top:8px">
+        <div class="up-item"><b>1.63 · Interfaz moderna</b> — diseño nuevo completo: oscuro elegante con gradientes, tarjetas con sombra suave y bordes redondeados, tipografía limpia y navegación clara. Todas las funciones quedan igual.</div>
         <div class="up-item"><b>1.62 · Tarjetas de clips como tu referencia</b> — las tarjetas de clips (galería de En vivo, Mis clips y Clips de este directo) ahora se ven como la referencia que mandaste: portada grande ocupando la tarjeta, título amarillo grande en mayúsculas sobre la portada abajo con sombra, duración visible y botón amarillo 📤 Publicar que lleva al apartado Publicar. Todo lo demás sigue igual: Ver, Aprobar, Guardar, Bajar, Descargar, Enviar y WhatsApp en su sitio.</div>
         <div class="up-item"><b>1.61 · Corta desde ahora</b> — al pegar un link de live y darle a Empezar, el motor corta desde ese momento en adelante, no desde el principio del live. Reiniciar el mismo live ya no recorta desde cero ni duplica clips. Los clips manuales y los videos grabados siguen igual que hoy.</div>
         <div class="up-item"><b>1.60 · Publicaciones con reglas por proyecto</b> — apartado nuevo 📤 Publicaciones: cuentas conectadas y reglas de publicación automática (cada regla une un proyecto con su cuenta, con cadencia e interruptor), guardado en el navegador.</div>
