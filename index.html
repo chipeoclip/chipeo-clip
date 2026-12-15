@@ -361,7 +361,7 @@
   .pub-form .selrow label{min-width:200px}
   .pub-vacio{color:var(--muted2);font-size:15.5px;margin-top:10px;line-height:1.55}
 
-/* 1.68 Menú guardado: sale con ⋯ o mouse encima */
+/* 1.69 Menú guardado + clip en miniatura: sale con ⋯ o mouse encima */
 #btn-puntos{display:block!important}
 aside nav,aside .license{display:none!important}
 aside.menu-abierto nav,aside:hover nav,aside:focus-within nav{display:block!important}
@@ -780,6 +780,10 @@ button:active{transform:scale(.98)}
       .vc360-clip .cuerpo{padding:12px 14px 14px;background:#050607}
       .vc360-clip .btn-publicar{margin:2px 0 10px}
       @media (max-width:640px){.vc360-grid{grid-template-columns:1fr}}
+/* 1.69 Clip reproduce EN la misma miniatura, no abajo */
+.vc360-clip .foto .vc360-preview{position:absolute;inset:0;z-index:4;margin:0;border:0;border-radius:0;background:#000}
+.vc360-clip .foto .vc360-preview video,.vc360-clip .foto .vc360-preview iframe,.vc360-clip .foto .vc360-preview canvas,.vc360-clip .foto .vc360-preview .yt-zoom{width:100%;height:100%;aspect-ratio:auto}
+
     </style>
     <div class="card" id="vc360-card">
       <h3>Nuevo live — Clips con IA</h3>
@@ -1219,7 +1223,7 @@ button:active{transform:scale(.98)}
       <div class="mc-secciones"><button type="button" class="mc-sec on" data-sec="youtube">▶ YouTube</button><button type="button" class="mc-sec" data-sec="kick">🟢 Kick</button></div><h3 id="mc-sec-titulo">▶ Clips de YouTube</h3><div id="mc-lista"></div>
     </div>
     <div class="card" id="drive-licencia">
-      <h3>☁️ Mis clips en Drive · por licencia (1.68)</h3>
+      <h3>☁️ Mis clips en Drive · por licencia (1.69)</h3>
       <div class="opts">Cada licencia tiene <b>su propia carpeta</b> en el Drive del dueño. Pega aquí el enlace de <b>tu</b> carpeta una sola vez: queda amarrada a la licencia activa en este navegador y solo ves tus clips. Otra licencia en este mismo aparato ve su carpeta, no la tuya.</div>
       <div class="linkbar">
         <input class="link" id="dl-carpeta" type="text" placeholder="Pega el enlace de tu carpeta de Drive">
@@ -4492,7 +4496,7 @@ var REGISTRO_URL = "";
   });
   refrescarLicencia();
   refrescarFruti();
-  // ---------- Drive por licencia (1.68) ----------
+  // ---------- Drive por licencia (1.69) ----------
   function dlClave(){ var k=licenciaGuardada(); return k ? 'cc_drive_'+k.slice(-8) : ''; }
   function dlId(txt){ var m=(txt||'').match(/folders\/([A-Za-z0-9_-]{10,})/)||(txt||'').match(/[?&]id=([A-Za-z0-9_-]{10,})/); return m?m[1]:((txt||'').trim().match(/^[A-Za-z0-9_-]{10,}$/)?txt.trim():''); }
   function dlPintar(){
@@ -4787,9 +4791,11 @@ var REGISTRO_URL = "";
     if(!box || !src){ estado('⚠️ No encontré el video de este clip para enseñarlo.'); return; }
     if(!box.hidden){ cerrarPreview(card); return; }
     cerrarOtrasPreviews(card);
+    var foto=card.querySelector('.foto'); if(foto) foto.appendChild(box);
+    box.onclick=function(ev){ev.stopPropagation();};
     box.hidden=false; box.innerHTML='';
     card.classList.add('reproduciendo');
-    try{ box.scrollIntoView({behavior:'smooth', block:'center'}); }catch(e){}
+    /* sin salto: reproduce en la miniatura */
     /* 1.51: ZOOM CON SEGUIMIENTO CORPORAL: el clip se dibuja en un
        lienzo 9:16 que recorta el cuadro y sigue a la persona que se
        mueve (la columna con más movimiento). El video real queda
@@ -4855,9 +4861,11 @@ var REGISTRO_URL = "";
     if(!box || !ytIdActual) return;
     if(!box.hidden){ cerrarPreview(card); return; }
     cerrarOtrasPreviews(card);
+    var foto=card.querySelector('.foto'); if(foto) foto.appendChild(box);
+    box.onclick=function(ev){ev.stopPropagation();};
     box.hidden=false; box.innerHTML='';
     card.classList.add('reproduciendo');
-    try{ box.scrollIntoView({behavior:'smooth', block:'center'}); }catch(e){}
+    /* sin salto: reproduce en la miniatura */
     /* 1.51: el reproductor de YouTube llena el cuadro 9:16 con zoom
        (se recortan los lados) y panea despacio de lado a lado, para
        que la persona quede grande a pantalla completa. */
