@@ -360,6 +360,16 @@
   .pub-form.abierto{display:block}
   .pub-form .selrow label{min-width:200px}
   .pub-vacio{color:var(--muted2);font-size:15.5px;margin-top:10px;line-height:1.55}
+
+/* 1.68 Menú guardado: sale con ⋯ o mouse encima */
+#btn-puntos{display:block!important}
+aside nav,aside .license{display:none!important}
+aside.menu-abierto nav,aside:hover nav,aside:focus-within nav{display:block!important}
+aside.menu-abierto .license,aside:hover .license,aside:focus-within .license{display:block!important}
+@media(max-width:900px){
+ aside.menu-abierto nav,aside:hover nav,aside:focus-within nav{display:block!important}
+ nav .ni{width:100%!important}
+}
 </style>
 <style id="cc146-limpia">
   /* ===== 1.46 LIMPIA · NEGRA CON AZUL (solo presentación) =====
@@ -1209,7 +1219,7 @@ button:active{transform:scale(.98)}
       <div class="mc-secciones"><button type="button" class="mc-sec on" data-sec="youtube">▶ YouTube</button><button type="button" class="mc-sec" data-sec="kick">🟢 Kick</button></div><h3 id="mc-sec-titulo">▶ Clips de YouTube</h3><div id="mc-lista"></div>
     </div>
     <div class="card" id="drive-licencia">
-      <h3>☁️ Mis clips en Drive · por licencia (1.67)</h3>
+      <h3>☁️ Mis clips en Drive · por licencia (1.68)</h3>
       <div class="opts">Cada licencia tiene <b>su propia carpeta</b> en el Drive del dueño. Pega aquí el enlace de <b>tu</b> carpeta una sola vez: queda amarrada a la licencia activa en este navegador y solo ves tus clips. Otra licencia en este mismo aparato ve su carpeta, no la tuya.</div>
       <div class="linkbar">
         <input class="link" id="dl-carpeta" type="text" placeholder="Pega el enlace de tu carpeta de Drive">
@@ -2123,7 +2133,7 @@ var REGISTRO_URL = "";
     // En el teléfono, al elegir un apartado el menú de los tres
     // punticos se cierra solo para dejar ver la vista.
     var asC = document.querySelector('aside');
-    if (asC) asC.classList.remove('menu-abierto');
+    if (asC) asC.classList.remove('menu-abierto'); if(document.activeElement)document.activeElement.blur();
     var bp = el('btn-puntos'); if (bp) bp.setAttribute('aria-expanded', 'false');
     if (view === 'subtitulos') sbStart(); else sbStop();
     regActividad('apartado', 'Apartado abierto: ' + (TITLES[view] ? TITLES[view][0] : view), view);
@@ -2134,7 +2144,7 @@ var REGISTRO_URL = "";
     var as = document.querySelector('aside');
     if (!as) return;
     var abierto = as.classList.toggle('menu-abierto');
-    btnPuntos.setAttribute('aria-expanded', abierto ? 'true' : 'false');
+    btnPuntos.setAttribute('aria-expanded', abierto ? 'true' : 'false'); if(!abierto)btnPuntos.blur();
   });
   el('main-nav').addEventListener('click', function(e){
     var b = e.target.closest ? e.target.closest('[data-view]') : null;
@@ -4482,7 +4492,7 @@ var REGISTRO_URL = "";
   });
   refrescarLicencia();
   refrescarFruti();
-  // ---------- Drive por licencia (1.67) ----------
+  // ---------- Drive por licencia (1.68) ----------
   function dlClave(){ var k=licenciaGuardada(); return k ? 'cc_drive_'+k.slice(-8) : ''; }
   function dlId(txt){ var m=(txt||'').match(/folders\/([A-Za-z0-9_-]{10,})/)||(txt||'').match(/[?&]id=([A-Za-z0-9_-]{10,})/); return m?m[1]:((txt||'').trim().match(/^[A-Za-z0-9_-]{10,}$/)?txt.trim():''); }
   function dlPintar(){
