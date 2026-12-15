@@ -1222,6 +1222,16 @@ button:active{transform:scale(.98)}
       </div>
       <div id="mc-lista"></div>
     </div>
+    <div class="card" id="drive-licencia">
+      <h3>☁️ Mis clips en Drive · por licencia (prueba 1.66)</h3>
+      <div class="opts">Cada licencia tiene <b>su propia carpeta</b> en el Drive del dueño. Pega aquí el enlace de <b>tu</b> carpeta una sola vez: queda amarrada a la licencia activa en este navegador y solo ves tus clips. Otra licencia en este mismo aparato ve su carpeta, no la tuya.</div>
+      <div class="linkbar">
+        <input class="link" id="dl-carpeta" type="text" placeholder="Pega el enlace de tu carpeta de Drive">
+        <button type="button" class="btn-file" id="dl-guardar" style="cursor:pointer;font-weight:800">Guardar mi carpeta</button>
+      </div>
+      <div class="oknote" id="dl-estado"></div>
+      <div id="dl-visor" style="margin-top:10px"></div>
+    </div>
     </section>
 
     <!-- ================= VISTA: CARÁTULA ================= -->
@@ -1359,7 +1369,7 @@ button:active{transform:scale(.98)}
     <section class="view" id="view-publicaciones">
     <div class="card">
       <h3>📤 Publicaciones</h3>
-      <div class="opts">Aquí conectas tus cuentas y creas las reglas: cada proyecto publica sus clips en su cuenta, con su ritmo. <b>Versión 1.65</b></div>
+      <div class="opts">Aquí conectas tus cuentas y creas las reglas: cada proyecto publica sus clips en su cuenta, con su ritmo. <b>Versión 1.66</b></div>
       <div class="tnote">La conexión real con Facebook e Instagram se hace una sola vez con el dueño. Esta página guarda tus cuentas destino y tus reglas pa' que el sistema sepa a dónde va cada proyecto; todavía no publica sola desde aquí.</div>
     </div>
 
@@ -4482,10 +4492,31 @@ var REGISTRO_URL = "";
     }
     n.classList.add('show');
     el('cf-lic').value = '';
-    refrescarLicencia();
+    refrescarLicencia(); dlPintar();
   });
   refrescarLicencia();
   refrescarFruti();
+  // ---------- Drive por licencia (prueba 1.66) ----------
+  function dlClave(){ var k=licenciaGuardada(); return k ? 'cc_drive_'+k.slice(-8) : ''; }
+  function dlId(txt){ var m=(txt||'').match(/folders\/([A-Za-z0-9_-]{10,})/)||(txt||'').match(/[?&]id=([A-Za-z0-9_-]{10,})/); return m?m[1]:((txt||'').trim().match(/^[A-Za-z0-9_-]{10,}$/)?txt.trim():''); }
+  function dlPintar(){
+    var est=el('dl-estado'), vis=el('dl-visor'); if(!est||!vis) return;
+    var clave=dlClave();
+    if(!clave){ est.textContent='Activa tu licencia en Configuración y aquí sale tu carpeta.'; est.classList.add('show'); vis.innerHTML=''; return; }
+    var id=''; try{ id=localStorage.getItem(clave)||''; }catch(e){}
+    if(!id){ est.textContent='Tu licencia todavía no tiene carpeta guardada en este aparato. Pega tu enlace arriba.'; est.classList.add('show'); vis.innerHTML=''; return; }
+    est.textContent='✅ Tu carpeta (solo de esta licencia):'; est.classList.add('show');
+    vis.innerHTML='<iframe src="https://drive.google.com/embeddedfolderview?id='+id+'#grid" style="width:100%;height:420px;border:0;border-radius:12px;background:#0d1a3f"></iframe>';
+  }
+  var dlBtn=el('dl-guardar');
+  if(dlBtn) dlBtn.addEventListener('click',function(){
+    var clave=dlClave(); if(!clave){ showToast('Primero activa tu licencia en Configuración.',3400); return; }
+    var id=dlId(el('dl-carpeta').value); if(!id){ showToast('Ese enlace no se ve de carpeta de Drive.',3400); return; }
+    try{ localStorage.setItem(clave,id); }catch(e){}
+    el('dl-carpeta').value=''; dlPintar(); showToast('Carpeta guardada pa\' tu licencia ☁️');
+  });
+  dlPintar();
+
   // ---------- Burbujita de WhatsApp (gratis) ----------
   el('wa-bubble').addEventListener('click', function(){
     var num = (NUMERO_WHATSAPP_SOPORTE || '').replace(/\D/g, '');
