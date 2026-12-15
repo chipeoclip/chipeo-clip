@@ -471,25 +471,11 @@ button:active{transform:scale(.98)}
       <button type="button" id="btn-puntos" aria-label="Ver todo el menú" aria-expanded="false" title="Todo el menú">⋯</button>
     </div>
     <nav id="main-nav">
-      <button type="button" class="ni on" data-view="cortar">Cortar</button>
-      <button type="button" class="ni" data-view="descargar">Descargar</button>
-      <button type="button" class="ni" data-view="envivo">En vivo</button>
-      <button type="button" class="ni" data-view="gamer">🎮 Gamer</button>
-      <button type="button" class="ni" data-view="podcast">🎙 Podcast</button>
-      <button type="button" class="ni" data-view="caricatura">🎨 Caricatura</button>
-      <button type="button" class="ni" data-view="fruti">🍓 Fruti Novela</button>
-      <button type="button" class="ni" data-view="misclips">Mis clips</button>
-      <button type="button" class="ni" data-view="caratula">Carátula</button>
-      <button type="button" class="ni" data-view="marca">Marca de agua</button>
-      <button type="button" class="ni" data-view="subtitulos">Subtítulos</button>
-      <button type="button" class="ni" data-view="publicar">Publicar</button>
-      <button type="button" class="ni" data-view="publicaciones">📤 Publicaciones</button>
-      <button type="button" class="ni" data-view="historial">📜 Historial</button>
-      <button type="button" class="ni" data-view="clientes">👥 Clientes</button>
-      <button type="button" class="ni" data-view="patrocinios">🤝 Patrocinios</button>
+      <button type="button" class="ni on" data-view="envivo" data-src="youtube">▶ Sacar clip YouTube</button>
+      <button type="button" class="ni" data-view="envivo" data-src="kick">🟢 Sacar clip Kick</button>
+      <button type="button" class="ni" data-view="misclips">🎬 Mis clips</button>
       <button type="button" class="ni" data-view="config">⚙ Configuración</button>
-      <button type="button" class="ni" data-view="update" id="nav-update" style="display:none">🔄 Cambios</button>
-      <button type="button" class="ni" data-view="panel" id="nav-panel" style="display:none">👑 Panel del dueño</button>
+      <button type="button" class="ni" data-view="config" data-src="licencia">🔑 Licencia</button>
     </nav>
     <div class="license"><b>LICENCIA</b><br><span id="lic-estado">Sin activar</span><br><small id="lic-clave">Clave: ______</small><div class="bar"><i></i></div></div>
   </aside>
@@ -507,7 +493,7 @@ button:active{transform:scale(.98)}
     <div class="sponsors-top">Patrocinado por: <span id="pt-top">Tu patrocinador aquí</span></div>
 
     <!-- ================= VISTA: CORTAR ================= -->
-    <section class="view active" id="view-cortar">
+    <section class="view" id="view-cortar">
     <div class="hint">Paso 1 · Pega el link del video (YouTube o un archivo de video directo) o sube un archivo desde tu teléfono o computadora</div>
     <div class="linkbar">
       <input class="link" id="lk-input" type="text" placeholder="pega tu link aquí...">
@@ -698,7 +684,7 @@ button:active{transform:scale(.98)}
     </section>
 
     <!-- ================= VISTA: EN VIVO ================= -->
-    <section class="view" id="view-envivo">
+    <section class="view active" id="view-envivo">
 
     <!-- ===== NUEVO LIVE · CLIPS CON IA (1.35): el panel TRABAJA
          en la página: con un archivo (o un link directo de video)
@@ -1220,10 +1206,10 @@ button:active{transform:scale(.98)}
         <div id="mc-buscar-conteo"></div>
         <div class="oknote" id="mc-sin-resultados" style="display:none">Ningún clip de ese tipo todavía.</div>
       </div>
-      <div id="mc-lista"></div>
+      <div class="mc-secciones"><button type="button" class="mc-sec on" data-sec="youtube">▶ YouTube</button><button type="button" class="mc-sec" data-sec="kick">🟢 Kick</button></div><h3 id="mc-sec-titulo">▶ Clips de YouTube</h3><div id="mc-lista"></div>
     </div>
     <div class="card" id="drive-licencia">
-      <h3>☁️ Mis clips en Drive · por licencia (prueba 1.66)</h3>
+      <h3>☁️ Mis clips en Drive · por licencia (1.67)</h3>
       <div class="opts">Cada licencia tiene <b>su propia carpeta</b> en el Drive del dueño. Pega aquí el enlace de <b>tu</b> carpeta una sola vez: queda amarrada a la licencia activa en este navegador y solo ves tus clips. Otra licencia en este mismo aparato ve su carpeta, no la tuya.</div>
       <div class="linkbar">
         <input class="link" id="dl-carpeta" type="text" placeholder="Pega el enlace de tu carpeta de Drive">
@@ -1369,7 +1355,7 @@ button:active{transform:scale(.98)}
     <section class="view" id="view-publicaciones">
     <div class="card">
       <h3>📤 Publicaciones</h3>
-      <div class="opts">Aquí conectas tus cuentas y creas las reglas: cada proyecto publica sus clips en su cuenta, con su ritmo. <b>Versión 1.66</b></div>
+      <div class="opts">Aquí conectas tus cuentas y creas las reglas: cada proyecto publica sus clips en su cuenta, con su ritmo. <b>Versión 1.67</b></div>
       <div class="tnote">La conexión real con Facebook e Instagram se hace una sola vez con el dueño. Esta página guarda tus cuentas destino y tus reglas pa' que el sistema sepa a dónde va cada proyecto; todavía no publica sola desde aquí.</div>
     </div>
 
@@ -2123,7 +2109,7 @@ var REGISTRO_URL = "";
   };
   var vistaActual = 'cortar';
   function goto(view){
-    if (!el('view-' + view)) view = 'cortar';
+    if (!el('view-' + view) || ['envivo','misclips','config'].indexOf(view)<0) view = 'envivo';
     vistaActual = view;
     try { localStorage.setItem('cc_vista', view); } catch (e) {}
     document.querySelectorAll('.view').forEach(function(v){ v.classList.remove('active'); });
@@ -4496,7 +4482,7 @@ var REGISTRO_URL = "";
   });
   refrescarLicencia();
   refrescarFruti();
-  // ---------- Drive por licencia (prueba 1.66) ----------
+  // ---------- Drive por licencia (1.67) ----------
   function dlClave(){ var k=licenciaGuardada(); return k ? 'cc_drive_'+k.slice(-8) : ''; }
   function dlId(txt){ var m=(txt||'').match(/folders\/([A-Za-z0-9_-]{10,})/)||(txt||'').match(/[?&]id=([A-Za-z0-9_-]{10,})/); return m?m[1]:((txt||'').trim().match(/^[A-Za-z0-9_-]{10,}$/)?txt.trim():''); }
   function dlPintar(){
@@ -6081,5 +6067,45 @@ var REGISTRO_URL = "";
     pintar();
   })();
 })();</script>
+<style>
+/* 1.67 premium limpio: solo YouTube, Kick, Mis clips, Configuración, Licencia */
+body{background:radial-gradient(1000px 600px at 80% -10%,#1e3a8a55,transparent),#050816}
+aside{background:linear-gradient(180deg,#0b1533,#070d24);border-right:1px solid #ffffff14;backdrop-filter:blur(14px)}
+#main-nav{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+#main-nav .ni{border:1px solid transparent;background:transparent;color:#dbe6fb;text-align:left;padding:14px 16px;border-radius:16px;font-weight:800;font-size:16px;transition:.2s}
+#main-nav .ni:hover{background:#ffffff0d;transform:translateX(2px)}
+#main-nav .ni.on{background:linear-gradient(135deg,#2563eb,#0ea5e9);color:#fff;box-shadow:0 10px 30px #2563eb55;border-color:#ffffff33}
+.card{background:linear-gradient(160deg,#121e42,#0b1430);border:1px solid #ffffff14;border-radius:22px;box-shadow:0 18px 45px #00000055;padding:22px}
+.mc-secciones{display:flex;gap:10px;margin:16px 0 6px}
+.mc-sec{flex:1;border-radius:16px;border:1px solid #ffffff22;background:#ffffff0a;color:#eaf2ff;font-weight:900;padding:14px}
+.mc-sec.on{background:linear-gradient(135deg,#2563eb,#0ea5e9);color:#fff}
+input,select{border-radius:14px!important}
+button{border-radius:14px}
+</style>
+<script>
+(function(){
+ var src='youtube';
+ function titulo(){var t=document.getElementById('page-title'),s=document.getElementById('page-sub');if(!t)return;
+  if(src==='kick'){t.textContent='🟢 Sacar clip Kick';s.textContent='Pega el enlace de Kick y saca tus clips.';}
+  else if(src==='licencia'){t.textContent='🔑 Licencia';s.textContent='Activa tu licencia en esta página.';}
+  else{t.textContent='▶ Sacar clip YouTube';s.textContent='Pega el enlace de YouTube y saca tus clips.';}}
+ document.querySelectorAll('#main-nav .ni').forEach(function(b){b.addEventListener('click',function(){
+   document.querySelectorAll('#main-nav .ni').forEach(function(x){x.classList.remove('on')});b.classList.add('on');
+   src=b.getAttribute('data-src')||b.getAttribute('data-view');
+   setTimeout(function(){titulo();
+     if(src==='licencia'){var e=document.getElementById('cf-lic');if(e)e.scrollIntoView({behavior:'smooth',block:'center'});}
+   },50);
+ });});
+ // Mis clips: secciones Kick / YouTube filtrando la lista existente
+ function filtrar(sec){document.querySelectorAll('.mc-sec').forEach(function(x){x.classList.toggle('on',x.getAttribute('data-sec')===sec)});
+  var tt=document.getElementById('mc-sec-titulo');if(tt)tt.textContent=sec==='kick'?'🟢 Clips de Kick':'▶ Clips de YouTube';
+  document.querySelectorAll('#mc-lista > *').forEach(function(c){var tx=(c.textContent||'').toLowerCase();
+   var esKick=tx.indexOf('kick')>=0; c.style.display=(sec==='kick'?esKick:!esKick)?'':'none';});}
+ document.querySelectorAll('.mc-sec').forEach(function(b){b.addEventListener('click',function(){filtrar(b.getAttribute('data-sec'))})});
+ var lista=document.getElementById('mc-lista');
+ if(lista&&window.MutationObserver){new MutationObserver(function(){var on=document.querySelector('.mc-sec.on');filtrar(on?on.getAttribute('data-sec'):'youtube')}).observe(lista,{childList:true});}
+ setTimeout(titulo,100);
+})();
+</script>
 </body>
 </html>
